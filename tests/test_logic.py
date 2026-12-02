@@ -1,0 +1,101 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from cocbot import attack, sim, vision  # noqa: E402
+from cocbot.config import Army, TroopDrop, load  # noqa: E402
+from cocbot.coords import Coords  # noqa: E402
+from cocbot.loot import Loot, LootTracker  # noqa: E402
+from cocbot.scout import BaseInfo, evaluate, read_base  # noqa: E402
+from cocbot.walls import resources_to_use  # noqa: E402
+
+SETTINGS = {"min_gold": 200_000, "min_elixir": 200_000, "min_dark": 1000,
+            "min_full_collectors": 3, "min_loot_to_cost": 4.0, "dark_weight": 100}
+ARMY = Army("t", 1, "collector_snipe", cost_elixir=60_000,
+            troops=[TroopDrop(0, 40, "main"), TroopDrop(1, 10, "cleanup")])
+
+
+@pytest.fixture(scope="module")
+def templates(tmp_path_factory):
+    return vision.Templates(sim.make_templates(tmp_path_factory.mktemp("tpl")))
+
+
+def test_config_loads():
+    cfg = load()
+    assert cfg["_armies"] and all(a.strategy in attack.STRATEGIES for a in cfg["_armies"])
+
+
+def test_evaluate_accepts_good_base():
+    v = evaluate(BaseInfo(400_000, 400_000, 3000, [(0, 0, "g")] * 4), ARMY, SETTINGS)
+    assert v.attack and v.score > 4
+
+
+@pytest.mark.parametrize("base,word", [
+    (BaseInfo(100_000, 400_000, 3000, [(0, 0, "g")] * 4), "gold"),
+    (BaseInfo(400_000, 400_000, 3000, [(0, 0, "g")] * 2), "collectors"),
+])
+def test_evaluate_rejects(base, word):
+    v = evaluate(base, ARMY, SETTINGS)
+    assert not v.attack and word in v.reason
+
+
+def test_evaluate_rejects_expensive_army():
+    pricey = Army("p", 1, "edge_spread", cost_elixir=500_000)
+    v = evaluate(BaseInfo(300_000, 300_000, 2000, [(0, 0, "g")] * 5), pricey, SETTINGS)
+    assert not v.attack and "loot/cost" in v.reason
+
+
+def test_loot_tracker_rate_ignores_paused_time():
+    now = [0.0]
+    t = LootTracker(clock=lambda: now[0])
+    t.start(); now[0] = 1800; t.pause()          # 30 min running
+    now[0] = 9999                                 # paused time should not count
+    t.record_attack(Loot(500_000, 300_000, 2000), Loot(0, 100_000, 0))
+    assert t.per_hour() == Loot(1_000_000, 400_000, 4000)
+
+
+def test_split_and_spread_drop_every_unit():
+    assert attack.split(10, 3) == [4, 3, 3]
+    c = Coords()
+    for strat in attack.STRATEGIES:
+        army = Army("a", 1, strat, troops=[TroopDrop(0, 37, "tank"), TroopDrop(1, 53, "main"),
+                                          TroopDrop(2, 11, "cleanup")])
+        steps = attack.plan_attack(army, c, [(400, 300), (1200, 600)])
+        assert sum(n for s in steps for _, n in s.drops) == 101
+        assert steps[0].slot == 0  # tanks go first
+
+
+def test_drop_points_avoid_troop_bar():
+    c = Coords()
+    army = Army("a", 1, "edge_spread", troops=[TroopDrop(0, 200, "main")])
+    for s in attack.plan_attack(army, c, []):
+        for (x, y), _ in s.drops:
+            assert y < 785
+
+
+def test_walls_resource_choice():
+    w = {"resource": "both", "keep_gold": 1000, "keep_elixir": 1000}
+    assert resources_to_use(2000, 500, w) == ["gold"]
+    assert resources_to_use(2000, 2000, dict(w, resource="elixir")) == ["elixir"]
+
+
+def test_vision_reads_sim_bases(templates):
+    d, c = sim.SimDevice(seed=7), Coords()
+    d.tap(*c.p("attack_button")); d.tap(*c.p("find_match"))
+    for _ in range(15):
+        info = read_base(d.screenshot(), c, templates, 0.8)
+        assert (info.gold, info.elixir, info.dark) == (d.base.gold, d.base.elixir, d.base.dark)
+        assert info.collector_count == d.base.full_count
+        d.tap(*c.p("next_base"))
+
+
+def test_digit_ocr_numbers(templates):
+    import numpy as np
+    for n in [0, 7, 10, 1_000_001, 987_654, 12_345_678]:
+        img = np.full((60, 260, 3), sim.NUM_BG, np.uint8)
+        import cv2
+        cv2.putText(img, sim.fmt(n), (6, 40), sim.FONT, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
+        assert vision.read_digits(img, templates) == n

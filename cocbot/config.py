@@ -1,0 +1,68 @@
+"""Load and save config.yaml."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = ROOT / "config.yaml"
+VALID_STRATEGIES = {"collector_snipe", "edge_spread", "one_side"}
+
+
+@dataclass
+class TroopDrop:
+    slot: int
+    count: int
+    role: str = "main"   # tank | support | main | cleanup
+
+
+@dataclass
+class Army:
+    name: str
+    quick_train_slot: int
+    strategy: str
+    cost_elixir: int = 0
+    cost_dark: int = 0
+    troops: list[TroopDrop] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Army":
+        strategy = d.get("strategy", "edge_spread")
+        if strategy not in VALID_STRATEGIES:
+            raise ValueError(f"Army '{d.get('name')}': unknown strategy '{strategy}'. "
+                             f"Use one of {sorted(VALID_STRATEGIES)}")
+        return cls(
+            name=d["name"],
+            quick_train_slot=int(d.get("quick_train_slot", 1)),
+            strategy=strategy,
+            cost_elixir=int(d.get("cost_elixir", 0)),
+            cost_dark=int(d.get("cost_dark", 0)),
+            troops=[TroopDrop(int(t["slot"]), int(t["count"]), t.get("role", "main"))
+                    for t in d.get("troops", [])],
+        )
+
+
+def load(path: Path = CONFIG_PATH) -> dict:
+    with open(path, encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+    cfg.setdefault("coords", {})
+    cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
+    if not cfg["_armies"]:
+        raise ValueError("config.yaml needs at least one army under 'armies'")
+    return cfg
+
+
+def save(cfg: dict, path: Path = CONFIG_PATH) -> None:
+    out = {k: v for k, v in cfg.items() if not k.startswith("_")}
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(out, f, sort_keys=False, allow_unicode=True)
+
+
+def active_army(cfg: dict) -> Army:
+    name = cfg.get("active_army")
+    for a in cfg["_armies"]:
+        if a.name == name:
+            return a
+    return cfg["_armies"][0]

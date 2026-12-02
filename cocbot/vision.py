@@ -1,0 +1,144 @@
+"""Template matching and number reading."""
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+try:
+    import pytesseract
+except ImportError:  # OCR is optional until you actually run the bot
+    pytesseract = None
+
+
+class Templates:
+    """Loads PNG templates from the templates/ folder by name.
+
+    A name may have several variants: collector_gold_full.png,
+    collector_gold_full_2.png, ... are all used for "collector_gold_full".
+    Missing templates are reported once and treated as "not found".
+    """
+
+    def __init__(self, folder: str | Path, scale: float = 1.0):
+        self.folder = Path(folder)
+        self.scale = scale
+        self._cache: dict[str, list[np.ndarray]] = {}
+        self._warned: set[str] = set()
+
+    def get(self, name: str, warn: bool = True) -> list[np.ndarray]:
+        if name not in self._cache:
+            imgs = []
+            for path in sorted(self.folder.glob(f"{name}*.png")):
+                stem = path.stem
+                if stem != name and not re.fullmatch(rf"{re.escape(name)}_\d+", stem):
+                    continue
+                img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+                if img is None:
+                    continue
+                if self.scale != 1.0:
+                    img = cv2.resize(img, None, fx=self.scale, fy=self.scale)
+                imgs.append(img)
+            self._cache[name] = imgs
+        if not self._cache[name] and warn and name not in self._warned:
+            log.warning("Template '%s' missing in %s (see templates/README.md)", name, self.folder)
+            self._warned.add(name)
+        return self._cache[name]
+
+    def has(self, name: str) -> bool:
+        return bool(self.get(name, warn=False))
+
+
+def find_all(screen: np.ndarray, templates: list[np.ndarray], threshold: float = 0.8,
+             min_dist: int = 20) -> list[tuple[int, int, float]]:
+    """Return centre points (x, y, score) of every match above threshold."""
+    hits: list[tuple[int, int, float]] = []
+    for tpl in templates:
+        th, tw = tpl.shape[:2]
+        if th > screen.shape[0] or tw > screen.shape[1]:
+            continue
+        res = cv2.matchTemplate(screen, tpl, cv2.TM_CCOEFF_NORMED)
+        ys, xs = np.where(res >= threshold)
+        for x, y in zip(xs, ys):
+            hits.append((int(x + tw // 2), int(y + th // 2), float(res[y, x])))
+    # simple non-maximum suppression: keep best, drop neighbours
+    hits.sort(key=lambda h: -h[2])
+    kept: list[tuple[int, int, float]] = []
+    for h in hits:
+        if all((h[0] - k[0]) ** 2 + (h[1] - k[1]) ** 2 >= min_dist ** 2 for k in kept):
+            kept.append(h)
+    return kept
+
+
+def find_one(screen: np.ndarray, templates: list[np.ndarray],
+             threshold: float = 0.8) -> tuple[int, int] | None:
+    hits = find_all(screen, templates, threshold)
+    return (hits[0][0], hits[0][1]) if hits else None
+
+
+def crop(screen: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
+    x, y, w, h = region
+    return screen[y:y + h, x:x + w]
+
+
+def parse_number(text: str) -> int | None:
+    digits = re.sub(r"[^0-9]", "", text)
+    return int(digits) if digits else None
+
+
+def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.8) -> int | None:
+    """Template-matching OCR: find every digit_0..digit_9 match, sort left to right.
+
+    Faster and more predictable than Tesseract on a fixed game font, but it
+    needs one small crop per digit (templates/digit_0.png ... digit_9.png).
+    """
+    hits: list[tuple[int, int, float, str]] = []
+    widths = []
+    for d in "0123456789":
+        tpls = templates.get(f"digit_{d}")
+        widths += [t.shape[1] for t in tpls]
+        for x, y, s in find_all(img, tpls, threshold, min_dist=3):
+            hits.append((x, y, s, d))
+    if not hits:
+        return None
+    # cross-digit suppression: a '3' may also match '8' at the same spot; keep the best
+    widths.sort()
+    min_gap = max(4, int(widths[len(widths) // 2] * 0.6))
+    hits.sort(key=lambda h: -h[2])
+    kept: list[tuple[int, int, float, str]] = []
+    for h in hits:
+        if all(abs(h[0] - k[0]) >= min_gap for k in kept):
+            kept.append(h)
+    kept.sort(key=lambda h: h[0])
+    return int("".join(h[3] for h in kept))
+
+
+def has_digit_templates(templates: "Templates") -> bool:
+    return all(templates.has(f"digit_{d}") for d in "0123456789")
+
+
+def read_number(screen: np.ndarray, region: tuple[int, int, int, int],
+                tesseract_cmd: str | None = None,
+                templates: "Templates | None" = None) -> int | None:
+    """Read a number such as '1 234 567' from a screen region. None if unreadable.
+
+    Uses digit templates when all ten exist, otherwise Tesseract.
+    """
+    if templates is not None and has_digit_templates(templates):
+        return read_digits(crop(screen, region), templates)
+    if pytesseract is None:
+        raise RuntimeError("pytesseract is not installed (pip install pytesseract)")
+    if tesseract_cmd:
+        pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+    img = crop(screen, region)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gray = cv2.resize(gray, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    # CoC numbers are bright with a dark outline: keep only the bright core.
+    _, bw = cv2.threshold(gray, 200, 255, cv2.THRESH_BINARY_INV)
+    text = pytesseract.image_to_string(
+        bw, config="--psm 7 -c tessedit_char_whitelist=0123456789")
+    return parse_number(text)

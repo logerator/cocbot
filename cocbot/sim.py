@@ -1,0 +1,337 @@
+"""A simulated farming game for developing and testing the bot without BlueStacks.
+
+`SimDevice` has the same interface as `adb.Device` (screenshot, tap, swipe,
+tap_many, resolution, connect), so the real bot code runs unchanged against
+it: same screen detection, same template matching, same digit OCR, same taps.
+It is a stand-in with simple shapes and text, not a copy of any real game's art.
+
+`make_templates()` renders the sim's own buttons, collectors and digits and
+saves crops, the same way you will crop templates from real screenshots.
+
+Run:  python main.py --sim
+"""
+from __future__ import annotations
+
+import random
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from . import coords as C
+
+W, H = C.BASE_W, C.BASE_H
+FONT = cv2.FONT_HERSHEY_SIMPLEX
+NUM_BG = (40, 40, 40)
+MAP_BG = (70, 130, 70)
+
+# name -> (point name or (x, y), (w, h), BGR colour, label)
+BUTTONS = {
+    "btn_attack":        ("attack_button", (150, 70), (0, 140, 255), "ATTACK"),
+    "army":              ("army_button", (150, 60), (180, 120, 60), "ARMY"),
+    "builder":           ("builder_button", (120, 46), (90, 90, 160), "BUILD"),
+    "btn_find_match":    ("find_match", (260, 80), (0, 170, 230), "FIND MATCH"),
+    "close":             ("close_window", (60, 60), (40, 40, 210), "X"),
+    "train_window":      ((500, 90), (300, 60), (120, 80, 40), "TRAIN ARMY"),
+    "quick_tab":         ("quick_train_tab", (160, 50), (150, 110, 60), "QUICK"),
+    "builder_window":    ((800, 150), (360, 60), (80, 60, 120), "BUILDER MENU"),
+    "builder_wall_entry": ((800, 420), (360, 56), (110, 110, 110), "Wall"),
+    "btn_upgrade_gold":  ((700, 820), (170, 64), (0, 200, 240), "UP GOLD"),
+    "btn_upgrade_elixir": ((900, 820), (170, 64), (200, 60, 200), "UP ELIX"),
+    "confirm":           ("upgrade_confirm", (220, 70), (60, 180, 60), "CONFIRM"),
+    "btn_next":          ("next_base", (170, 80), (0, 160, 240), "NEXT"),
+    "btn_end_battle":    ("end_battle", (150, 60), (50, 50, 200), "END"),
+    "okay":              ("end_battle_confirm", (180, 64), (60, 180, 60), "OKAY"),
+    "btn_return_home":   ("return_home", (280, 70), (60, 170, 60), "RETURN HOME"),
+}
+for i, pt in C.QUICK_TRAIN_SLOTS.items():
+    BUTTONS[f"train_{i}"] = (pt, (200, 70), (60, 150, 200), f"TRAIN {i}")
+
+COLLECTOR_COLOURS = {"gold": (0, 210, 250), "elixir": (200, 50, 200), "dark": (60, 30, 40)}
+SCREEN_BUTTONS = {
+    "home": ["btn_attack", "army", "builder"],
+    "multiplayer": ["btn_find_match", "close"],
+    "train": ["train_window", "quick_tab", "train_1", "train_2", "train_3", "close"],
+    "builder": ["builder_window", "builder_wall_entry", "close"],
+    "wall_selected": ["btn_upgrade_gold", "btn_upgrade_elixir", "close"],
+    "wall_confirm": ["confirm", "close"],
+    "scout": ["btn_next", "btn_end_battle"],
+    "battle": ["btn_end_battle"],
+    "end_confirm": ["okay"],
+    "results": ["btn_return_home"],
+}
+
+
+def _rect(name: str) -> tuple[int, int, int, int]:
+    where, (w, h), _, _ = BUTTONS[name]
+    x, y = C.POINTS[where] if isinstance(where, str) else where
+    return x - w // 2, y - h // 2, w, h
+
+
+def _draw_button(img, name: str) -> None:
+    x, y, w, h = _rect(name)
+    _, _, colour, label = BUTTONS[name]
+    cv2.rectangle(img, (x, y), (x + w, y + h), colour, -1)
+    cv2.rectangle(img, (x, y), (x + w, y + h), (20, 20, 20), 3)
+    (tw, th), _ = cv2.getTextSize(label, FONT, 0.9, 2)
+    cv2.putText(img, label, (x + (w - tw) // 2, y + (h + th) // 2), FONT, 0.9,
+                (255, 255, 255), 2, cv2.LINE_AA)
+
+
+def fmt(n: int) -> str:
+    return f"{n:,}".replace(",", " ")
+
+
+def _draw_number(img, region: str, value: int) -> None:
+    x, y, w, h = C.REGIONS[region]
+    cv2.rectangle(img, (x, y), (x + w, y + h), NUM_BG, -1)
+    cv2.putText(img, fmt(value), (x + 6, y + h - 9), FONT, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
+
+
+def _draw_collector(img, x: int, y: int, kind: str, full: bool) -> None:
+    cv2.circle(img, (x, y), 24, (20, 20, 20), -1)
+    cv2.circle(img, (x, y), 21, COLLECTOR_COLOURS[kind], -1)
+    if full:  # a "pile" on top: bright cap plus a highlight
+        cv2.rectangle(img, (x - 17, y - 16), (x + 17, y - 2), (255, 255, 255), -1)
+        cv2.circle(img, (x, y + 9), 6, (255, 255, 255), -1)
+    else:
+        cv2.rectangle(img, (x - 10, y + 2), (x + 10, y + 8), (30, 30, 30), -1)
+
+
+@dataclass
+class SimBase:
+    gold: int
+    elixir: int
+    dark: int
+    collectors: list[tuple[int, int, str, bool]] = field(default_factory=list)
+
+    @property
+    def full_count(self) -> int:
+        return sum(1 for c in self.collectors if c[3])
+
+    @staticmethod
+    def random(rng: random.Random) -> "SimBase":
+        dead = rng.random() < 0.35            # inactive base: full collectors, big loot
+        mult = rng.uniform(1.5, 3.0) if dead else rng.uniform(0.3, 1.2)
+        base = SimBase(int(rng.uniform(80_000, 250_000) * mult),
+                       int(rng.uniform(80_000, 250_000) * mult),
+                       int(rng.uniform(300, 2500) * mult))
+        spots: list[tuple[int, int]] = []
+        while len(spots) < rng.randint(6, 10):
+            x, y = rng.randint(330, 1270), rng.randint(140, 720)
+            if all((x - a) ** 2 + (y - b) ** 2 > 90 ** 2 for a, b in spots):
+                spots.append((x, y))
+        for i, (x, y) in enumerate(spots):
+            kind = "dark" if i % 5 == 4 else ("gold" if i % 2 == 0 else "elixir")
+            full = rng.random() < (0.8 if dead else 0.2)
+            base.collectors.append((x, y, kind, full))
+        return base
+
+
+class SimDevice:
+    """Fake device running a tiny farming game state machine."""
+
+    def __init__(self, seed: int | None = None, battle_seconds: float = 3.0):
+        self.rng = random.Random(seed)
+        self.battle_seconds = battle_seconds
+        self.lock = threading.Lock()
+        self.state = "home"
+        self.storage = {"gold": 5_200_000, "elixir": 5_600_000, "dark": 40_000}
+        self.troops: dict[int, int] = {}
+        self.selected: int | None = None
+        self.base: SimBase | None = None
+        self.deployed = 0
+        self.battle_start: float | None = None
+        self.result = {"gold": 0, "elixir": 0, "dark": 0}
+        self.bases_seen = 0
+        self.taps = 0
+
+    # -- device interface ---------------------------------------------------------
+    def connect(self) -> None:
+        pass
+
+    def resolution(self) -> tuple[int, int]:
+        return W, H
+
+    def screenshot(self) -> np.ndarray:
+        with self.lock:
+            self._tick()
+            return self._render()
+
+    def tap(self, x: int, y: int, wait: float | None = None) -> None:
+        with self.lock:
+            self._tick()
+            self._on_tap(int(x), int(y))
+
+    def tap_many(self, x: int, y: int, count: int, gap: float = 0.0) -> None:
+        for _ in range(count):
+            self.tap(x, y)
+
+    def swipe(self, *args, **kwargs) -> None:
+        pass
+
+    # -- game logic -------------------------------------------------------------------
+    def _hit(self, x: int, y: int) -> str | None:
+        for name in SCREEN_BUTTONS.get(self.state, []):
+            bx, by, bw, bh = _rect(name)
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                return name
+        return None
+
+    def _troop_slot_at(self, x: int, y: int) -> int | None:
+        for i in range(4):
+            sx = C.TROOP_BAR_X0 + i * C.TROOP_BAR_STEP
+            if abs(x - sx) <= 45 and abs(y - C.TROOP_BAR_Y) <= 45:
+                return i
+        return None
+
+    def _new_base(self) -> None:
+        self.base = SimBase.random(self.rng)
+        self.bases_seen += 1
+        self.deployed = 0
+        self.selected = None
+
+    def _finish_battle(self) -> None:
+        b = self.base
+        frac = min(1.0, self.deployed / 40) * (0.5 + 0.05 * min(b.full_count, 9))
+        self.result = {"gold": int(b.gold * frac), "elixir": int(b.elixir * frac),
+                       "dark": int(b.dark * frac)}
+        self.state = "results"
+        self.battle_start = None
+
+    def _tick(self) -> None:
+        if self.state == "battle" and self.battle_start is not None:
+            if time.monotonic() - self.battle_start >= self.battle_seconds:
+                self._finish_battle()
+
+    def _on_tap(self, x: int, y: int) -> None:
+        self.taps += 1
+        hit = self._hit(x, y)
+        s = self.state
+        if s == "home":
+            if hit == "btn_attack":
+                self.state = "multiplayer"
+            elif hit == "army":
+                self.state = "train"
+            elif hit == "builder":
+                self.state = "builder"
+        elif s == "multiplayer":
+            if hit == "btn_find_match":
+                self._new_base()
+                self.state = "scout"
+            elif hit == "close":
+                self.state = "home"
+        elif s == "train":
+            if hit and hit.startswith("train_") and hit != "train_window":
+                self.troops = {i: 100 for i in range(4)}
+                self.storage["elixir"] = max(0, self.storage["elixir"] - 60_000)
+            elif hit == "close":
+                self.state = "home"
+        elif s == "builder":
+            if hit == "builder_wall_entry":
+                self.state = "wall_selected"
+            elif hit == "close":
+                self.state = "home"
+        elif s == "wall_selected":
+            if hit in ("btn_upgrade_gold", "btn_upgrade_elixir"):
+                self.pending = "gold" if hit == "btn_upgrade_gold" else "elixir"
+                self.state = "wall_confirm"
+            elif hit == "close":
+                self.state = "home"
+        elif s == "wall_confirm":
+            if hit == "confirm" and self.storage[self.pending] >= 300_000:
+                self.storage[self.pending] -= 300_000
+            if hit in ("confirm", "close"):
+                self.state = "home"
+        elif s in ("scout", "battle"):
+            if hit == "btn_next" and s == "scout":
+                self._new_base()
+            elif hit == "btn_end_battle":
+                self.state = "end_confirm"
+            else:
+                slot = self._troop_slot_at(x, y)
+                if slot is not None:
+                    self.selected = slot
+                elif self.selected is not None and hit is None and y < 790 \
+                        and self.troops.get(self.selected, 0) > 0:
+                    self.troops[self.selected] -= 1
+                    self.deployed += 1
+                    if s == "scout":
+                        self.state = "battle"
+                        self.battle_start = time.monotonic()
+        elif s == "end_confirm":
+            if hit == "okay":
+                if self.deployed:
+                    self._finish_battle()
+                else:
+                    self.state = "home"
+        elif s == "results":
+            if hit == "btn_return_home":
+                for k in self.storage:
+                    self.storage[k] = min(12_000_000 if k != "dark" else 300_000,
+                                          self.storage[k] + self.result[k])
+                self.state = "home"
+
+    # -- rendering ------------------------------------------------------------------------
+    def _render(self) -> np.ndarray:
+        s = self.state
+        img = np.full((H, W, 3), MAP_BG, np.uint8)
+        if s in ("home", "wall_selected", "wall_confirm"):
+            _draw_number(img, "home_gold", self.storage["gold"])
+            _draw_number(img, "home_elixir", self.storage["elixir"])
+            _draw_number(img, "home_dark", self.storage["dark"])
+        if s in ("multiplayer", "train", "builder"):
+            img[:] = (90, 70, 50)
+        if s in ("scout", "battle", "end_confirm"):
+            for x, y, kind, full in self.base.collectors:
+                _draw_collector(img, x, y, kind, full)
+            if s != "end_confirm":
+                cv2.rectangle(img, (40, 90), (250, 230), (30, 30, 30), -1)
+                _draw_number(img, "scout_gold", self.base.gold)
+                _draw_number(img, "scout_elixir", self.base.elixir)
+                _draw_number(img, "scout_dark", self.base.dark)
+                for i in range(4):
+                    sx, sy = C.TROOP_BAR_X0 + i * C.TROOP_BAR_STEP, C.TROOP_BAR_Y
+                    col = (90, 160, 220) if self.selected == i else (120, 120, 120)
+                    cv2.rectangle(img, (sx - 45, sy - 45), (sx + 45, sy + 45), col, -1)
+                    cv2.putText(img, f"x{self.troops.get(i, 0)}", (sx - 35, sy + 10), FONT,
+                                0.8, (255, 255, 255), 2)
+        if s == "results":
+            img[:] = (60, 50, 40)
+            cv2.putText(img, "VICTORY", (690, 260), FONT, 1.6, (255, 255, 255), 3)
+            _draw_number(img, "result_gold", self.result["gold"])
+            _draw_number(img, "result_elixir", self.result["elixir"])
+            _draw_number(img, "result_dark", self.result["dark"])
+        for name in SCREEN_BUTTONS.get(s, []):
+            _draw_button(img, name)
+        return img
+
+
+# -- template generation ------------------------------------------------------------------
+def make_templates(folder: str | Path) -> Path:
+    """Write the sim's templates (buttons, collectors, digits) as PNG crops."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    pad = 2
+    for name in BUTTONS:
+        if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall")):
+            continue
+        img = np.full((H, W, 3), MAP_BG, np.uint8)
+        _draw_button(img, name)
+        x, y, w, h = _rect(name)
+        cv2.imwrite(str(folder / f"{name}.png"), img[y + pad:y + h - pad, x + pad:x + w - pad])
+    for kind, tpl in (("gold", "collector_gold_full"), ("elixir", "collector_elixir_full"),
+                      ("dark", "drill_full")):
+        img = np.full((100, 100, 3), MAP_BG, np.uint8)
+        _draw_collector(img, 50, 50, kind, True)
+        cv2.imwrite(str(folder / f"{tpl}.png"), img[24:77, 24:77])
+    for d in "0123456789":
+        img = np.full((60, 60, 3), NUM_BG, np.uint8)
+        cv2.putText(img, d, (15, 40), FONT, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
+        ys, xs = np.where(img[:, :, 0] > 60)
+        cv2.imwrite(str(folder / f"digit_{d}.png"),
+                    img[ys.min() - 2:ys.max() + 3, xs.min() - 2:xs.max() + 3])
+    return folder

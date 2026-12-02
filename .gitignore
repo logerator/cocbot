@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+sim_templates/
+screenshots/
+loot_log.csv
+.pytest_cache/

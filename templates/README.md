@@ -1,0 +1,54 @@
+# Templates you need to capture
+
+The bot finds buttons and buildings by matching small PNG crops ("templates")
+against the screen. These have to come from **your own screenshots**, because
+they depend on your game language, BlueStacks resolution and graphics settings.
+None are shipped. The simulator (`python main.py --sim`) generates its own set
+in `sim_templates/` so you can see what they look like.
+
+## How to make one
+
+1. Set BlueStacks to **1600x900** (Settings > Display). Other sizes are scaled,
+   but templates match best at the size they were cut at.
+2. Get the game to the screen you need and run `python main.py --capture`.
+3. Open the PNG from `screenshots/` in Paint or any editor, crop tightly around
+   the item, and save it here with the exact name below.
+4. Several variants are allowed: `btn_next.png`, `btn_next_2.png`, ...
+
+Crop something that **does not change**: button text and icon, not numbers or
+animated parts. Leave out the background where you can.
+
+## Required
+
+| File | What to crop | Used for |
+|---|---|---|
+| `btn_attack.png` | "Attack!" button on the home screen | detecting the home screen |
+| `btn_find_match.png` | "Find a Match" button | detecting the multiplayer screen |
+| `btn_next.png` | "Next" button while scouting | detecting the scouting screen |
+| `btn_end_battle.png` | "End Battle" / "Surrender" button | detecting a battle |
+| `btn_return_home.png` | "Return Home" on the results screen | detecting results |
+| `train_window.png` | title area of the Army/Train window | closing it if stuck |
+| `builder_window.png` | title area of the builder menu | closing it if stuck |
+| `collector_gold_full.png` | a gold mine that is visibly full, while scouting | full-collector detection |
+| `collector_elixir_full.png` | a full elixir collector | full-collector detection |
+| `drill_full.png` | a full dark elixir drill | full-collector detection |
+
+Collectors look different per level. Add one variant per level you see often
+(`collector_gold_full_2.png` etc). Crop the full-looking part only, so empty
+collectors don't match. Raise `match_threshold` in config.yaml if empty ones
+still get counted.
+
+## For wall upgrades
+
+| File | What to crop |
+|---|---|
+| `builder_wall_entry.png` | the "Wall" row in the builder menu list |
+| `btn_upgrade_gold.png` | the upgrade-with-gold button shown after a wall is selected |
+| `btn_upgrade_elixir.png` | the upgrade-with-elixir button |
+
+## Optional: digit OCR (recommended)
+
+`digit_0.png` ... `digit_9.png`: one crop per digit from the loot numbers on
+the scouting screen. With all ten present, the bot reads numbers by template
+matching instead of Tesseract, which is faster and more reliable on the game
+font. Without them it falls back to Tesseract.

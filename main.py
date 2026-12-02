@@ -1,0 +1,104 @@
+"""cocbot entry point.
+
+  python main.py              dashboard, connected to BlueStacks over ADB
+  python main.py --sim        dashboard, connected to the built-in simulator
+  python main.py --capture    save one BlueStacks screenshot to screenshots/
+  python main.py --sim --headless 5   run 5 cycles without a window, print stats
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import queue
+import threading
+import time
+from pathlib import Path
+
+from cocbot import config
+from cocbot.loot import LootTracker
+from cocbot.vision import Templates
+
+ROOT = Path(__file__).resolve().parent
+
+
+def build(args):
+    cfg = config.load()
+    if args.sim:
+        from cocbot.sim import SimDevice, make_templates
+        device = SimDevice(seed=args.seed)
+        tpl_dir = make_templates(ROOT / "sim_templates")
+        # the sim's battles last seconds, not minutes
+        cfg["battle"].update(wait_after_deploy=6, max_seconds=20, train_wait=0)
+        cfg["_no_save"] = True
+        log_path = None
+    else:
+        from cocbot.adb import Device
+        c = cfg["connection"]
+        device = Device(c["adb_path"], c["serial"], float(c.get("action_delay", 0.4)))
+        device.connect()
+        tpl_dir = ROOT / "templates"
+        log_path = ROOT / "loot_log.csv"
+    w, _ = device.resolution()
+    templates = Templates(tpl_dir, scale=w / 1600)
+    tracker = LootTracker(log_path)
+    events: queue.Queue = queue.Queue()
+    lock = threading.Lock()
+    from cocbot.bot import Bot
+    bot = Bot(device, cfg, templates, tracker, events, lock)
+    return cfg, lock, events, tracker, bot
+
+
+def capture() -> None:
+    import cv2
+    from cocbot.adb import Device
+    c = config.load()["connection"]
+    d = Device(c["adb_path"], c["serial"])
+    d.connect()
+    out = ROOT / "screenshots"
+    out.mkdir(exist_ok=True)
+    path = out / f"screen_{time.strftime('%Y%m%d_%H%M%S')}.png"
+    cv2.imwrite(str(path), d.screenshot())
+    print(f"Saved {path} ({d.resolution()[0]}x{d.resolution()[1]})")
+
+
+def headless(bot, tracker, events, cycles: int) -> None:
+    from cocbot.bot import BotStopped
+    tracker.start()
+    try:
+        for _ in range(cycles):
+            bot.cycle()
+            while not events.empty():
+                ev = events.get()
+                if ev["type"] == "log":
+                    print(ev["time"], ev["text"])
+    except BotStopped:
+        pass
+    tracker.pause()
+    ph, net = tracker.per_hour(), tracker.net()
+    print(f"\n{tracker.attacks} attacks, {tracker.walls_upgraded} walls upgraded")
+    print(f"net loot: {net.gold:,} gold, {net.elixir:,} elixir, {net.dark:,} dark")
+    print(f"per hour: {ph.gold:,} gold, {ph.elixir:,} elixir, {ph.dark:,} dark")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--sim", action="store_true", help="use the built-in simulator")
+    ap.add_argument("--seed", type=int, default=None, help="simulator random seed")
+    ap.add_argument("--capture", action="store_true", help="save a BlueStacks screenshot")
+    ap.add_argument("--headless", type=int, metavar="N", help="run N cycles without a window")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.capture:
+        return capture()
+    cfg, lock, events, tracker, bot = build(args)
+    if args.headless:
+        return headless(bot, tracker, events, args.headless)
+    from cocbot.dashboard import Dashboard
+    Dashboard(bot, cfg, lock, events, tracker,
+              title="cocbot (simulator)" if args.sim else "cocbot").run()
+
+
+if __name__ == "__main__":
+    main()
