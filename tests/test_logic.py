@@ -422,8 +422,17 @@ def test_walls_close_the_shop_if_confirm_opens_it(templates):
     """Confirming without enough loot opens the Shop: close it with its X, buy nothing."""
     dev, notes = sim.SimDevice(seed=1), []
     dev.storage["gold"] = dev.storage["elixir"] = 100_000  # less than a sim wall costs
+    dev.red_price = False  # the red-price check missed it
     assert _walls(templates, dev, notes).run() == 0
     assert dev.state == "home" and any("opened the Shop" in m for m in notes)
+
+
+def test_walls_stop_without_confirming_when_the_price_is_red(templates):
+    dev, notes = sim.SimDevice(seed=1), []
+    dev.storage["gold"] = dev.storage["elixir"] = 100_000  # less than a sim wall costs
+    assert _walls(templates, dev, notes).run() == 0
+    assert dev.state == "home" and any("price is red" in m for m in notes)
+    assert not any("Shop" in m or "didn't drop" in m for m in notes)
 
 
 def test_go_home_does_not_close_a_weakly_matched_window(templates):

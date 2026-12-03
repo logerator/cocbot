@@ -27,6 +27,10 @@ BUTTON_SCALES = tuple(round(0.9 + 0.025 * i, 3) for i in range(11))  # 0.9 .. 1.
 SELECT_TIMEOUT = 5.0  # the camera glides to the wall before its label and buttons show
 DIALOG_TIMEOUT = 5.0  # the game can take a few seconds to open a dialog or spend loot
 PANEL_SHIFT = 435     # px the builder panel pushes the resource bars to the left
+# The price on the dialog's gold Confirm button (1600x900). The game draws it red when
+# there isn't enough loot; pressing Confirm then only opens the Shop.
+CONFIRM_PRICE_AREA = (1040, 785, 1190, 818)
+RED_PRICE_SHARE = 0.1  # measured: red price ~0.24 of the area, white price 0
 
 
 def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
@@ -277,6 +281,22 @@ class WallUpgrader:
                 return
             self.d.tap(*self.c.p("builder_close"), wait=1.0, allow=True)
 
+    def _price_is_red(self, img=None) -> bool:
+        """Whether the Confirm price is drawn red (can't afford it). Needs two frames that
+        agree, since a capture now and then comes back odd."""
+        import numpy as np
+        hits = 0
+        for i in range(2):
+            im = img if (i == 0 and img is not None) else self.d.screenshot()
+            x0, y0 = self.c.scale(*CONFIRM_PRICE_AREA[:2])
+            x1, y1 = self.c.scale(*CONFIRM_PRICE_AREA[2:])
+            roi = im[y0:y1, x0:x1].astype(np.int16)
+            b, g, r = roi[..., 0], roi[..., 1], roi[..., 2]
+            red = ((r > 190) & (r - g > 60) & (r - b > 60)).mean()
+            white = ((r > 200) & (g > 200) & (b > 200)).mean()
+            hits += red > RED_PRICE_SHARE and red > white
+        return hits == 2
+
     def _close_dialog(self) -> None:
         self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
 
@@ -358,6 +378,12 @@ class WallUpgrader:
                 break
             dialog = self.t.get("upgrade_window", warn=False)
             self._wait(0.5)  # a Confirm tap while the dialog is still popping in gets ignored
+            if self._price_is_red():
+                # Not enough loot for this wall: Confirm would only open the Shop.
+                self.note("Walls: not enough loot for the next wall (its price is red), "
+                          "so walls stop until the next round")
+                self._close_dialog()
+                break
             after, dropped = before, False
             for attempt in range(2):
                 confirm = find_one_scaled(self.d.screenshot(),
