@@ -29,7 +29,7 @@ animated parts. Leave out the background where you can.
 | `btn_end_battle.png` | "End Battle" / "Surrender" button | detecting a battle |
 | `btn_return_home.png` | "Return Home" on the results screen | detecting results |
 | `train_window.png` | title area of the Army/Train window | closing it if stuck |
-| `builder_window.png` | title area of the builder menu | closing it if stuck |
+| `builder_window.png` | "Buildings & Heroes" title of the builder panel | closing it if stuck |
 | `collector_gold_full.png` | a gold mine that is visibly full, while scouting | full-collector detection |
 | `collector_elixir_full.png` | a full elixir collector | full-collector detection |
 | `drill_full.png` | a full dark elixir drill | full-collector detection |
@@ -43,7 +43,7 @@ still get counted.
 
 | File | What to crop |
 |---|---|
-| `builder_wall_entry.png` | the "Wall" row in the builder menu list |
+| `builder_wall_entry.png` | the "Wall" row in the Buildings & Heroes list (under Other upgrades; you may need to scroll) |
 | `btn_upgrade_gold.png` | the upgrade-with-gold button shown after a wall is selected |
 | `btn_upgrade_elixir.png` | the upgrade-with-elixir button |
 

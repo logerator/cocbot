@@ -43,10 +43,11 @@ class WallUpgrader:
             if hit:
                 self.d.tap(*hit, wait=0.8)
                 return True
-            # plain fixed scroll of the builder list
-            x, _ = self.c.p("builder_button")
-            self.d.swipe(x, self.c.scale(0, 500)[1], x, self.c.scale(0, 200)[1], ms=500, wait=0.6)
-        self.d.tap(*self.c.p("close_window"), wait=0.5)
+            # plain fixed scroll of the builder list, from lower to upper in the panel
+            x, y = self.c.p("builder_list")
+            dy = self.c.scale(0, 250)[1]
+            self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
+        self.d.tap(*self.c.p("builder_close"), wait=0.5)
         return False
 
     def run(self, on_upgrade=None, stop=None) -> int:

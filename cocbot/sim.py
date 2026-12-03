@@ -35,10 +35,11 @@ BUTTONS = {
     "builder":           ("builder_button", (120, 46), (90, 90, 160), "BUILD"),
     "btn_find_match":    ("find_match", (260, 80), (0, 170, 230), "FIND MATCH"),
     "close":             ("close_window", (60, 60), (40, 40, 210), "X"),
+    "builder_close":     ("builder_close", (44, 44), (40, 40, 210), "X"),
     "train_window":      ((500, 90), (300, 60), (120, 80, 40), "TRAIN ARMY"),
     "quick_tab":         ("quick_train_tab", (160, 50), (150, 110, 60), "QUICK"),
-    "builder_window":    ((800, 150), (360, 60), (80, 60, 120), "BUILDER MENU"),
-    "builder_wall_entry": ((800, 420), (360, 56), (110, 110, 110), "Wall"),
+    "builder_window":    ((1390, 29), (300, 50), (80, 60, 120), "BUILDINGS"),
+    "builder_wall_entry": ((1390, 420), (360, 56), (110, 110, 110), "Wall"),
     "btn_upgrade_gold":  ((700, 820), (170, 64), (0, 200, 240), "UP GOLD"),
     "btn_upgrade_elixir": ((900, 820), (170, 64), (200, 60, 200), "UP ELIX"),
     "confirm":           ("upgrade_confirm", (220, 70), (60, 180, 60), "CONFIRM"),
@@ -55,7 +56,7 @@ SCREEN_BUTTONS = {
     "home": ["btn_attack", "army", "builder"],
     "multiplayer": ["btn_find_match", "close"],
     "train": ["train_window", "quick_tab", "train_1", "train_2", "train_3", "close"],
-    "builder": ["builder_window", "builder_wall_entry", "close"],
+    "builder": ["builder_window", "builder_wall_entry", "builder_close"],
     "wall_selected": ["btn_upgrade_gold", "btn_upgrade_elixir", "close"],
     "wall_confirm": ["confirm", "close"],
     "scout": ["btn_next", "btn_end_battle"],
@@ -235,7 +236,7 @@ class SimDevice:
         elif s == "builder":
             if hit == "builder_wall_entry":
                 self.state = "wall_selected"
-            elif hit == "close":
+            elif hit == "builder_close":
                 self.state = "home"
         elif s == "wall_selected":
             if hit in ("btn_upgrade_gold", "btn_upgrade_elixir"):

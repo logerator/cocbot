@@ -88,7 +88,7 @@ process into an elevated window.
 
 | What | Where | Why |
 |---|---|---|
-| End-battle dialog, builder menu, dark elixir rows | `cocbot/coords.py` (marked GUESS) | Everything else was measured from real screenshots |
+| End-battle dialog, dark elixir rows | `cocbot/coords.py` (marked GUESS) | Everything else was measured from real screenshots |
 | Window title | `config.yaml` `window_title` | Check that it matches the title Google Play Games actually gives the game window |
 | Deployment edge lines | `coords.py` `EDGES` | Depend on zoom. Zoom fully out before starting |
 | Troop costs per army | `config.yaml` | Depend on your troop levels |

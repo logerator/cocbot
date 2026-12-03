@@ -23,7 +23,9 @@ POINTS = {
     "end_battle_confirm":   (960, 600),   # GUESS "Okay" on the end-battle dialog
     "return_home":          (803, 775),   # MEASURED results "Return Home"
     "close_window":         (1472, 122),  # MEASURED red X on My Army (most popups use the same spot)
-    "builder_button":       (1517, 726),  # GUESS builders "2/2" above Build (bottom-right)
+    "builder_button":       (1517, 726),  # MEASURED builders "2/2" above Build: opens Buildings & Heroes
+    "builder_list":         (1390, 450),  # MEASURED middle of the Buildings & Heroes list (scrolls)
+    "builder_close":        (1577, 29),   # MEASURED red X on Buildings & Heroes
     "upgrade_button":       (995, 723),   # MEASURED "Upgrade" under a selected wall (4th button)
     "upgrade_confirm":      (1124, 784),  # MEASURED "Confirm" in the Upgrade Wall dialog
     # Only used with battle.quick_train: true (older game versions that queue training)
