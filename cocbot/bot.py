@@ -61,6 +61,12 @@ NO_TAP_ZONES = [
 ]
 
 
+# Windows closed by a fixed X that sits in (or near) a no-tap zone. Their close tap
+# needs a strong, repeated match first; see Bot.confirmed.
+CLOSE_WITH_X = ("train", "upgrade", "builder", "shop")
+CONFIRM_THRESHOLD = 0.9
+
+
 class BotStopped(Exception):
     pass
 
@@ -152,6 +158,16 @@ class Bot:
                 return name, img
         log.debug("screen: unknown")
         return "unknown", img
+
+    def confirmed(self, name: str, threshold: float = CONFIRM_THRESHOLD) -> bool:
+        """Whether screen `name` is really showing: a strong match on two screenshots in a row."""
+        tpl = self.t.get(dict(SCREENS)[name], warn=False)
+        for i in range(2):
+            if i:
+                self.wait(0.3)
+            if not find_one(self.d.screenshot(), tpl, threshold):
+                return False
+        return True
 
     def wait_for(self, target: str, timeout: float = 20, poll: float = 1.0):
         end = time.monotonic() + timeout
@@ -330,6 +346,16 @@ class Bot:
             if name == "home":
                 return
             if name == "unknown":
+                unknown += 1
+                if unknown >= 4:
+                    raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
+                self.wait(1.5)
+                continue
+            if name in CLOSE_WITH_X and not self.confirmed(name):
+                # These closes tap inside the no-tap zone by the gem bar, so a weak match
+                # isn't enough: a dialog's brown title bar once passed for My Army and the
+                # close tap hit the gem bar's + (the Shop). Treat it as unrecognised.
+                log.warning("'%s' matched only weakly; not tapping its close X", name)
                 unknown += 1
                 if unknown >= 4:
                     raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
