@@ -61,22 +61,42 @@ class WallUpgrader:
         n = lambda r: read_number(img, self.c.r(r), tess, self.t) or 0  # noqa: E731
         return Loot(n("home_gold"), n("home_elixir"), n("home_dark"))
 
-    def _open_wall(self, thr: float) -> bool:
+    def _settled_storage(self, tries: int = 5) -> Loot:
+        """Storage once the bars have finished counting down after a purchase."""
+        last = self._storage()
+        for _ in range(tries):
+            self._wait(0.5)
+            now = self._storage()
+            if now == last:
+                return now
+            last = now
+        return last
+
+    def _open_wall(self, thr: float, before: Loot, use: list[str]):
+        """True once a wall is selected. None when walls should stop (already noted)."""
         """Open the builder menu and tap the first 'Wall' entry. Scrolls if needed.
 
         Only scrolls and closes once the menu is confirmed open: its close X
         sits over the gold bar on the village screen, which opens the Shop.
         """
-        for _ in range(2):  # a tap right after a screen change is sometimes ignored
+        # A tap right after a screen change is sometimes ignored, so tap again, but only
+        # after giving the panel time to slide in: right after a battle it opens slowly,
+        # and a second tap then landed on a row inside it and opened that upgrade.
+        for _ in range(2):
             self.d.tap(*self.c.p("builder_button"), wait=0.8)
-            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+            if self._wait_for_builder(thr):
                 break
         else:
             self.note("Walls: builder menu didn't open (or builder_window.png is missing)")
-            return False
+            return None
         for _ in range(4):
-            hit = self._cheapest_wall_row(thr)
+            hit, price = self._cheapest_wall_row(thr)
             if hit:
+                if price and not self._affordable(price, before, use):
+                    self.note(f"Walls: the next wall costs {price:,}, more than there is to "
+                              "spend above the keep amounts")
+                    self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
+                    return None
                 self.d.tap(*hit, wait=0.8)
                 if self._wall_selected(thr):
                     return True
@@ -85,23 +105,42 @@ class WallUpgrader:
                           f"here (screenshot: {path})")
                 if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
                     self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
-                return False
+                return None
             # plain fixed scroll of the builder list, from lower to upper in the panel
             x, y = self.c.p("builder_list")
             dy = self.c.scale(0, 250)[1]
             self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
         if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
-        return False
+        self.note("Walls: no Wall row found in the builder menu")
+        return None
+
+    def _wait_for_builder(self, thr: float, timeout: float = 3.0) -> bool:
+        end = time.monotonic() + timeout
+        while True:
+            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                return True
+            if time.monotonic() >= end:
+                return False
+            self._wait(0.4)
+
+    def _affordable(self, price: int, have: Loot, use: list[str]) -> bool:
+        """Whether one of the allowed resources covers `price` and stays above its keep amount.
+
+        Pressing Upgrade without enough loot makes the game offer to buy the rest with
+        gems, so the bot doesn't even start an upgrade it can't pay for.
+        """
+        w = self.cfg["walls"]
+        return any(getattr(have, r) - price >= w.get(f"keep_{r}", 0) for r in use)
 
     def _cheapest_wall_row(self, thr: float):
-        """The Wall row with the lowest price. Walls of different levels get separate rows
+        """The Wall row with the lowest price, and that price (None if unreadable). Walls of different levels get separate rows
         ("Wall" at level 4 for 10 000, "Wall x 74" at level 2 for 1 000), and the cheap
         one is the one worth spending on."""
         img = self._settled_screenshot()
         hits = find_all(img, self.t.get("builder_wall_entry"), thr)
-        if len(hits) <= 1:
-            return (hits[0][0], hits[0][1]) if hits else None
+        if not hits:
+            return None, None
         ox, oy, w, h = self.c.regions["wall_row_price"]
         tess = self.cfg["connection"].get("tesseract_cmd")
         priced = []
@@ -112,9 +151,10 @@ class WallUpgrader:
             priced.append((price if price else float("inf"), y, (x, y)))
         priced.sort()
         if priced[0][0] == float("inf"):
-            self.note("Walls: couldn't read the Wall row prices, using the lowest row")
-            return max(priced, key=lambda p: p[1])[2]
-        return priced[0][2]
+            if len(priced) > 1:
+                self.note("Walls: couldn't read the Wall row prices, using the lowest row")
+            return max(priced, key=lambda p: p[1])[2], None
+        return priced[0][2], priced[0][0]
 
     def _settled_screenshot(self, tries: int = 6):
         """A screenshot taken once the builder list has stopped scrolling.
@@ -232,8 +272,7 @@ class WallUpgrader:
             use = resources_to_use(before.gold, before.elixir, w)
             if not use:
                 break
-            if not self._open_wall(thr):
-                self.note("Walls: no Wall row found in the builder menu")
+            if not self._open_wall(thr, before, use):
                 break
             btn, tpl = self._find_upgrade(use, thr)
             if not btn:
@@ -262,10 +301,12 @@ class WallUpgrader:
             # with it open reads the wrong spot. Close it first (verified open).
             if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
                 self.d.tap(*self.c.p("builder_close"), wait=1.0, allow=True)
-            after = self._storage()
+            after = self._settled_storage()
             cost = before - after
             if cost.gold <= 0 and cost.elixir <= 0:
-                self.note("Walls: pressed Upgrade and Confirm but storage didn't drop")
+                path = self._debug_shot("no_drop")
+                self.note("Walls: pressed Upgrade and Confirm but storage didn't drop "
+                          f"(screenshot: {path})")
                 break
             done += 1
             if on_upgrade:

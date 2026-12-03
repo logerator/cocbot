@@ -8,7 +8,12 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "config.yaml"
-VALID_STRATEGIES = {"collector_snipe", "edge_spread", "one_side"}
+VALID_STRATEGIES = {"edge_spread", "one_side"}
+VALID_SIDES = {"top_left", "top_right", "bottom_left", "bottom_right"}
+# Settings from older versions that no longer do anything (army costs and full-collector
+# scouting were removed). Dropped on load so the next save leaves them out too.
+OLD_SCOUTING_KEYS = ("min_full_collectors", "min_loot_to_cost", "dark_weight")
+OLD_ARMY_KEYS = ("cost_elixir", "cost_dark")
 
 
 @dataclass
@@ -23,13 +28,14 @@ class Army:
     name: str
     quick_train_slot: int
     strategy: str
-    cost_elixir: int = 0
-    cost_dark: int = 0
+    side: str = "bottom_left"   # the edge one_side attacks from
     troops: list[TroopDrop] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Army":
         strategy = d.get("strategy", "edge_spread")
+        if strategy == "collector_snipe":  # removed along with full-collector scouting
+            strategy = "edge_spread"
         if strategy not in VALID_STRATEGIES:
             raise ValueError(f"Army '{d.get('name')}': unknown strategy '{strategy}'. "
                              f"Use one of {sorted(VALID_STRATEGIES)}")
@@ -37,17 +43,35 @@ class Army:
             name=d["name"],
             quick_train_slot=int(d.get("quick_train_slot", 1)),
             strategy=strategy,
-            cost_elixir=int(d.get("cost_elixir", 0)),
-            cost_dark=int(d.get("cost_dark", 0)),
+            side=_side(d),
             troops=[TroopDrop(int(t["slot"]), int(t["count"]), t.get("role", "main"))
                     for t in d.get("troops", [])],
         )
+
+
+def _side(d: dict) -> str:
+    side = d.get("side", "bottom_left")
+    if side not in VALID_SIDES:
+        raise ValueError(f"Army '{d.get('name')}': unknown side '{side}'. "
+                         f"Use one of {sorted(VALID_SIDES)}")
+    return side
+
+
+def _drop_old_keys(cfg: dict) -> None:
+    for k in OLD_SCOUTING_KEYS:
+        cfg.get("scouting", {}).pop(k, None)
+    for a in cfg.get("armies", []):
+        for k in OLD_ARMY_KEYS:
+            a.pop(k, None)
+        if a.get("strategy") == "collector_snipe":
+            a["strategy"] = "edge_spread"
 
 
 def load(path: Path = CONFIG_PATH) -> dict:
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coords", {})
+    _drop_old_keys(cfg)
     cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
     if not cfg["_armies"]:
         raise ValueError("config.yaml needs at least one army under 'armies'")

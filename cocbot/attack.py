@@ -1,4 +1,4 @@
-"""Attack strategies: turn an army + scouted base into a list of drop actions.
+"""Attack strategies: turn an army into a list of drop actions.
 
 Planning is pure (`plan_attack` returns DropStep objects) and execution
 (`execute`) just replays the plan with clicks at fixed timing. That split
@@ -37,24 +37,6 @@ def points_on_edge(a: Point, b: Point, n: int, margin: float = 0.1) -> list[Poin
     return out
 
 
-def nearest_on_segment(p: Point, a: Point, b: Point) -> tuple[Point, float]:
-    ax, ay = a
-    dx, dy = b[0] - ax, b[1] - ay
-    L2 = dx * dx + dy * dy or 1
-    t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
-    q = (round(ax + dx * t), round(ay + dy * t))
-    return q, (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2
-
-
-def nearest_edge_point(p: Point, coords: Coords, edges: list[str]) -> tuple[str, Point]:
-    best = None
-    for name in edges:
-        q, d = nearest_on_segment(p, *coords.edge(name))
-        if best is None or d < best[2]:
-            best = (name, q, d)
-    return best[0], best[1]
-
-
 def split(count: int, parts: int) -> list[int]:
     """Split count into `parts` near-equal integers (largest first)."""
     if parts <= 0:
@@ -71,7 +53,7 @@ def _spread(troop: TroopDrop, points: list[Point]) -> list[tuple[Point, int]]:
 EDGE_NAMES = ["top_left", "top_right", "bottom_left", "bottom_right"]
 
 
-def plan_edge_spread(army: Army, coords: Coords, targets: list[Point]) -> list[DropStep]:
+def plan_edge_spread(army: Army, coords: Coords) -> list[DropStep]:
     """Every troop spread evenly around all four edges. Good for dead bases."""
     steps = []
     for t in sorted(army.troops, key=lambda t: ROLE_ORDER.get(t.role, 2)):
@@ -83,16 +65,9 @@ def plan_edge_spread(army: Army, coords: Coords, targets: list[Point]) -> list[D
     return steps
 
 
-def plan_one_side(army: Army, coords: Coords, targets: list[Point]) -> list[DropStep]:
-    """Tanks first on one edge, then support and damage behind them.
-
-    The edge is the one closest to the most full collectors, so the push goes
-    through the loot.
-    """
-    votes = {e: 0 for e in EDGE_NAMES}
-    for p in targets:
-        votes[nearest_edge_point(p, coords, EDGE_NAMES)[0]] += 1
-    edge = max(EDGE_NAMES, key=lambda e: votes[e])
+def plan_one_side(army: Army, coords: Coords) -> list[DropStep]:
+    """Tanks first on one edge (the army's `side`), then support and damage behind them."""
+    edge = army.side
     a, b = coords.edge(edge)
     steps = []
     for t in sorted(army.troops, key=lambda t: ROLE_ORDER.get(t.role, 2)):
@@ -109,34 +84,14 @@ def plan_one_side(army: Army, coords: Coords, targets: list[Point]) -> list[Drop
     return steps
 
 
-def plan_collector_snipe(army: Army, coords: Coords, targets: list[Point]) -> list[DropStep]:
-    """Drop small groups on the edge point nearest to each full collector.
-
-    Goblins and barbarians go straight for the closest building, which is the
-    collector when it sits on the outside of the base.
-    """
-    if not targets:
-        return plan_edge_spread(army, coords, targets)
-    snipe_pts = [nearest_edge_point(p, coords, EDGE_NAMES)[1] for p in targets]
-    steps = []
-    for t in sorted(army.troops, key=lambda t: ROLE_ORDER.get(t.role, 2)):
-        if t.role == "cleanup":
-            pts = [p for e in EDGE_NAMES for p in points_on_edge(*coords.edge(e), 2)]
-        else:
-            pts = snipe_pts
-        steps.append(DropStep(t.slot, _spread(t, pts), pause_after=0.5))
-    return steps
-
-
 STRATEGIES = {
     "edge_spread": plan_edge_spread,
     "one_side": plan_one_side,
-    "collector_snipe": plan_collector_snipe,
 }
 
 
-def plan_attack(army: Army, coords: Coords, targets: list[Point]) -> list[DropStep]:
-    return STRATEGIES[army.strategy](army, coords, targets)
+def plan_attack(army: Army, coords: Coords) -> list[DropStep]:
+    return STRATEGIES[army.strategy](army, coords)
 
 
 def execute(device, coords: Coords, steps: list[DropStep], stop=None) -> int:

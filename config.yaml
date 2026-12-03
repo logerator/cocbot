@@ -14,9 +14,6 @@ scouting:
   min_gold: 250000
   min_elixir: 250000
   min_dark: 1500
-  min_full_collectors: 3            # gold mines + elixir collectors + drills that look full
-  min_loot_to_cost: 4.0             # loot value must be at least 4x the army's cost
-  dark_weight: 100                  # 1 dark elixir counts as this much gold/elixir in scoring
   max_skips: 60                     # give up and attack the next base after this many skips
   match_threshold: 0.80             # template match confidence (0..1)
 
@@ -36,17 +33,14 @@ walls:
   keep_elixir: 6000000
   max_per_cycle: 5                  # wall upgrades per pass
 
-active_army: Goblin snipe
+active_army: Goblin spread
 
 # Army presets: what is in the troop bar during battle and how to drop it.
-# quick_train_slot only matters with battle.quick_train: true. Costs are GUESSES:
-# put in your own so the loot-to-cost check is accurate.
+# quick_train_slot only matters with battle.quick_train: true.
 armies:
-  - name: Goblin snipe
+  - name: Goblin spread
     quick_train_slot: 1
-    strategy: collector_snipe       # drop near full collectors on the outside
-    cost_elixir: 60000
-    cost_dark: 0
+    strategy: edge_spread           # spread evenly around all four edges
     troops:                         # slot = position in battle troop bar, 0 = leftmost
       - {slot: 0, count: 40, role: main}     # goblins
       - {slot: 1, count: 20, role: main}     # barbarians
@@ -54,16 +48,13 @@ armies:
   - name: Barch spread
     quick_train_slot: 2
     strategy: edge_spread           # spread evenly around all four edges
-    cost_elixir: 45000
-    cost_dark: 0
     troops:
       - {slot: 0, count: 100, role: main}    # barbarians
       - {slot: 1, count: 100, role: main}    # archers
   - name: Giant side push
     quick_train_slot: 3
     strategy: one_side              # tanks first, then damage, on one edge
-    cost_elixir: 150000
-    cost_dark: 0
+    side: bottom_left               # top_left | top_right | bottom_left | bottom_right
     troops:
       - {slot: 0, count: 12, role: tank}     # giants
       - {slot: 1, count: 10, role: support}  # wall breakers

@@ -12,15 +12,14 @@ built-in simulator so you can develop and test the whole thing without the game.
 
 What it does:
 
-- **Scouts for full collectors.** It reads the available loot and counts
-  collectors that look full, then only attacks when loot is worth at least N times
-  your army's cost.
-- **Tracks loot per hour.** Gold, elixir and dark elixir per hour (net of
-  army cost) show on the dashboard and go to `loot_log.csv`.
+- **Scouts for loot.** It reads the available loot on each base and only
+  attacks when gold, elixir and dark elixir are all above your minimums.
+- **Tracks loot per hour.** Gold, elixir and dark elixir won per hour show on
+  the dashboard and go to `loot_log.csv`.
 - **Upgrades walls with excess loot.** When gold or elixir is above your keep
   threshold, it upgrades walls through the builder menu.
 - **Switches armies and strategies.** Three presets ship in
-  `config.yaml` (collector snipe, edge spread, one-side push). You can add your own.
+  `config.yaml` (two edge spreads and a one-side push). You can add your own.
 
 ## Quick start: simulator (no game needed)
 
@@ -32,7 +31,7 @@ python main.py --sim
 ```
 
 Press **Start**. The bot plays a simple stand-in game: a home screen,
-matchmaking, random bases with full and empty collectors, battles, results and a
+matchmaking, random bases, battles, results and a
 builder menu. It uses the same detection, OCR, taps and decisions it would use
 on the real game. Sim battles last seconds, so the per-hour numbers come out
 much higher than real ones.
@@ -69,8 +68,7 @@ much higher than real ones.
 7. **Coordinates:** run `python main.py --capture` on each screen, check the
    points in `cocbot/coords.py` against the screenshot, and fix any that are off.
    You can also override them in `config.yaml` under `coords:`.
-8. **Armies:** in `config.yaml`, fill in each army's troop bar slots, counts and
-   real cost. Use the army you set in the game. Current versions refill it
+8. **Armies:** in `config.yaml`, fill in each army's troop bar slots and counts. Use the army you set in the game. Current versions refill it
    instantly, so the bot doesn't train. If yours still queues training, set
    `battle.quick_train: true` and match `quick_train_slot` to your saved Quick
    Train armies.
@@ -96,7 +94,6 @@ process into an elevated window.
 | Dark elixir rows | `cocbot/coords.py` (marked GUESS) | Everything else was measured from real screenshots |
 | Window title | `config.yaml` `window_title` | Check that it matches the title Google Play Games actually gives the game window |
 | Deployment edge lines | `coords.py` `EDGES` | Measured fully zoomed out. The bot scrolls the wheel down on every base (`battle.zoom_out`). If scrolling doesn't zoom in your Play Games, set `connection.zoom_with_ctrl: true` |
-| Troop costs per army | `config.yaml` | Depend on your troop levels |
 | All templates | `templates/` | Have to come from your screenshots |
 | Training | `battle.quick_train` | Off: current versions refill your army instantly. Turn it on only if yours queues training |
 | End-battle point | `coords.py` `end_battle` | Assumes "End Battle" sits bottom-left during a battle |
@@ -159,17 +156,12 @@ scouting screen also shows "End Battle", so "Next" gets checked first.
 menus.
 
 ### Decisions: `scout.py`, `attack.py`
-- `evaluate(base, army, settings)` is a pure function. Loot value is
-  `gold + elixir + dark × dark_weight`, and the score is loot value ÷ army cost.
-  A base has to pass every minimum (loot, full collectors, score). The reason
-  for each skip shows on the dashboard.
-- Strategies turn the army and the collector positions into a list of
-  `DropStep(slot, [(point, count)], pause)`:
-  - `collector_snipe` projects each full collector onto the nearest map edge
-    (closest point on a segment) and drops small groups there.
+- `evaluate(base, settings)` is a pure function: a base has to pass every
+  loot minimum (gold, elixir, dark). The reason for each skip shows on the dashboard.
+- Strategies turn the army into a list of `DropStep(slot, [(point, count)], pause)`:
   - `edge_spread` spreads every troop evenly around all four edges.
-  - `one_side` picks the edge nearest to most full collectors and drops tanks,
-    then support, then damage, then cleanup on the other edges.
+  - `one_side` drops tanks, then support, then damage on the army's `side`
+    (default `bottom_left`), then cleanup on the other edges.
 
   Planning and execution are separate, so strategies can be unit tested without a device.
 
@@ -183,7 +175,7 @@ menus.
 
 ### Loot per hour
 Time only counts while the bot is running, so pausing doesn't lower the
-rate. Net loot is what you won from battle results minus army cost. Wall
+rate. Loot is what you won from battle results (training is free). Wall
 spending is tracked separately (measured as the storage change around each
 upgrade), because it's an investment, not a loss.
 
@@ -193,7 +185,7 @@ upgrade), because it's an investment, not a loss.
 - name: Dragon spam
   quick_train_slot: 3
   strategy: one_side
-  cost_elixir: 400000
+  side: top_right
   troops:
     - {slot: 0, count: 10, role: main}
     - {slot: 1, count: 4, role: support}

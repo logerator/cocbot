@@ -5,7 +5,7 @@ tap_many, resolution, connect), so the real bot code runs unchanged against
 it: same screen detection, same template matching, same digit OCR, same taps.
 It is a stand-in with simple shapes and text, not a copy of any real game's art.
 
-`make_templates()` renders the sim's own buttons, collectors and digits and
+`make_templates()` renders the sim's own buttons and digits and
 saves crops, the same way you will crop templates from real screenshots.
 
 Run:  python main.py --sim
@@ -15,7 +15,7 @@ from __future__ import annotations
 import random
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -56,7 +56,6 @@ BUTTONS = {
 for i, pt in C.QUICK_TRAIN_SLOTS.items():
     BUTTONS[f"train_{i}"] = (pt, (200, 70), (60, 150, 200), f"TRAIN {i}")
 
-COLLECTOR_COLOURS = {"gold": (0, 210, 250), "elixir": (200, 50, 200), "dark": (60, 30, 40)}
 SCREEN_BUTTONS = {
     "home": ["btn_attack", "army", "builder"],
     "multiplayer": ["btn_find_match", "close"],
@@ -116,43 +115,19 @@ def _draw_number(img, region: str, value: int) -> None:
     cv2.putText(img, fmt(value), (x + 6, y + h - 9), FONT, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
 
 
-def _draw_collector(img, x: int, y: int, kind: str, full: bool) -> None:
-    cv2.circle(img, (x, y), 24, (20, 20, 20), -1)
-    cv2.circle(img, (x, y), 21, COLLECTOR_COLOURS[kind], -1)
-    if full:  # a "pile" on top: bright cap plus a highlight
-        cv2.rectangle(img, (x - 17, y - 16), (x + 17, y - 2), (255, 255, 255), -1)
-        cv2.circle(img, (x, y + 9), 6, (255, 255, 255), -1)
-    else:
-        cv2.rectangle(img, (x - 10, y + 2), (x + 10, y + 8), (30, 30, 30), -1)
-
-
 @dataclass
 class SimBase:
     gold: int
     elixir: int
     dark: int
-    collectors: list[tuple[int, int, str, bool]] = field(default_factory=list)
-
-    @property
-    def full_count(self) -> int:
-        return sum(1 for c in self.collectors if c[3])
 
     @staticmethod
     def random(rng: random.Random) -> "SimBase":
-        dead = rng.random() < 0.35            # inactive base: full collectors, big loot
-        mult = rng.uniform(1.5, 3.0) if dead else rng.uniform(0.3, 1.2)
+        rich = rng.random() < 0.35            # some bases hold a lot more loot
+        mult = rng.uniform(1.5, 3.0) if rich else rng.uniform(0.3, 1.2)
         base = SimBase(int(rng.uniform(80_000, 250_000) * mult),
                        int(rng.uniform(80_000, 250_000) * mult),
                        int(rng.uniform(300, 2500) * mult))
-        spots: list[tuple[int, int]] = []
-        while len(spots) < rng.randint(6, 10):
-            x, y = rng.randint(330, 1270), rng.randint(140, 720)
-            if all((x - a) ** 2 + (y - b) ** 2 > 90 ** 2 for a, b in spots):
-                spots.append((x, y))
-        for i, (x, y) in enumerate(spots):
-            kind = "dark" if i % 5 == 4 else ("gold" if i % 2 == 0 else "elixir")
-            full = rng.random() < (0.8 if dead else 0.2)
-            base.collectors.append((x, y, kind, full))
         return base
 
 
@@ -228,7 +203,7 @@ class SimDevice:
 
     def _finish_battle(self) -> None:
         b = self.base
-        frac = min(1.0, self.deployed / 40) * (0.5 + 0.05 * min(b.full_count, 9))
+        frac = min(1.0, self.deployed / 40) * 0.7
         self.result = {"gold": int(b.gold * frac), "elixir": int(b.elixir * frac),
                        "dark": int(b.dark * frac)}
         self.state = "results"
@@ -328,8 +303,6 @@ class SimDevice:
         if s in ("multiplayer", "train", "builder"):
             img[:] = (90, 70, 50)
         if s in ("scout", "battle", "end_confirm"):
-            for x, y, kind, full in self.base.collectors:
-                _draw_collector(img, x, y, kind, full)
             if s != "end_confirm":
                 cv2.rectangle(img, (40, 90), (250, 230), (30, 30, 30), -1)
                 _draw_number(img, "scout_gold", self.base.gold)
@@ -358,7 +331,7 @@ class SimDevice:
 
 # -- template generation ------------------------------------------------------------------
 def make_templates(folder: str | Path) -> Path:
-    """Write the sim's templates (buttons, collectors, digits) as PNG crops."""
+    """Write the sim's templates (buttons, digits) as PNG crops."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     pad = 2
@@ -370,11 +343,6 @@ def make_templates(folder: str | Path) -> Path:
         _draw_button(img, name)
         x, y, w, h = _rect(name)
         cv2.imwrite(str(folder / f"{name}.png"), img[y + pad:y + h - pad, x + pad:x + w - pad])
-    for kind, tpl in (("gold", "collector_gold_full"), ("elixir", "collector_elixir_full"),
-                      ("dark", "drill_full")):
-        img = np.full((100, 100, 3), MAP_BG, np.uint8)
-        _draw_collector(img, 50, 50, kind, True)
-        cv2.imwrite(str(folder / f"{tpl}.png"), img[24:77, 24:77])
     for d in "0123456789":
         img = np.full((60, 60, 3), NUM_BG, np.uint8)
         cv2.putText(img, d, (15, 40), FONT, 1.0, (255, 255, 255), 2, cv2.LINE_AA)

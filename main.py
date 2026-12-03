@@ -84,9 +84,9 @@ def headless(bot, tracker, events, cycles: int) -> None:
     except BotStopped:
         pass
     tracker.pause()
-    ph, net = tracker.per_hour(), tracker.net()
+    ph, won = tracker.per_hour(), tracker.total()
     print(f"\n{tracker.attacks} attacks, {tracker.walls_upgraded} walls upgraded")
-    print(f"net loot: {net.gold:,} gold, {net.elixir:,} elixir, {net.dark:,} dark")
+    print(f"loot won: {won.gold:,} gold, {won.elixir:,} elixir, {won.dark:,} dark")
     print(f"per hour: {ph.gold:,} gold, {ph.elixir:,} elixir, {ph.dark:,} dark")
 
 

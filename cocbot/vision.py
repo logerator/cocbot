@@ -19,8 +19,8 @@ except ImportError:  # OCR is optional until you actually run the bot
 class Templates:
     """Loads PNG templates from the templates/ folder by name.
 
-    A name may have several variants: collector_gold_full.png,
-    collector_gold_full_2.png, ... are all used for "collector_gold_full".
+    A name may have several variants: btn_okay.png,
+    btn_okay_2.png, ... are all used for "btn_okay".
     Missing templates are reported once and treated as "not found".
     """
 
