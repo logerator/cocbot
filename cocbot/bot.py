@@ -26,7 +26,7 @@ from . import attack, config
 from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
-from .vision import Templates, find_one, read_number
+from .vision import Templates, crop, find_one, read_number
 from .walls import WallUpgrader
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,21 @@ NO_TAP_ZONES = [
 
 class BotStopped(Exception):
     pass
+
+
+def progress_signature(img, coords: Coords):
+    """Small grey thumbnails of the damage box and loot panel, to tell if a battle is moving."""
+    import cv2
+    out = []
+    for region in ("damage_box", "loot_panel"):
+        g = cv2.cvtColor(crop(img, coords.r(region)), cv2.COLOR_BGR2GRAY)
+        out.append(cv2.resize(g, (32, 16), interpolation=cv2.INTER_AREA).astype("int16"))
+    return out
+
+
+def changed(a, b, tol: float = 3.0) -> bool:
+    """True if any region's average pixel change is above tol (numbers ticking)."""
+    return any(abs(x - y).mean() > tol for x, y in zip(a, b))
 
 
 class UnsafeTap(RuntimeError):
@@ -328,6 +343,34 @@ class Bot:
             self.tap_tpl("btn_next", "next_base", img, wait=1.0)
         return None
 
+    def watch_battle(self, b: dict) -> str | None:
+        """Wait while the battle is going somewhere. Returns why to end it, or None if it ended.
+
+        Ends on the first star (end_on_star, needs the star_earned template),
+        when the damage box and the available-loot numbers stop changing for
+        idle_seconds (troops are dead or stuck), or after wait_after_deploy.
+        """
+        start = time.monotonic()
+        cap = b.get("wait_after_deploy", 120)
+        idle_for = b.get("idle_seconds", 10)
+        last, still_since = None, time.monotonic()
+        while time.monotonic() - start < cap:
+            name, img = self.screen()
+            if name == "results":
+                return None
+            if b.get("end_on_star", True) and find_one(
+                    crop(img, self.c.r("star_box")), self.t.get("star_earned", warn=False),
+                    self.thr()):
+                return "first star earned"
+            now = progress_signature(img, self.c)
+            if last is not None and changed(last, now):
+                still_since = time.monotonic()
+            last = now
+            if time.monotonic() - still_since >= idle_for:
+                return f"no damage or loot change for {idle_for}s"
+            self.wait(2)
+        return f"time limit ({cap}s)"
+
     def fight(self, army: config.Army, base) -> None:
         b = self.settings()["battle"]
         targets = [(x, y) for x, y, _ in base.full_collectors]
@@ -335,13 +378,9 @@ class Bot:
         self.emit("status", f"Attacking ({army.strategy})")
         attack.execute(self.d, self.c, steps, self.stop)
 
-        # Wait for the battle to end on its own, else end it after wait_after_deploy.
-        end = time.monotonic() + b.get("wait_after_deploy", 60)
-        while time.monotonic() < end:
-            if self.screen()[0] == "results":
-                break
-            self.wait(2)
-        else:
+        reason = self.watch_battle(b)
+        if reason:
+            self.emit("log", f"Ending battle: {reason}")
             self.end_battle()
 
         img = self.wait_for("results", timeout=b.get("max_seconds", 150))

@@ -20,8 +20,10 @@ scouting:
   match_threshold: 0.80             # template match confidence (0..1)
 
 battle:
-  max_seconds: 150                  # end the battle after this long at the latest
-  wait_after_deploy: 60             # seconds to let troops work before checking for idle
+  max_seconds: 150                  # wait this long at most for the results screen
+  wait_after_deploy: 120            # end the battle after this long at the latest
+  end_on_star: true                 # end as soon as the first star is earned (needs star_earned.png)
+  idle_seconds: 10                  # end when damage and loot haven't changed for this long
   quick_train: false                # true only if your game version queues troop training
 
 walls:
