@@ -595,17 +595,18 @@ def test_bot_stops_when_no_wall_row_shows_twice_in_a_row(templates, monkeypatch)
         bot.walls()
 
 
-def test_results_rows_are_read_top_to_bottom():
-    """Results screen digits are bigger than the scouting ones, and the troop card's "x30"
-    below them must not count."""
+@pytest.mark.parametrize(
+    "path", sorted((Path(__file__).parent / "fixtures").glob("results_band_*.png")),
+    ids=lambda p: p.stem)
+def test_results_rows_are_read_top_to_bottom(path):
+    """Real results screens (the "You got:" band), named after what they show. The troop
+    card's "x30" below must not count, nor the league bonus box; "540 116" once lost a 1."""
     import cv2
     from cocbot.vision import read_rows
-    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "results_band_1874_874.png"))
+    img = cv2.imread(str(path))
     t = vision.Templates(Path(__file__).parent.parent / "templates")
-    assert read_rows(img, t, "scout_digit") == [1874, 874]
-    # logan's high Town Hall results: three rows, the league bonus box to the right is left out
-    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "results_band_195830_229495_4693.png"))
-    assert read_rows(img, t, "scout_digit") == [195830, 229495, 4693]
+    expect = [int(n) for n in path.stem.split("_")[2:]]
+    assert read_rows(img, t, "scout_digit") == expect
 
 
 def test_spells_land_well_inside_and_spread_out():
