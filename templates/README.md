@@ -59,3 +59,10 @@ Tesseract. Matching is in grayscale and tries several sizes, so one set reads
 the scouting loot, the storage bars and the bigger results numbers. Tesseract
 misreads the game font often (it read 28 000 as 37 000), and wrong numbers
 break the loot-per-hour figures and the wall-upgrade check, so use digits.
+
+## Shipped: scouting digits
+
+`scout_digit_0.png` ... `scout_digit_9.png` were cut from real scouting screens
+(the "Available Loot" numbers). The scouting screen reads them before anything
+else. Tesseract missed digits on these small numbers, which are often drawn
+grey, so bases read much poorer than they were and got skipped.

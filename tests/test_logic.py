@@ -493,3 +493,16 @@ def test_find_target_starts_over_when_find_a_match_lands_on_the_village(template
     bot.cfg["scouting"].update(min_gold=0, min_elixir=0, min_dark=0)
     assert bot.find_target(active_army(bot.cfg)) is not None
     assert dev.state == "scout"
+
+
+@pytest.mark.parametrize("path", sorted((Path(__file__).parent / "fixtures").glob("scout_*.png")),
+                         ids=lambda p: p.stem)
+def test_scouting_numbers_from_real_screens(path):
+    """Crops of logan's scouting screens, often drawn grey, read with the shipped digits."""
+    import cv2
+    from cocbot.vision import read_number
+    img = cv2.imread(str(path))
+    t = vision.Templates(Path(__file__).parent.parent / "templates")
+    expect = int(path.stem.rsplit("_", 1)[1])
+    assert read_number(img, (0, 0, img.shape[1], img.shape[0]), templates=t,
+                       prefixes=("scout_digit",)) == expect
