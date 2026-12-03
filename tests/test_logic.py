@@ -247,7 +247,7 @@ def test_end_battle_retries_a_missed_okay(templates):
     c = bot.c
     dev.tap(*c.p("attack_button")); dev.tap(*c.p("find_match"))
     dev.tap(*c.troop_slot(0)); dev.tap(600, 300)
-    dev.missed_okays = 2                                   # the first two Okay taps don't register
+    dev.missed = {"btn_okay": 2}                          # the first two Okay taps don't register
     bot.end_battle()
     assert dev.state == "results"
 
@@ -278,3 +278,34 @@ def test_walls_say_why_when_the_upgrade_template_misses(templates, tmp_path):
     n = WallUpgrader(sim.SimDevice(seed=1), Coords(), vision.Templates(tmp_path), cfg,
                      note=notes.append).run()
     assert n == 0 and any("btn_upgrade_gold.png" in m for m in notes)
+
+
+def _templates_with_noise(templates, tmp_path, name):
+    """A copy of the sim templates where `name` never matches (cut from the wrong screen)."""
+    import shutil
+    import cv2
+    import numpy as np
+    for p in templates.folder.glob("*.png"):
+        shutil.copy(p, tmp_path)
+    cv2.imwrite(str(tmp_path / f"{name}.png"),
+                np.random.default_rng(0).integers(0, 255, (60, 60, 3), np.uint8))
+    return vision.Templates(tmp_path)
+
+
+def test_end_battle_falls_back_to_the_okay_spot_when_the_template_misses(templates, tmp_path):
+    dev = sim.SimDevice(seed=3, battle_seconds=999)
+    bot = _bot(_templates_with_noise(templates, tmp_path, "btn_okay"), dev)
+    c = bot.c
+    dev.tap(*c.p("attack_button")); dev.tap(*c.p("find_match"))
+    dev.tap(*c.troop_slot(0)); dev.tap(600, 300)
+    bot.end_battle()
+    assert dev.state == "results"
+
+
+def test_find_target_presses_battle_again_when_the_tap_is_missed(templates):
+    from cocbot import config as cfgmod
+    dev = sim.SimDevice(seed=5)
+    dev.missed = {"btn_attack": 1}
+    bot = _bot(templates, dev)
+    bot.go_home()
+    assert bot.find_target(cfgmod.active_army(bot.cfg)) is not None

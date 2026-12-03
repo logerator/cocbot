@@ -155,7 +155,7 @@ class SimDevice:
         self.bases_seen = 0
         self.taps = 0
         self.zooms = 0
-        self.missed_okays = 0     # tests: how many Okay taps to ignore (dialog still popping in)
+        self.missed: dict[str, int] = {}  # tests: button -> how many taps on it get ignored
 
     # -- device interface ---------------------------------------------------------
     def connect(self) -> None:
@@ -221,6 +221,9 @@ class SimDevice:
     def _on_tap(self, x: int, y: int) -> None:
         self.taps += 1
         hit = self._hit(x, y)
+        if self.missed.get(hit, 0) > 0:  # a tap the game didn't register
+            self.missed[hit] -= 1
+            return
         s = self.state
         if s == "home":
             if hit == "btn_attack":
@@ -278,9 +281,7 @@ class SimDevice:
                         self.state = "battle"
                         self.battle_start = time.monotonic()
         elif s == "end_confirm":
-            if hit == "btn_okay" and self.missed_okays > 0:
-                self.missed_okays -= 1
-            elif hit == "btn_okay":
+            if hit == "btn_okay":
                 self._finish_battle()
         elif s == "shop":
             if hit == "shop_x":
