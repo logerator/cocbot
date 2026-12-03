@@ -43,6 +43,8 @@ BUTTONS = {
     "btn_upgrade_gold":  ((700, 820), (170, 64), (0, 200, 240), "UP GOLD"),
     "btn_upgrade_elixir": ((900, 820), (170, 64), (200, 60, 200), "UP ELIX"),
     "confirm":           ("upgrade_confirm", (220, 70), (60, 180, 60), "CONFIRM"),
+    "upgrade_window":    ((1355, 763), (170, 40), (60, 60, 60), "UPG TIME"),
+    "upgrade_x":         ("upgrade_close", (60, 60), (40, 40, 210), "X"),
     "btn_next":          ("next_base", (170, 80), (0, 160, 240), "NEXT"),
     "btn_end_battle":    ("end_battle", (150, 60), (50, 50, 200), "END"),
     "btn_surrender":     ("end_battle", (150, 60), (50, 50, 200), "GIVE UP"),
@@ -61,7 +63,9 @@ SCREEN_BUTTONS = {
     "train": ["train_window", "quick_tab", "train_1", "train_2", "train_3", "close"],
     "builder": ["builder_window", "builder_wall_entry", "builder_close"],
     "wall_selected": ["btn_upgrade_gold", "btn_upgrade_elixir", "close"],
-    "wall_confirm": ["confirm", "close"],
+    "wall_confirm": ["confirm", "upgrade_window", "upgrade_x"],
+    "other_selected": ["btn_upgrade_gold", "btn_upgrade_elixir", "close"],
+    "other_confirm": ["confirm", "upgrade_window", "upgrade_x"],
     "scout": ["btn_next", "btn_end_battle"],
     "battle": ["btn_surrender"],
     "end_confirm": ["btn_surrender", "btn_okay"],
@@ -85,6 +89,21 @@ def _draw_button(img, name: str) -> None:
     (tw, th), _ = cv2.getTextSize(label, FONT, 0.9, 2)
     cv2.putText(img, label, (x + (w - tw) // 2, y + (h + th) // 2), FONT, 0.9,
                 (255, 255, 255), 2, cv2.LINE_AA)
+
+
+def _wall_word(scale: float) -> np.ndarray:
+    """The builder_wall_entry crop drawn bigger, as the real game draws the word Wall."""
+    img = np.full((H, W, 3), MAP_BG, np.uint8)
+    _draw_button(img, "builder_wall_entry")
+    x, y, w, h = _rect("builder_wall_entry")
+    word = img[y + 2:y + h - 2, x + 2:x + w - 2]
+    return cv2.resize(word, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
+
+
+def _paste(img, part: np.ndarray, centre: tuple[int, int]) -> None:
+    h, w = part.shape[:2]
+    x, y = centre[0] - w // 2, centre[1] - h // 2
+    img[y:y + h, x:x + w] = part
 
 
 def fmt(n: int) -> str:
@@ -155,6 +174,8 @@ class SimDevice:
         self.bases_seen = 0
         self.taps = 0
         self.zooms = 0
+        self.wrong_building = False  # tests: a Wall-row tap selects some other building
+        self.wrong_upgrades = 0      # confirmed upgrades of something that isn't a wall
         self.missed: dict[str, int] = {}  # tests: button -> how many taps on it get ignored
 
     # -- device interface ---------------------------------------------------------
@@ -248,19 +269,22 @@ class SimDevice:
                 self.state = "home"
         elif s == "builder":
             if hit == "builder_wall_entry":
-                self.state = "wall_selected"
+                # wrong_building: the tap lands on another row (the list was still gliding)
+                self.state = "other_selected" if self.wrong_building else "wall_selected"
             elif hit == "builder_close":
                 self.state = "home"
-        elif s == "wall_selected":
+        elif s in ("wall_selected", "other_selected"):
             if hit in ("btn_upgrade_gold", "btn_upgrade_elixir"):
                 self.pending = "gold" if hit == "btn_upgrade_gold" else "elixir"
-                self.state = "wall_confirm"
+                self.state = "wall_confirm" if s == "wall_selected" else "other_confirm"
             elif hit == "close":
                 self.state = "home"
-        elif s == "wall_confirm":
-            if hit == "confirm" and self.storage[self.pending] >= 300_000:
+        elif s in ("wall_confirm", "other_confirm"):
+            if hit == "confirm" and s == "other_confirm":
+                self.wrong_upgrades += 1
+            elif hit == "confirm" and self.storage[self.pending] >= 300_000:
                 self.storage[self.pending] -= 300_000
-            if hit in ("confirm", "close"):
+            if hit in ("confirm", "upgrade_x"):
                 self.state = "home"
         elif s in ("scout", "battle"):
             if hit == "btn_next" and s == "scout":
@@ -297,7 +321,7 @@ class SimDevice:
     def _render(self) -> np.ndarray:
         s = self.state
         img = np.full((H, W, 3), MAP_BG, np.uint8)
-        if s in ("home", "wall_selected", "wall_confirm"):
+        if s in ("home", "wall_selected", "wall_confirm", "other_selected", "other_confirm"):
             _draw_number(img, "home_gold", self.storage["gold"])
             _draw_number(img, "home_elixir", self.storage["elixir"])
             _draw_number(img, "home_dark", self.storage["dark"])
@@ -325,6 +349,10 @@ class SimDevice:
             _draw_number(img, "result_dark", self.result["dark"])
         for name in SCREEN_BUTTONS.get(s, []):
             _draw_button(img, name)
+        if s == "wall_selected":     # "Wall (Level N)" label over the selected wall
+            _paste(img, _wall_word(1.8), (500, 650))
+        if s == "wall_confirm":      # "Upgrade Wall to Level N?" title
+            _paste(img, _wall_word(2.0), (800, 70))
         return img
 
 
@@ -336,7 +364,7 @@ def make_templates(folder: str | Path) -> Path:
     pad = 2
     for name in BUTTONS:
         if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall",
-                                "shop_window")):
+                                "shop_window", "upgrade_window")):
             continue
         img = np.full((H, W, 3), MAP_BG, np.uint8)
         _draw_button(img, name)

@@ -29,7 +29,8 @@ POINTS = {
     "shop_close":           (1550, 55),   # MEASURED red X on the Shop (only ever used to close it)
     "multiplayer_close":    (1200, 500),  # GUESS empty village beside the Multiplayer panel
     "upgrade_button":       (995, 723),   # MEASURED "Upgrade" under a selected wall (4th button)
-    "upgrade_confirm":      (1124, 784),  # MEASURED "Confirm" in the Upgrade Wall dialog
+    "upgrade_confirm":      (1124, 784),  # the GOLD Confirm; the Hammer (magic item) Confirm is at ~870
+    "upgrade_close":        (1417, 68),   # MEASURED red X of the Upgrade ... to Level N? dialog  # MEASURED "Confirm" in the Upgrade Wall dialog
     # Only used with battle.quick_train: true (older game versions that queue training)
     "army_button":          (90, 700),    # GUESS
     "quick_train_tab":      (1060, 90),   # GUESS

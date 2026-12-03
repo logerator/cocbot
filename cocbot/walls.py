@@ -2,12 +2,22 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from .coords import Coords
 from .loot import Loot
-from .vision import Templates, find_all, find_one, find_one_scaled, read_number
+from .vision import Templates, crop, find_all, find_one, find_one_scaled, read_number
 
 log = logging.getLogger(__name__)
+
+# The word "Wall" from builder_wall_entry.png, drawn bigger in two places: the label
+# over a selected wall ("Wall (Level 2)", ~1.8x) and the upgrade dialog's title
+# ("Upgrade Wall to Level 3?", ~2x). Matching it there is how the bot makes sure it
+# is about to upgrade a wall and not whatever building a mis-tap selected.
+WALL_WORD_SCALES = tuple(round(1.5 + 0.1 * i, 1) for i in range(9))  # 1.5 .. 2.3
+LABEL_AREA = (0, 0, 1170, 900)   # left of the builder panel
+TITLE_AREA = (0, 0, 1600, 140)   # the dialog's title row
+WALL_WORD_THRESHOLD = 0.75
 
 
 def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
@@ -23,12 +33,14 @@ def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
 
 
 class WallUpgrader:
-    def __init__(self, device, coords: Coords, templates: Templates, cfg: dict, note=None):
+    def __init__(self, device, coords: Coords, templates: Templates, cfg: dict, note=None,
+                 wait=None):
         self.d = device
         self.c = coords
         self.t = templates
         self.cfg = cfg
         self._note = note
+        self._wait = wait or time.sleep
 
     def note(self, msg: str) -> None:
         """Tell the dashboard (and the log) why walls stopped."""
@@ -59,7 +71,13 @@ class WallUpgrader:
             hit = self._cheapest_wall_row(thr)
             if hit:
                 self.d.tap(*hit, wait=0.8)
-                return True
+                if self._says_wall(LABEL_AREA):
+                    return True
+                self.note("Walls: tapped a Wall row but something else got selected, "
+                          "so walls stop here")
+                if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                    self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
+                return False
             # plain fixed scroll of the builder list, from lower to upper in the panel
             x, y = self.c.p("builder_list")
             dy = self.c.scale(0, 250)[1]
@@ -72,7 +90,7 @@ class WallUpgrader:
         """The Wall row with the lowest price. Walls of different levels get separate rows
         ("Wall" at level 4 for 10 000, "Wall x 74" at level 2 for 1 000), and the cheap
         one is the one worth spending on."""
-        img = self.d.screenshot()
+        img = self._settled_screenshot()
         hits = find_all(img, self.t.get("builder_wall_entry"), thr)
         if len(hits) <= 1:
             return (hits[0][0], hits[0][1]) if hits else None
@@ -90,9 +108,38 @@ class WallUpgrader:
             return max(priced, key=lambda p: p[1])[2]
         return priced[0][2]
 
+    def _settled_screenshot(self, tries: int = 6):
+        """A screenshot taken once the builder list has stopped scrolling.
+
+        A swipe keeps the list gliding for a moment. Reading row positions while it
+        moves and tapping a moment later once hit an Elixir Collector row instead
+        of a Wall row.
+        """
+        area = (1175, 60, 425, 740)
+        last = self.d.screenshot()
+        for _ in range(tries):
+            self._wait(0.4)
+            now = self.d.screenshot()
+            a, b = crop(last, area), crop(now, area)
+            if a.shape == b.shape and abs(a.astype("int16") - b.astype("int16")).mean() < 2:
+                return now
+            last = now
+        return last
+
+    def _says_wall(self, area) -> bool:
+        """Whether the word "Wall" shows big inside `area` (selected-wall label or dialog title)."""
+        img = self.d.screenshot()
+        x, y = self.c.scale(area[0], area[1])
+        w, h = self.c.scale(area[2], area[3])
+        return find_one_scaled(crop(img, (x, y, w, h)), self.t.get("builder_wall_entry"),
+                               WALL_WORD_THRESHOLD, scales=WALL_WORD_SCALES) is not None
+
+    def _close_dialog(self) -> None:
+        self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
+
     def _find_upgrade(self, use: list[str], thr: float):
         """Where the Upgrade button is, and the template that found it (None = fixed point)."""
-        screen = self.d.screenshot()
+        screen = crop(self.d.screenshot(), (0, 0) + self.c.scale(*LABEL_AREA[2:]))
         for res in use:
             tpl = self.t.get(f"btn_upgrade_{res}")
             hit = find_one_scaled(screen, tpl, thr)
@@ -126,6 +173,16 @@ class WallUpgrader:
             self.d.tap(*btn, wait=1.0)
             if tpl and find_one_scaled(self.d.screenshot(), tpl, thr):
                 self.d.tap(*btn, wait=1.0)  # the dialog didn't open: that tap was missed
+            # Only ever confirm an upgrade whose dialog title says Wall. Anything else
+            # (a mis-tapped building) gets closed. The fixed Confirm point is the gold
+            # one; the Hammer (magic item) Confirm next to it is never tapped.
+            if not self._says_wall(TITLE_AREA):
+                self.note("Walls: the upgrade dialog isn't for a Wall, closed it without "
+                          "confirming")
+                if find_one_scaled(self.d.screenshot(), self.t.get("upgrade_window", warn=False),
+                                   thr):
+                    self._close_dialog()
+                break
             confirm = find_one_scaled(self.d.screenshot(), self.t.get("btn_confirm", warn=False), thr)
             self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.5)
             # The builder panel shifts the resource bars left, so reading storage

@@ -330,3 +330,30 @@ def test_find_one_scaled_finds_a_smaller_button():
     assert find_one(screen, [tpl], 0.8) is None
     x, y = find_one_scaled(screen, [tpl], 0.8)
     assert abs(x - 345) <= 3 and abs(y - 245) <= 3
+
+
+def _walls(templates, dev, notes):
+    from cocbot.walls import WallUpgrader
+    cfg = load()
+    cfg["walls"].update(enabled=True, keep_gold=0, keep_elixir=0, resource="both", max_per_cycle=2)
+    return WallUpgrader(dev, Coords(), templates, cfg, note=notes.append, wait=lambda s: None)
+
+
+def test_walls_upgrade_when_the_selection_and_dialog_say_wall(templates):
+    dev, notes = sim.SimDevice(seed=1), []
+    assert _walls(templates, dev, notes).run() == 2
+
+
+def test_walls_never_confirm_an_upgrade_of_another_building(templates):
+    dev, notes = sim.SimDevice(seed=1), []
+    dev.wrong_building = True
+    assert _walls(templates, dev, notes).run() == 0
+    assert dev.wrong_upgrades == 0
+    assert any("something else got selected" in m for m in notes)
+
+
+def test_go_home_closes_an_upgrade_dialog_without_confirming(templates):
+    dev = sim.SimDevice(seed=1)
+    dev.state, dev.pending = "other_confirm", "gold"
+    _bot(templates, dev).go_home()
+    assert dev.state == "home" and dev.wrong_upgrades == 0
