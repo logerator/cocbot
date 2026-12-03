@@ -222,10 +222,12 @@ class WallUpgrader:
     def _close_dialog(self) -> None:
         self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
 
-    def _find_upgrade(self, use: list[str], thr: float, timeout: float = 2.0):
+    def _find_upgrade(self, use: list[str], thr: float, timeout: float = 5.0):
         """Where the Upgrade button is, and the template that found it (None = fixed point).
 
-        Looks again for a moment: the buttons slide in after the wall is selected.
+        Keeps looking for a while: the buttons only settle once the camera has finished
+        gliding to the wall, which took over 2.5 s on a real run (the screenshot taken
+        right after giving up matched the template at 0.99).
         """
         hammer = self.t.get("btn_upgrade_hammer", warn=False)
         if not hammer and not any(self.t.has(f"btn_upgrade_{r}") for r in use):
