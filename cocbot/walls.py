@@ -18,6 +18,13 @@ WALL_WORD_SCALES = tuple(round(1.5 + 0.1 * i, 1) for i in range(9))  # 1.5 .. 2.
 LABEL_AREA = (0, 0, 1170, 900)   # left of the builder panel
 TITLE_AREA = (0, 0, 1600, 140)   # the dialog's title row
 WALL_WORD_THRESHOLD = 0.75
+# Templates cut from the game itself (shipped in templates/): the selected wall's
+# "Wall" label, the Select Row button only walls have, and the hammer + "Upgrade"
+# part of the Upgrade button without its price (the price changes every level,
+# which broke a template that included it).
+LABEL_SCALES = tuple(round(0.85 + 0.05 * i, 2) for i in range(9))   # 0.85 .. 1.25
+BUTTON_SCALES = tuple(round(0.9 + 0.025 * i, 3) for i in range(11))  # 0.9 .. 1.15
+SELECT_TIMEOUT = 3.0  # the camera glides to the wall before its label and buttons show
 
 
 def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
@@ -71,10 +78,11 @@ class WallUpgrader:
             hit = self._cheapest_wall_row(thr)
             if hit:
                 self.d.tap(*hit, wait=0.8)
-                if self._says_wall(LABEL_AREA):
+                if self._wall_selected(thr):
                     return True
-                self.note("Walls: tapped a Wall row but something else got selected, "
-                          "so walls stop here")
+                path = self._debug_shot("not_wall")
+                self.note("Walls: tapped a Wall row but no wall got selected, so walls stop "
+                          f"here (screenshot: {path})")
                 if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
                     self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
                 return False
@@ -126,28 +134,91 @@ class WallUpgrader:
             last = now
         return last
 
-    def _says_wall(self, area) -> bool:
+    def _says_wall(self, area, img=None) -> bool:
         """Whether the word "Wall" shows big inside `area` (selected-wall label or dialog title)."""
-        img = self.d.screenshot()
+        img = self.d.screenshot() if img is None else img
         x, y = self.c.scale(area[0], area[1])
         w, h = self.c.scale(area[2], area[3])
-        return find_one_scaled(crop(img, (x, y, w, h)), self.t.get("builder_wall_entry"),
+        part = crop(img, (x, y, w, h))
+        label = self.t.get("wall_label", warn=False)
+        if label and find_one_scaled(part, label, WALL_WORD_THRESHOLD, scales=LABEL_SCALES):
+            return True
+        return find_one_scaled(part, self.t.get("builder_wall_entry"),
                                WALL_WORD_THRESHOLD, scales=WALL_WORD_SCALES) is not None
+
+    def _wall_selected(self, thr: float) -> bool:
+        """Wait (up to SELECT_TIMEOUT) for the selected wall's label or Select Row button.
+
+        Checking once, a moment after the tap, failed while the camera was still
+        gliding over to the wall.
+        """
+        end = time.monotonic() + SELECT_TIMEOUT
+        while True:
+            img = self.d.screenshot()
+            area = (0, 0) + self.c.scale(*LABEL_AREA[2:])
+            row = self.t.get("btn_select_row", warn=False)
+            if row and find_one_scaled(crop(img, area), row, thr, scales=BUTTON_SCALES):
+                return True
+            if self._says_wall(LABEL_AREA, img):
+                return True
+            if time.monotonic() >= end:
+                return False
+            self._wait(0.4)
+
+    def _debug_shot(self, what: str):
+        """Save the screen as screenshots/walls_<what>_<time>.png for the next bug report."""
+        try:
+            import cv2
+            from pathlib import Path
+            out = Path(__file__).resolve().parent.parent / "screenshots"
+            out.mkdir(exist_ok=True)
+            path = out / f"walls_{what}_{time.strftime('%Y%m%d_%H%M%S')}.png"
+            cv2.imwrite(str(path), self.d.screenshot())
+            return path
+        except Exception:  # a failed debug screenshot must not hide the real problem
+            log.exception("Could not save walls screenshot")
+            return None
 
     def _close_dialog(self) -> None:
         self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
 
-    def _find_upgrade(self, use: list[str], thr: float):
-        """Where the Upgrade button is, and the template that found it (None = fixed point)."""
-        screen = crop(self.d.screenshot(), (0, 0) + self.c.scale(*LABEL_AREA[2:]))
-        for res in use:
-            tpl = self.t.get(f"btn_upgrade_{res}")
-            hit = find_one_scaled(screen, tpl, thr)
-            if hit:
-                return hit, tpl
-        if not any(self.t.has(f"btn_upgrade_{r}") for r in use):
+    def _find_upgrade(self, use: list[str], thr: float, timeout: float = 2.0):
+        """Where the Upgrade button is, and the template that found it (None = fixed point).
+
+        Looks again for a moment: the buttons slide in after the wall is selected.
+        """
+        hammer = self.t.get("btn_upgrade_hammer", warn=False)
+        if not hammer and not any(self.t.has(f"btn_upgrade_{r}") for r in use):
             return self.c.p("upgrade_button"), None  # no templates yet: the usual spot
-        return None, None
+        end = time.monotonic() + timeout
+        while True:
+            screen = crop(self.d.screenshot(), (0, 0) + self.c.scale(*LABEL_AREA[2:]))
+            if hammer:
+                hits = self._all_scaled(screen, hammer, thr)
+                if hits:
+                    # A wall that takes gold or elixir shows two Upgrade buttons, gold
+                    # first; take the elixir one only when elixir is all there is to spend.
+                    hits.sort()
+                    return (hits[-1] if use == ["elixir"] else hits[0]), hammer
+            for res in use:
+                tpl = self.t.get(f"btn_upgrade_{res}", warn=False)
+                hit = find_one_scaled(screen, tpl, thr) if tpl else None
+                if hit:
+                    return hit, tpl
+            if time.monotonic() >= end:
+                return None, None
+            self._wait(0.4)
+
+    @staticmethod
+    def _all_scaled(screen, templates, thr):
+        """find_all at the first of BUTTON_SCALES that finds anything."""
+        import cv2
+        for s in BUTTON_SCALES:
+            tpls = templates if s == 1.0 else [cv2.resize(t, None, fx=s, fy=s) for t in templates]
+            hits = find_all(screen, tpls, thr, min_dist=60)
+            if hits:
+                return [(x, y) for x, y, _ in hits]
+        return []
 
     def run(self, on_upgrade=None, stop=None) -> int:
         """Upgrade walls until storages drop to the keep thresholds. Returns count."""
@@ -166,19 +237,21 @@ class WallUpgrader:
                 break
             btn, tpl = self._find_upgrade(use, thr)
             if not btn:
-                names = ", ".join(f"btn_upgrade_{r}.png" for r in use)
-                self.note(f"Walls: a wall is selected but {names} didn't match the Upgrade "
-                          "button. Re-crop it from a capture (hammer + 'Upgrade', no price).")
+                path = self._debug_shot("no_upgrade")
+                self.note("Walls: a wall is selected but its Upgrade button wasn't found "
+                          f"(screenshot: {path})")
                 break  # the wall just stays selected; go_home doesn't mind
             self.d.tap(*btn, wait=1.0)
-            if tpl and find_one_scaled(self.d.screenshot(), tpl, thr):
+            if tpl and find_one_scaled(self.d.screenshot(), tpl, thr, scales=BUTTON_SCALES):
                 self.d.tap(*btn, wait=1.0)  # the dialog didn't open: that tap was missed
             # Only ever confirm an upgrade whose dialog title says Wall. Anything else
             # (a mis-tapped building) gets closed. The fixed Confirm point is the gold
             # one; the Hammer (magic item) Confirm next to it is never tapped.
-            if not self._says_wall(TITLE_AREA):
+            if not self._says_wall(TITLE_AREA) and not (self._wait(0.8) or
+                                                         self._says_wall(TITLE_AREA)):
+                path = self._debug_shot("not_wall_dialog")
                 self.note("Walls: the upgrade dialog isn't for a Wall, closed it without "
-                          "confirming")
+                          f"confirming (screenshot: {path})")
                 if find_one_scaled(self.d.screenshot(), self.t.get("upgrade_window", warn=False),
                                    thr):
                     self._close_dialog()

@@ -276,10 +276,20 @@ class Bot:
         # cut from, so when the template misses, fall back to the measured Okay spot.
         # It's the dialog we just opened, and the spot is mid-map, away from the Shop.
         blind_okays = 0
+        home_reads = 0
         for attempt in range(8):
             name, img = self.screen()
-            if name in ("home", "results", "multiplayer"):
+            if name == "results":
                 return
+            # A single "home" read right after End Battle has turned out to be a
+            # passing frame, and trusting it skipped the Okay. Believe it twice in a row.
+            if name in ("home", "multiplayer"):
+                home_reads += 1
+                if home_reads >= 2:
+                    return
+                self.wait(0.8)
+                continue
+            home_reads = 0
             okay = find_one(img, self.t.get("btn_okay", warn=False), self.thr())
             if okay:
                 self.emit("log", f"Pressing Okay (try {attempt + 1})")
@@ -459,13 +469,34 @@ class Bot:
         img = self.wait_for("results", timeout=b.get("max_seconds", 150))
         if img is None:
             raise RuntimeError("Results screen never appeared")
-        self.wait(1.0)  # numbers count up; read once they've settled
-        img = self.d.screenshot()
-        won = Loot(self.number(img, "result_gold"), self.number(img, "result_elixir"),
-                   self.number(img, "result_dark"))
+        won, img = self.read_results(img)
         self.tracker.record_attack(won, Loot(0, army.cost_elixir, army.cost_dark))
         self.emit("log", f"Won {won.gold:,}g {won.elixir:,}e {won.dark:,}d")
-        self.tap_tpl("btn_return_home", "return_home", img, wait=2)
+        if img is not None:  # else the game already left the results; go_home sorts it out
+            self.tap_tpl("btn_return_home", "return_home", img, wait=2)
+
+    def read_results(self, img):
+        """The loot on the results screen, once it has stopped counting up.
+
+        One read a second in sometimes caught the count-up mid-way (or a frame
+        that wasn't the results screen and read 0), so read until two reads agree.
+        """
+        last = None
+        for _ in range(6):
+            self.wait(0.8)
+            name, shot = self.screen()
+            if name != "results":
+                continue
+            img = shot
+            won = Loot(self.number(img, "result_gold"), self.number(img, "result_elixir"),
+                       self.number(img, "result_dark"))
+            if won == last:
+                return won, img
+            last = won
+        if last is None:
+            log.warning("Couldn't read the results screen; counting this attack as 0 loot")
+            return Loot(0, 0, 0), None
+        return last, img
 
     def check_uncovered(self) -> None:
         """Stop if another window lies over the game: it would hide buttons and eat clicks."""
