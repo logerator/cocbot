@@ -195,7 +195,8 @@ upgrade), because it's an investment, not a loss.
   strategy: one_side
   side: random                 # any edge each attack (rotate goes round in order, or a fixed edge)
   spacing: [0.02, 0.05]        # damage troops: a spot each, 2-5% of the edge apart (default)
-  spell_depth: [0.60, 0.75]    # spells land 60-75% of the way to the centre (default)
+  spell_depth: [0.60, 0.75]    # first spell type lands 60-75% of the way to the centre (default)
+  spell_depth_step: [0.12, 0.18]  # each later type (freeze after rage) this much deeper (default)
   hero_spacing: [0.05, 0.10]   # heroes: a spot each, 5-10% of the edge apart (default)
   troops:                      # slot = position in the battle bar, 0 = leftmost
     - {slot: 0, count: 12, role: main}     # balloons
@@ -218,16 +219,19 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
   its middle, a random `spacing` apart (default 2-5% of the edge's length, new gaps
   every attack). With more troops than fit, the extra ones share the spots.
 - **Spells** are cast a few seconds after the troops (`delay`, default 4 s per spell
-  type), a little way into the base from the attacked edge. Each spell type lands at a
-  random depth in `spell_depth` (0 is the edge, 1 is the centre; default 60-75%), picked
-  again every attack. Each spell gets its own spot on a line across the lane: the first
-  type on a line 70% of the lane wide, each later type 0.25 narrower. Override per spell
+  type), a little way into the base from the attacked edge. The first spell type lands
+  at a random depth in `spell_depth` (0 is the edge, 1 is the centre; default 60-75%),
+  and each later type a random `spell_depth_step` deeper (default 0.12-0.18), so freezes
+  listed after rage always land past the rages. All of it is picked again every attack.
+  Each spell gets its own spot across the lane (the first type over 70% of the lane's
+  width, each later type 0.25 narrower), nudged a little at random so the spots don't
+  sit in a straight line. Override the depth per spell
   like this: `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't
   read the base, so spells go where the troops walk in.
 - **Tap interval:** after each drop tap the bot waits a random time in
-  `battle.tap_interval` (default `[0.4, 0.8]` seconds). Set it to one number, such as
+  `battle.tap_interval` (default `[0.1, 0.2]` seconds). Set it to one number, such as
   `0.08`, for a fixed, fast drop. Each drop spot shows in the log as `drop N at x,y`.
-- `spacing`, `spell_depth` and `hero_spacing` take `[low, high]` for a random value each attack, or one
+- `spacing`, `spell_depth`, `spell_depth_step` and `hero_spacing` take `[low, high]` for a random value each attack, or one
   number to keep it fixed.
 - **`side: rotate`** (one_side) attacks from bottom left, top left, top right, then
   bottom right, then starts over. **`side: random`** picks any of the four each attack.

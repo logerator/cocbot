@@ -17,14 +17,21 @@ from .coords import Coords
 log = logging.getLogger(__name__)
 Point = tuple[int, int]
 # Default wait after each drop tap, picked at random in this range (battle.tap_interval).
-TAP_INTERVAL = (0.4, 0.8)
+TAP_INTERVAL = (0.1, 0.2)
 # Drop order. Heroes go in behind the troops, spells last (after their own delay, once
 # the troops have walked in).
 ROLE_ORDER = {"tank": 0, "siege": 1, "support": 2, "main": 3, "hero": 4, "cleanup": 5,
               "spell": 6}
 SPELL_DELAY = 4.0      # s before each spell step: time for the troops to reach the base
-# Spells land a random depth in the army's spell_depth range (default 60-75% of the way
-# from the edge to the centre), picked again for each spell type and each attack.
+# The first spell type lands a random depth in the army's spell_depth range (default
+# 60-75% of the way from the edge to the centre). Each later type (freeze after rage)
+# lands a random spell_depth_step deeper, so freezes are always past the rages.
+SPELL_DEPTH_MAX = 0.92
+# Each spell spot is nudged a little at random so they don't sit in a straight line:
+# up to this share of the edge-to-centre distance deeper/shallower...
+SPELL_JITTER_DEPTH = 0.03
+# ...and up to this share of the edge's length sideways.
+SPELL_JITTER_SIDE = 0.03
 # One_side spells spread over this share of the edge's length, at whatever depth: deep in
 # the base the edge pulled toward the centre gets short, and the spells bunched up there.
 SPELL_SPREAD = 0.7
@@ -99,29 +106,48 @@ def spaced_points(a: Point, b: Point, n: int, gap: tuple[float, float],
 
 
 def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str],
-                 depth_range: tuple[float, float], rng: random.Random) -> list[DropStep]:
+                 depth_range: tuple[float, float], rng: random.Random,
+                 depth_step: tuple[float, float] = (0.12, 0.18)) -> list[DropStep]:
     """Cast each spell type a little inside the base from the attacked edge(s), where the
     troops will be by then: rage/heal on them, freeze on what they're hitting. Without
     reading the base, "where the troops walk in" is the best place the bot knows."""
     steps, c = [], coords.centre()
+    depth = None
     for k, t in enumerate(spells):
-        depth = t.depth if t.depth is not None else _pick(rng, depth_range)
+        if t.depth is not None:
+            depth = t.depth
+        elif depth is None:
+            depth = _pick(rng, depth_range)
+        else:
+            depth = min(SPELL_DEPTH_MAX, depth + _pick(rng, depth_step))
         pts = []
         for e in edges:
             a, b = coords.edge(e)
-            m = _toward(((a[0] + b[0]) // 2, (a[1] + b[1]) // 2), c, depth)
+            mid = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+            m = _toward(mid, c, depth)
             if len(edges) > 1:   # edge_spread: one spot inside each edge
-                pts.append(m)
+                pts.append(_jitter(coords, m, a, b, mid, c, rng))
                 continue
             # one spot per spell along a line parallel to the edge, SPELL_SPREAD of its length
             spread = max(SPELL_SPREAD_MIN, SPELL_SPREAD - SPELL_SPREAD_STEP * k)
             hx, hy = (b[0] - a[0]) * spread / 2, (b[1] - a[1]) * spread / 2
             line = [_on_screen(coords, (round(m[0] - hx), round(m[1] - hy))),
                     _on_screen(coords, (round(m[0] + hx), round(m[1] + hy)))]
-            pts += points_on_edge(*line, max(1, t.count), margin=0.0)
+            pts += [_jitter(coords, p, a, b, mid, c, rng)
+                    for p in points_on_edge(*line, max(1, t.count), margin=0.0)]
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=0.3,
                               pause_before=t.delay if t.delay is not None else SPELL_DELAY))
     return steps
+
+
+def _jitter(coords: Coords, p: Point, a: Point, b: Point, mid: Point, c: Point,
+            rng: random.Random) -> Point:
+    """Nudge a spell spot a little toward/away from the centre and along the edge."""
+    d = rng.uniform(-SPELL_JITTER_DEPTH, SPELL_JITTER_DEPTH)
+    sd = rng.uniform(-SPELL_JITTER_SIDE, SPELL_JITTER_SIDE)
+    x = p[0] + (c[0] - mid[0]) * d + (b[0] - a[0]) * sd
+    y = p[1] + (c[1] - mid[1]) * d + (b[1] - a[1]) * sd
+    return _on_screen(coords, (round(x), round(y)))
 
 
 def _on_screen(coords: Coords, p: Point) -> Point:
@@ -165,7 +191,8 @@ def plan_edge_spread(army: Army, coords: Coords, side: str, rng: random.Random,
             pts += points_on_edge(*coords.edge(e), per_edge)
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=0.5))
     return steps + _spell_steps([t for t in _ordered(army) if t.role == "spell"], coords,
-                                EDGE_NAMES, army.spell_depth, rng)
+                                EDGE_NAMES, army.spell_depth, rng,
+                                army.spell_depth_step)
 
 
 def plan_one_side(army: Army, coords: Coords, side: str, rng: random.Random,
@@ -201,7 +228,8 @@ def plan_one_side(army: Army, coords: Coords, side: str, rng: random.Random,
             pts, pause = spaced_points(a, b, t.count, army.spacing, rng), 0.5
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=pause))
     return steps + _spell_steps([t for t in _ordered(army) if t.role == "spell"], coords,
-                                [edge], army.spell_depth, rng)
+                                [edge], army.spell_depth, rng,
+                                army.spell_depth_step)
 
 
 STRATEGIES = {

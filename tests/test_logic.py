@@ -628,7 +628,7 @@ def test_spells_land_well_inside_and_spread_out():
         full = ((cx - mid[0]) ** 2 + (cy - mid[1]) ** 2) ** 0.5
         return 1 - ((cx - mx) ** 2 + (cy - my) ** 2) ** 0.5 / full
 
-    assert 0.55 < depth(rage) < 0.8 and 0.55 < depth(freeze) < 0.8     # 60-75% in
+    assert 0.55 < depth(rage) < 0.8 and depth(freeze) > depth(rage) + 0.05  # freeze deeper
     for s in (rage, freeze):
         for (x, y), _ in s.drops:
             assert 0 < x < 1600 and 0 < y < 785
@@ -755,3 +755,23 @@ def test_one_side_heroes_land_apart():
     for p, q in zip(spots, spots[1:]):
         gap = ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) ** 0.5 / length
         assert 0.049 < gap < 0.101
+
+
+def test_freezes_always_land_past_the_rages_and_spells_are_not_in_a_line():
+    import random
+    c = Coords()
+    cx, cy = c.centre()
+    army = Army("a", 1, "one_side", side="bottom_left",
+                troops=[TroopDrop(7, 4, "spell"), TroopDrop(8, 3, "spell")])
+    a, b = c.edge("bottom_left")
+
+    def off_edge(x, y):  # distance from the edge line
+        return abs((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]))
+
+    def depths(step):  # each spot's distance in from the edge, 1 = as far in as the centre
+        return [off_edge(x, y) / off_edge(cx, cy) for (x, y), _ in step.drops]
+
+    for seed in range(30):
+        rage, freeze = attack.plan_attack(army, c, rng=random.Random(seed))
+        assert min(depths(freeze)) > max(depths(rage))      # every freeze past every rage
+        assert len(set(round(d, 3) for d in depths(rage))) > 1  # not one straight line
