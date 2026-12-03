@@ -53,6 +53,10 @@ REGIONS = {
     "scout_gold":    (66, 90, 170, 32),
     "scout_elixir":  (66, 131, 170, 32),
     "scout_dark":    (66, 172, 170, 32),   # GUESS: only shown once dark elixir unlocks (TH7)
+    # Battle progress -- MEASURED from logan's 1-star screenshot
+    "damage_box":    (1380, 670, 215, 75),  # "Overall Damage" box, bottom-right
+    "star_box":      (1380, 690, 110, 45),  # where the stars light up inside it
+    "loot_panel":    (30, 70, 220, 100),    # "Available Loot" numbers, top-left
     # Results screen "You got:" numbers -- MEASURED gold/elixir
     "result_gold":   (621, 420, 224, 47),
     "result_elixir": (621, 485, 224, 47),

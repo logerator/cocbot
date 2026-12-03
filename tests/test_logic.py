@@ -216,3 +216,26 @@ def test_start_refuses_without_required_templates(tmp_path):
     bot._run()
     texts = [events.get()["text"] for _ in range(events.qsize())]
     assert any("btn_attack.png" in t for t in texts)
+
+
+def test_watch_battle_ends_when_nothing_changes(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=999)
+    bot = _bot(templates, dev)
+    c = bot.c
+    dev.tap(*c.p("attack_button")); dev.tap(*c.p("find_match"))
+    dev.tap(*c.troop_slot(0)); dev.tap(600, 300)          # one troop down: battle starts
+    assert dev.state == "battle"
+    reason = bot.watch_battle({"wait_after_deploy": 30, "idle_seconds": 0.3, "end_on_star": True})
+    assert "no damage or loot change" in reason
+
+
+def test_star_template_and_progress_signature():
+    import numpy as np
+    from cocbot.bot import changed, progress_signature
+    c = Coords()
+    a = np.zeros((900, 1600, 3), np.uint8)
+    b = a.copy()
+    assert not changed(progress_signature(a, c), progress_signature(b, c))
+    x, y, w, h = c.r("damage_box")
+    b[y:y + h, x + w // 2:x + w] = 255                      # damage % ticked up
+    assert changed(progress_signature(a, c), progress_signature(b, c))

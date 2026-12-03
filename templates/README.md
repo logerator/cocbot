@@ -40,6 +40,7 @@ recognises, so a missing template means it stops instead of guessing.
 | `collector_gold_full.png` | a gold mine that is visibly full, while scouting | full-collector detection |
 | `collector_elixir_full.png` | a full elixir collector | full-collector detection |
 | `drill_full.png` | a full dark elixir drill | full-collector detection |
+| `star_earned.png` | the first filled star in the bottom-right during a battle (optional) | ending the battle at the first star (`battle.end_on_star`) |
 
 Collectors look different per level. Add one variant per level you see often
 (`collector_gold_full_2.png` etc). Crop the full-looking part only, so empty

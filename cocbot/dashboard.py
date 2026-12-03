@@ -105,7 +105,12 @@ class Dashboard:
         tk.Checkbutton(box, text="Dump excess loot into walls", variable=self.walls_on,
                        command=self.apply, bg=PANEL, fg=FG, selectcolor=BG,
                        activebackground=PANEL, activeforeground=FG
-                       ).grid(row=5, column=0, columnspan=4, sticky="w", padx=6, pady=(4, 10))
+                       ).grid(row=5, column=0, columnspan=2, sticky="w", padx=6, pady=(4, 10))
+        self.star_on = tk.BooleanVar(value=bool(self.cfg["battle"].get("end_on_star", True)))
+        tk.Checkbutton(box, text="End battle at first star", variable=self.star_on,
+                       command=self.apply, bg=PANEL, fg=FG, selectcolor=BG,
+                       activebackground=PANEL, activeforeground=FG
+                       ).grid(row=5, column=2, columnspan=2, sticky="w", padx=6, pady=(4, 10))
 
         self.log = self._label(self.root, "", 9, MUTED, justify="left", anchor="w", width=60)
         self.log.pack(anchor="w", padx=14, pady=(0, 12))
@@ -127,6 +132,7 @@ class Dashboard:
                 except ValueError:
                     v.set(str(self.cfg[section].get(key, 0)))
             self.cfg["walls"]["enabled"] = self.walls_on.get()
+            self.cfg["battle"]["end_on_star"] = self.star_on.get()
             if not self.cfg.get("_no_save"):
                 config.save(self.cfg)
         self._show_strategy()
