@@ -82,6 +82,7 @@ def load(path: Path = CONFIG_PATH) -> dict:
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coords", {})
+    cfg.setdefault("stop_after", {"walls": 0, "minutes": 0})  # 0 = keep going
     _drop_old_keys(cfg)
     cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
     if not cfg["_armies"]:

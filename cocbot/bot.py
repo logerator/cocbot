@@ -132,6 +132,8 @@ class Bot:
         self._wall_next = "gold"   # walls.resource: alternate
         self._no_wall_rows = 0     # wall passes in a row whose builder menu had no Wall row
         self._attacks: dict[str, int] = {}  # army name -> attacks so far (side: rotate)
+        self._started = time.monotonic()
+        self._walls_at_start = 0
         w, h = device.resolution()
         self.c = Coords(w, h, cfg.get("coords"))
         self.d = GuardedDevice(device, self.c)
@@ -273,6 +275,8 @@ class Bot:
         if hasattr(self.d, "reset_failsafe"):
             self.d.reset_failsafe()  # the click on Start moved the mouse
         self.tracker.start()
+        self._started = time.monotonic()      # stop_after counts from each Start
+        self._walls_at_start = self.tracker.walls_upgraded
         self.emit("status", "Running")
         try:
             while not self.stop.is_set():
@@ -413,10 +417,31 @@ class Bot:
         self.d.tap(*self.c.p("close_window"), wait=0.8, allow=True)
         self.wait(self.cfg["battle"].get("train_wait", 0))
 
+    def walls_left(self) -> int | None:
+        """Wall upgrades left before stop_after.walls is reached (None = no limit)."""
+        limit = int(self.settings().get("stop_after", {}).get("walls") or 0)
+        if limit <= 0:
+            return None
+        return max(0, limit - (self.tracker.walls_upgraded - self._walls_at_start))
+
+    def check_stop_after(self) -> None:
+        """Stop once stop_after.walls upgrades or stop_after.minutes have passed since Start.
+        Checked between steps, so an attack that's under way finishes first."""
+        mins = float(self.settings().get("stop_after", {}).get("minutes") or 0)
+        if self.walls_left() == 0:
+            self.emit("log", "Reached the wall upgrade limit (stop_after: walls), so the bot stops.")
+            raise BotStopped()
+        if mins > 0 and time.monotonic() - self._started >= mins * 60:
+            self.emit("log", f"Ran for {mins:g} minutes (stop_after: minutes), so the bot stops.")
+            raise BotStopped()
+
     def walls(self) -> None:
         s = self.settings()
         if not s["walls"].get("enabled"):
             return
+        left = self.walls_left()
+        if left is not None:  # don't go past the limit inside one pass either
+            s["walls"]["max_per_cycle"] = min(int(s["walls"].get("max_per_cycle", 5)), left)
         self.emit("status", "Checking walls")
         w = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
                          wait=self.wait, next_resource=self._wall_next)
@@ -432,6 +457,7 @@ class Bot:
             self.emit("log", "No walls left to upgrade (no Wall row in the builder menu "
                              "twice in a row), so the bot stops.")
             raise BotStopped()
+        self.check_stop_after()
 
     def _open_scouting(self):
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
@@ -627,6 +653,7 @@ class Bot:
                                "window (put the cocbot dashboard beside it) and press Start.")
 
     def cycle(self) -> None:
+        self.check_stop_after()
         self.check_uncovered()
         self.go_home()
         army = config.active_army(self.settings())

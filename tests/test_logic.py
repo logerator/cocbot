@@ -631,3 +631,38 @@ def test_spells_land_well_inside_and_spread_out():
     for s in (rage, freeze):
         for (x, y), _ in s.drops:
             assert 0 < x < 1600 and 0 < y < 785
+
+def test_bot_stops_after_the_set_number_of_walls(templates):
+    from cocbot.bot import BotStopped
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["stop_after"] = {"walls": 3, "minutes": 0}
+    bot.check_stop_after()                        # none yet
+    for _ in range(2):
+        bot.tracker.record_wall(Loot(1000, 0, 0))
+    assert bot.walls_left() == 1
+    bot.check_stop_after()
+    bot.tracker.record_wall(Loot(1000, 0, 0))
+    with pytest.raises(BotStopped):
+        bot.check_stop_after()
+
+
+def test_bot_stops_after_the_set_time(templates):
+    from cocbot.bot import BotStopped
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["stop_after"] = {"walls": 0, "minutes": 30}
+    bot.check_stop_after()
+    bot._started -= 30 * 60
+    with pytest.raises(BotStopped):
+        bot.check_stop_after()
+
+
+def test_a_wall_pass_never_goes_past_the_wall_limit(templates):
+    dev = sim.SimDevice(seed=1)
+    bot = _bot(templates, dev)
+    bot.cfg["walls"].update(enabled=True, keep_gold=0, keep_elixir=0, resource="both",
+                            max_per_cycle=5)
+    bot.cfg["stop_after"] = {"walls": 1, "minutes": 0}
+    from cocbot.bot import BotStopped
+    with pytest.raises(BotStopped):
+        bot.walls()
+    assert bot.tracker.walls_upgraded == 1
