@@ -95,7 +95,7 @@ process into an elevated window.
 |---|---|---|
 | Dark elixir rows | `cocbot/coords.py` (marked GUESS) | Everything else was measured from real screenshots |
 | Window title | `config.yaml` `window_title` | Check that it matches the title Google Play Games actually gives the game window |
-| Deployment edge lines | `coords.py` `EDGES` | Depend on zoom. Zoom fully out before starting |
+| Deployment edge lines | `coords.py` `EDGES` | Measured fully zoomed out. The bot scrolls the wheel down on every base (`battle.zoom_out`). If scrolling doesn't zoom in your Play Games, set `connection.zoom_with_ctrl: true` |
 | Troop costs per army | `config.yaml` | Depend on your troop levels |
 | All templates | `templates/` | Have to come from your screenshots |
 | Training | `battle.quick_train` | Off: current versions refill your army instantly. Turn it on only if yours queues training |

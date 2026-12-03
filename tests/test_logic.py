@@ -239,3 +239,42 @@ def test_star_template_and_progress_signature():
     x, y, w, h = c.r("damage_box")
     b[y:y + h, x + w // 2:x + w] = 255                      # damage % ticked up
     assert changed(progress_signature(a, c), progress_signature(b, c))
+
+
+def test_end_battle_retries_a_missed_okay(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=999)
+    bot = _bot(templates, dev)
+    c = bot.c
+    dev.tap(*c.p("attack_button")); dev.tap(*c.p("find_match"))
+    dev.tap(*c.troop_slot(0)); dev.tap(600, 300)
+    dev.missed_okays = 2                                   # the first two Okay taps don't register
+    bot.end_battle()
+    assert dev.state == "results"
+
+
+def test_scouting_zooms_out_on_every_base(templates):
+    from cocbot import config as cfgmod
+    dev = sim.SimDevice(seed=5)
+    bot = _bot(templates, dev)
+    bot.go_home()
+    bot.find_target(cfgmod.active_army(bot.cfg))
+    assert dev.zooms == dev.bases_seen >= 1
+
+
+def test_walls_say_why_when_the_upgrade_template_misses(templates, tmp_path):
+    import shutil
+    from cocbot.walls import WallUpgrader
+    for p in templates.folder.glob("*.png"):
+        shutil.copy(p, tmp_path)
+    blank = tmp_path / "btn_upgrade_gold.png"
+    import cv2
+    import numpy as np
+    cv2.imwrite(str(blank), np.random.default_rng(0).integers(0, 255, (60, 60, 3), np.uint8))
+    for p in tmp_path.glob("btn_upgrade_elixir*.png"):
+        p.unlink()
+    cfg = load()
+    cfg["walls"].update(enabled=True, keep_gold=0, keep_elixir=10**9, resource="gold")
+    notes = []
+    n = WallUpgrader(sim.SimDevice(seed=1), Coords(), vision.Templates(tmp_path), cfg,
+                     note=notes.append).run()
+    assert n == 0 and any("btn_upgrade_gold.png" in m for m in notes)

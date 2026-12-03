@@ -52,7 +52,7 @@ still get counted.
 | File | What to crop |
 |---|---|
 | `builder_wall_entry.png` | the "Wall" row in the Buildings & Heroes list (under Other upgrades; you may need to scroll) |
-| `btn_upgrade_gold.png` | the upgrade-with-gold button shown after a wall is selected |
+| `btn_upgrade_gold.png` | the hammer and the word "Upgrade" on the gold upgrade button shown after a wall is selected. Leave out the price, since it changes with wall level |
 | `btn_upgrade_elixir.png` | the upgrade-with-elixir button |
 
 ## Optional: digit OCR (recommended)

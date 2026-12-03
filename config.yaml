@@ -8,6 +8,7 @@ connection:
                                     # null = measure automatically
   tesseract_cmd: "C:/Program Files/Tesseract-OCR/tesseract.exe"
   action_delay: 0.4                 # fixed seconds after each click
+  zoom_with_ctrl: false             # true if scrolling alone does not zoom in Play Games
 
 scouting:
   min_gold: 250000
@@ -24,6 +25,8 @@ battle:
   wait_after_deploy: 120            # end the battle after this long at the latest
   end_on_star: true                 # end as soon as the first star is earned (needs star_earned.png)
   idle_seconds: 10                  # end when damage and loot haven't changed for this long
+  zoom_out: true                    # scroll fully out on each base so drop edges sit on the grass
+  zoom_ticks: 10                    # mouse wheel notches per zoom-out
   quick_train: false                # true only if your game version queues troop training
 
 walls:
