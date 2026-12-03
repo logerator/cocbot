@@ -70,6 +70,8 @@ class WallUpgrader:
                 btn = find_one(screen, self.t.get(f"btn_upgrade_{res}"), thr)
                 if btn:
                     break
+            if btn is None and not any(self.t.has(f"btn_upgrade_{r}") for r in use):
+                btn = self.c.p("upgrade_button")  # no templates yet: the usual spot
             if not btn:
                 log.info("No affordable wall upgrade button found")
                 self.d.tap(*self.c.p("close_window"), wait=0.5)

@@ -139,3 +139,14 @@ def test_detect_insets_without_chrome_and_on_dark_screens():
     assert detect_insets(np.full((900, 1600, 3), (60, 160, 90), np.uint8)) == (0, 0, 0, 0)
     l, t, r, b = detect_insets(np.zeros((900, 1600, 3), np.uint8))
     assert l <= 400 and t <= 225   # an all-black screen can't swallow the whole picture
+
+
+def test_detect_insets_letterbox_counts_but_tinted_dark_bar_does_not():
+    import numpy as np
+    from cocbot.winmath import detect_insets
+    img = _play_games_frame()
+    img[-13:, 64:] = 0                                  # flat black letterbox bar at the bottom
+    assert detect_insets(img) == (64, 39, 0, 13)
+    game = np.full((900, 1600, 3), (60, 160, 90), np.uint8)
+    game[760:, :] = (14, 30, 18)                        # translucent troop bar over grass: tinted
+    assert detect_insets(game) == (0, 0, 0, 0)

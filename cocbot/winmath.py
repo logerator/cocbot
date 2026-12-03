@@ -31,8 +31,10 @@ def detect_insets(img, dark: int = 45, frac: float = 0.5, max_frac: float = 0.25
     (icons and the title text leave plenty of dark pixels). Scans stop at
     `max_frac` of the size so a dark game screen can't swallow everything.
     """
-    import numpy as np
-    d = img.max(axis=2) < dark
+    mx, mn = img.max(axis=2), img.min(axis=2)
+    # chrome and letterbox bars are flat neutral black/grey; dark game areas
+    # (the battle troop bar, dimmed menus) are tinted, so they don't count
+    d = (mx < dark) & ((mx.astype(int) - mn) <= 3)
     h, w = d.shape
     cols, rows = d.mean(axis=0), d.mean(axis=1)
 

@@ -174,11 +174,14 @@ class WindowDevice:
 
     # -- window ----------------------------------------------------------------------
     def connect(self, remeasure: bool = False) -> None:
-        """Find the window, learn where the game picture is, and size it once.
+        """Find the window, find the game picture inside it, and size it if needed.
 
-        Nothing here brings the window to the front, and resizing keeps its
-        position. The window is only resized when the game picture is the
-        wrong size, so running --capture repeatedly leaves it alone.
+        The game picture is measured fresh on every connect, because Play
+        Games changes its chrome (the title bar shrinks, black bars appear)
+        depending on the window's state. A measurement that isn't 16:9 is
+        rejected and the last good one (window_insets.json) is used instead.
+        Nothing here brings the window to the front, and resizing keeps the
+        window where it is. It only happens when the size is actually wrong.
         """
         self.hwnd = find_window(self.title)
         if user32.IsIconic(self.hwnd):
@@ -186,47 +189,42 @@ class WindowDevice:
             time.sleep(0.5)
         if self.fixed_insets:
             self.insets = self.fixed_insets
-        elif not remeasure and self._load_cache():
-            pass
-        else:
-            self._measure_and_cache()
-        if self.game_size and self.resolution() != self.game_size:
+            if self.game_size and self.resolution() != self.game_size:
+                self._fit_game()
+            return
+        self._update_insets(use_cache=not remeasure)
+        for _ in range(3):  # resizing can change the chrome, so measure again after each fit
+            if not self.game_size or self.resolution() == self.game_size:
+                break
             self._fit_game()
+            self._update_insets(use_cache=False)
 
     def _fit_game(self) -> None:
         l, t, r, b = self.insets
         self.fit_client(self.game_size[0] + l + r, self.game_size[1] + t + b)
 
-    def _measure_and_cache(self) -> None:
-        """Measure the chrome, resize, measure again; trust it once both agree."""
-        first = self._measure()
-        self.insets = first
-        if self.game_size:
-            self._fit_game()
-        second = self._measure()
-        if second != first:  # the first look was fooled (dark screen); go with the second
-            self.insets = second
-            if self.game_size:
-                self._fit_game()
-            if self._measure() != second:
-                raise WindowError(
-                    f"Couldn't measure the Play Games title bar/sidebar reliably ({first} vs "
-                    f"{second}). Go to the home screen and run `python main.py --capture "
-                    "--remeasure`, or set game_insets in config.yaml.")
-        self.insets = second
-        self._save_cache()
+    def _update_insets(self, use_cache: bool) -> None:
+        raw, ok = self._measure()
+        if ok:
+            self.insets = raw
+            self._save_cache()
+        elif use_cache and self._load_cache():
+            log.warning("Couldn't measure the game picture on this screen; using the saved "
+                        "border %s.", self.insets)
+        else:
+            # Not 16:9 yet (window shape is off, or a dark screen). Use it for now; the
+            # resize that follows makes it 16:9 and the next measurement confirms it.
+            self.insets = raw
+            log.warning("Game picture measured as %s from the window edges, not 16:9 yet. If "
+                        "screenshots look wrong, run --capture --remeasure on the home screen.",
+                        raw)
 
-    def _measure(self) -> tuple[int, int, int, int]:
+    def _measure(self) -> tuple[tuple[int, int, int, int], bool]:
+        """Chrome/black bars around the game, and whether what's left is a 16:9 picture."""
         x, y, w, h = self.client_rect()
-        l, t, _, _ = detect_insets(self._grab(x, y, w, h))
-        # Play Games only draws chrome on the left (sidebar) and top (title bar). The
-        # bottom and right are game picture, even when the game makes them dark
-        # (the troop bar in battle), so they are never cut.
-        if l > 200 or t > 120:
-            raise WindowError(f"Measured an implausible title bar/sidebar (left {l}, top {t}). "
-                              "Go to the home screen and run `python main.py --capture "
-                              "--remeasure`, or set game_insets in config.yaml.")
-        return l, t, 0, 0
+        l, t, r, b = detect_insets(self._grab(x, y, w, h))
+        gw, gh = w - l - r, h - t - b
+        return (l, t, r, b), gh > 0 and 1.75 <= gw / gh <= 1.805
 
     def _load_cache(self) -> bool:
         if not self.cache_path or not self.cache_path.exists():
