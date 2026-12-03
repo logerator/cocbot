@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 SCREENS = [
     ("results", "btn_return_home"),
     ("scout", "btn_next"),
+    ("battle", "btn_surrender"),   # mid-battle the button reads "Surrender"
     ("battle", "btn_end_battle"),
     ("train", "train_window"),
     ("builder", "builder_window"),
@@ -137,6 +138,20 @@ class Bot:
             self.tracker.pause()
             self.emit("status", "Stopped")
 
+    def end_battle(self, img=None) -> None:
+        """Press "End Battle" (scouting) or "Surrender" (mid-battle), same spot.
+
+        Surrendering mid-battle asks "Surrender?" first, so press Okay when the
+        game hasn't moved on to the results or home screen by itself.
+        """
+        img = self.d.screenshot() if img is None else img
+        hit = (find_one(img, self.t.get("btn_surrender", warn=False), self.thr())
+               or find_one(img, self.t.get("btn_end_battle"), self.thr()))
+        self.d.tap(*(hit or self.c.p("end_battle")), wait=1.2)
+        name, img = self.screen()
+        if name not in ("home", "results", "multiplayer"):
+            self.tap_tpl("btn_okay", "end_battle_confirm", img, wait=2)
+
     # -- the cycle -----------------------------------------------------------------
     def go_home(self) -> None:
         for _ in range(8):
@@ -146,8 +161,7 @@ class Bot:
             if name == "results":
                 self.tap_tpl("btn_return_home", "return_home", img, wait=2)
             elif name in ("scout", "battle"):
-                self.tap_tpl("btn_end_battle", "end_battle", img, wait=1)
-                self.d.tap(*self.c.p("end_battle_confirm"), wait=2)
+                self.end_battle(img)
             elif name == "builder":
                 self.d.tap(*self.c.p("builder_close"), wait=1)
             else:  # popups, train window, unknown
@@ -224,8 +238,7 @@ class Bot:
                 break
             self.wait(2)
         else:
-            self.tap_tpl("btn_end_battle", "end_battle", wait=1)
-            self.d.tap(*self.c.p("end_battle_confirm"), wait=2)
+            self.end_battle()
 
         img = self.wait_for("results", timeout=b.get("max_seconds", 150))
         if img is None:

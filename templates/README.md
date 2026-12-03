@@ -26,7 +26,9 @@ animated parts. Leave out the background where you can.
 | `btn_attack.png` | "Attack!" button on the home screen | detecting the home screen |
 | `btn_find_match.png` | "Find a Match" button | detecting the multiplayer screen |
 | `btn_next.png` | "Next" button while scouting | detecting the scouting screen |
-| `btn_end_battle.png` | "End Battle" / "Surrender" button | detecting a battle |
+| `btn_end_battle.png` | "End Battle" button while scouting | detecting scouting/battle |
+| `btn_surrender.png` | "Surrender" button (same spot, once troops are down) | detecting a battle in progress |
+| `btn_okay.png` | "Okay" on the "Surrender?" dialog (optional) | confirming a surrender |
 | `btn_return_home.png` | "Return Home" on the results screen | detecting results |
 | `train_window.png` | title area of the Army/Train window | closing it if stuck |
 | `builder_window.png` | "Buildings & Heroes" title of the builder panel | closing it if stuck |

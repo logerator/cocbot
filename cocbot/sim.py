@@ -45,7 +45,8 @@ BUTTONS = {
     "confirm":           ("upgrade_confirm", (220, 70), (60, 180, 60), "CONFIRM"),
     "btn_next":          ("next_base", (170, 80), (0, 160, 240), "NEXT"),
     "btn_end_battle":    ("end_battle", (150, 60), (50, 50, 200), "END"),
-    "okay":              ("end_battle_confirm", (180, 64), (60, 180, 60), "OKAY"),
+    "btn_surrender":     ("end_battle", (150, 60), (50, 50, 200), "GIVE UP"),
+    "btn_okay":          ("end_battle_confirm", (180, 64), (60, 180, 60), "OKAY"),
     "btn_return_home":   ("return_home", (280, 70), (60, 170, 60), "RETURN HOME"),
 }
 for i, pt in C.QUICK_TRAIN_SLOTS.items():
@@ -60,8 +61,8 @@ SCREEN_BUTTONS = {
     "wall_selected": ["btn_upgrade_gold", "btn_upgrade_elixir", "close"],
     "wall_confirm": ["confirm", "close"],
     "scout": ["btn_next", "btn_end_battle"],
-    "battle": ["btn_end_battle"],
-    "end_confirm": ["okay"],
+    "battle": ["btn_surrender"],
+    "end_confirm": ["btn_surrender", "btn_okay"],
     "results": ["btn_return_home"],
 }
 
@@ -252,7 +253,9 @@ class SimDevice:
         elif s in ("scout", "battle"):
             if hit == "btn_next" and s == "scout":
                 self._new_base()
-            elif hit == "btn_end_battle":
+            elif hit == "btn_end_battle":  # scouting: leave without a dialog
+                self.state = "home"
+            elif hit == "btn_surrender":   # mid-battle: asks "Surrender?" first
                 self.state = "end_confirm"
             else:
                 slot = self._troop_slot_at(x, y)
@@ -266,11 +269,8 @@ class SimDevice:
                         self.state = "battle"
                         self.battle_start = time.monotonic()
         elif s == "end_confirm":
-            if hit == "okay":
-                if self.deployed:
-                    self._finish_battle()
-                else:
-                    self.state = "home"
+            if hit == "btn_okay":
+                self._finish_battle()
         elif s == "results":
             if hit == "btn_return_home":
                 for k in self.storage:

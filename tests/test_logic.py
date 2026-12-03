@@ -150,3 +150,22 @@ def test_detect_insets_letterbox_counts_but_tinted_dark_bar_does_not():
     game = np.full((900, 1600, 3), (60, 160, 90), np.uint8)
     game[760:, :] = (14, 30, 18)                        # translucent troop bar over grass: tinted
     assert detect_insets(game) == (0, 0, 0, 0)
+
+
+def test_bot_surrenders_mid_battle_through_the_dialog(templates):
+    import queue
+    import threading
+    from cocbot import config as cfgmod
+    from cocbot.bot import Bot
+    cfg = load()
+    cfg["battle"].update(wait_after_deploy=1, max_seconds=10)
+    cfg["walls"]["enabled"] = False
+    dev = sim.SimDevice(seed=2, battle_seconds=999)   # battle never ends on its own
+    tracker = LootTracker()
+    bot = Bot(dev, cfg, templates, tracker, queue.Queue(), threading.Lock())
+    bot.wait = lambda s: None                          # no real sleeping in tests
+    army = cfgmod.active_army(cfg)
+    bot.go_home()
+    base = bot.find_target(army)
+    bot.fight(army, base)
+    assert tracker.attacks == 1 and dev.state == "home"
