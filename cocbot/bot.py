@@ -242,6 +242,10 @@ class Bot:
         press_end(img)
         # A tap can land while the dialog is still popping in and get ignored, so
         # keep checking until the battle is really over instead of tapping once.
+        # The dialog after a star ("End Battle") isn't always the one btn_okay.png was
+        # cut from, so when the template misses, fall back to the measured Okay spot.
+        # It's the dialog we just opened, and the spot is mid-map, away from the Shop.
+        blind_okays = 0
         for attempt in range(8):
             name, img = self.screen()
             if name in ("home", "results", "multiplayer"):
@@ -249,9 +253,10 @@ class Bot:
             okay = find_one(img, self.t.get("btn_okay", warn=False), self.thr())
             if okay:
                 self.d.tap(*okay, wait=1.5)
-            elif not self.t.has("btn_okay") and name == "battle":
+            elif blind_okays < 3 and attempt % 2 == 0:
+                blind_okays += 1
                 self.d.tap(*self.c.p("end_battle_confirm"), wait=1.5)
-            elif name in ("scout", "battle") and attempt in (2, 5):
+            elif name in ("scout", "battle") and attempt in (3, 7):
                 press_end(img)  # no dialog after a while: the first press didn't register
             else:
                 self.wait(1.0)
@@ -334,8 +339,12 @@ class Bot:
         """Open matchmaking and press Next until a base passes `evaluate`."""
         s = self.settings()["scouting"]
         self.emit("status", "Searching for a base")
-        self.tap_tpl("btn_attack", "attack_button", wait=1.5)
-        img = self.wait_for("multiplayer", timeout=6)
+        img = None
+        for _ in range(3):  # a tap right after the builder menu closes is sometimes ignored
+            self.tap_tpl("btn_attack", "attack_button", wait=1.5)
+            img = self.wait_for("multiplayer", timeout=6)
+            if img is not None or self.screen()[0] != "home":
+                break
         if img is None:
             raise self.stuck("Pressed Battle but the Multiplayer screen didn't show.")
         self.tap_tpl("btn_find_match", "find_match", img, wait=1.5)
