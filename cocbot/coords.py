@@ -1,8 +1,8 @@
 """Screen coordinates and regions, in game-picture pixels at 1600x900.
 
-Marked MEASURED: read off logan's own 1600x900 screenshots (home, multiplayer,
-My Army, scouting) on 2026-12-03. Marked GUESS: no screenshot of that screen
-yet. To fix one:
+Marked MEASURED: read off logan's own screenshots (home, multiplayer, My Army,
+scouting, results, wall selected, wall upgrade dialog) on 2026-12-03. Marked
+GUESS: no screenshot of that screen yet. To fix one:
   1. Run `python main.py --capture` on that screen (saved to screenshots/).
   2. Open it in Paint (the cursor position is shown bottom left).
   3. Correct the number below, or override it in config.yaml under `coords:`.
@@ -21,11 +21,11 @@ POINTS = {
     "next_base":            (1485, 685),  # MEASURED scouting "Next"
     "end_battle":           (96, 710),    # MEASURED scouting/battle "End Battle"
     "end_battle_confirm":   (960, 600),   # GUESS "Okay" on the end-battle dialog
-    "return_home":          (800, 800),   # GUESS results "Return Home"
+    "return_home":          (803, 775),   # MEASURED results "Return Home"
     "close_window":         (1472, 122),  # MEASURED red X on My Army (most popups use the same spot)
     "builder_button":       (1517, 726),  # GUESS builders "2/2" above Build (bottom-right)
-    "upgrade_button":       (800, 820),   # GUESS bottom bar "Upgrade" after selecting a building
-    "upgrade_confirm":      (1000, 680),  # GUESS confirm dialog "Upgrade with ..."
+    "upgrade_button":       (995, 723),   # MEASURED "Upgrade" under a selected wall (4th button)
+    "upgrade_confirm":      (1124, 784),  # MEASURED "Confirm" in the Upgrade Wall dialog
     # Only used with battle.quick_train: true (older game versions that queue training)
     "army_button":          (90, 700),    # GUESS
     "quick_train_tab":      (1060, 90),   # GUESS
@@ -49,10 +49,10 @@ REGIONS = {
     "scout_gold":    (66, 90, 170, 32),
     "scout_elixir":  (66, 131, 170, 32),
     "scout_dark":    (66, 172, 170, 32),   # GUESS: only shown once dark elixir unlocks (TH7)
-    # Results screen loot gained -- GUESS
-    "result_gold":   (640, 330, 260, 50),
-    "result_elixir": (640, 395, 260, 50),
-    "result_dark":   (640, 460, 260, 50),
+    # Results screen "You got:" numbers -- MEASURED gold/elixir
+    "result_gold":   (621, 420, 224, 47),
+    "result_elixir": (621, 485, 224, 47),
+    "result_dark":   (621, 550, 224, 47),  # GUESS: next row down once dark elixir unlocks
     # Home storage totals, top-right -- MEASURED gold/elixir
     "home_gold":     (1320, 22, 225, 36),
     "home_elixir":   (1320, 74, 225, 36),

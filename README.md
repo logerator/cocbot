@@ -50,11 +50,12 @@ much higher than real ones.
 3. **Window:** the bot finds the window whose title contains
    `connection.window_title` ("Clash of Clans"). On start it resizes the window
    so the game picture is exactly `game_size` (1600x900). The Play Games title
-   bar and sidebar are measured once, on the first run, and saved to
-   `window_insets.json`. After that the window is only resized if its size is
-   wrong, and it's never moved. Do the first `python main.py --capture` on the
-   **home screen**, because dark screens can fool the measurement. If it does
-   get fooled, run `python main.py --capture --remeasure` on the home screen.
+   bar, sidebar and any black bars are measured on every start. Play Games
+   changes them with the window's state. Only flat black/grey edges count,
+   and a result that isn't 16:9 is ignored in favour of the last good one
+   (`window_insets.json`). The window is only resized if the size is wrong,
+   and it's never moved. If a capture ever shows the sidebar, run
+   `python main.py --capture --remeasure` on the home screen.
    If your screen is too small for 1600x900, set `game_size: [1280, 720]`
    (it has to stay 16:9).
 4. **Keep the window visible.** Screenshots are copied from the screen, so
@@ -87,7 +88,7 @@ process into an elevated window.
 
 | What | Where | Why |
 |---|---|---|
-| Results, wall and dialog tap points | `cocbot/coords.py` (marked GUESS) | Home, multiplayer, My Army and scouting points were measured from real screenshots. The rest still need one each |
+| End-battle dialog, builder menu, dark elixir rows | `cocbot/coords.py` (marked GUESS) | Everything else was measured from real screenshots |
 | Window title | `config.yaml` `window_title` | Check that it matches the title Google Play Games actually gives the game window |
 | Deployment edge lines | `coords.py` `EDGES` | Depend on zoom. Zoom fully out before starting |
 | Troop costs per army | `config.yaml` | Depend on your troop levels |
@@ -109,10 +110,11 @@ main.py ── builds ──> Device (window.py or sim.py)
 Google Play Games has no ADB, so `WindowDevice` works at the Windows level
 through `ctypes`:
 - **Find:** `EnumWindows` + `GetWindowTextW` find the game window by title.
-  Play Games draws its own title bar and sidebar *inside* the client area, so
-  `winmath.detect_insets` measures them: rows and columns at the edges that
-  are mostly near-black count as chrome, after stepping over the 1px grey
-  window border. Everything else (screenshots, clicks, `resolution()`) uses
+  Play Games draws its own title bar and sidebar *inside* the client area, and
+  sometimes black bars too, so `winmath.detect_insets` measures them. Rows and
+  columns at the edges count as chrome when most of their pixels are flat,
+  neutral near-black, after stepping over the 1px grey window border. Dark game
+  areas like the battle troop bar are tinted, so they don't count. Everything else (screenshots, clicks, `resolution()`) uses
   only the game picture inside. `SetWindowPos` then resizes the window, measures,
   and corrects until the game picture is exactly `game_size`.
 - **Capture:** `GetClientRect` + `ClientToScreen` locate the game picture on
