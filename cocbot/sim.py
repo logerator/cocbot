@@ -153,6 +153,7 @@ class SimDevice:
         self.bounce_home = 0         # tests: Find a Match taps that land back on the village
         self.wrong_upgrades = 0      # confirmed upgrades of something that isn't a wall
         self.missed: dict[str, int] = {}  # tests: button -> how many taps on it get ignored
+        self.red_price = True        # the game draws an unaffordable Confirm price red
 
     # -- device interface ---------------------------------------------------------
     def connect(self) -> None:
@@ -333,6 +334,8 @@ class SimDevice:
             _paste(img, _wall_word(1.8), (500, 650))
         if s == "wall_confirm":      # "Upgrade Wall to Level N?" title
             _paste(img, _wall_word(2.0), (800, 70))
+            if self.red_price and self.storage[self.pending] < 300_000:
+                cv2.rectangle(img, (1050, 790), (1180, 814), (110, 140, 230), -1)  # red price
         return img
 
 
