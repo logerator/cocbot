@@ -169,3 +169,50 @@ def test_bot_surrenders_mid_battle_through_the_dialog(templates):
     base = bot.find_target(army)
     bot.fight(army, base)
     assert tracker.attacks == 1 and dev.state == "home"
+
+
+def _bot(templates, dev):
+    import queue
+    import threading
+    from cocbot.bot import Bot
+    bot = Bot(dev, load(), templates, LootTracker(), queue.Queue(), threading.Lock())
+    bot.wait = lambda s: None
+    return bot
+
+
+def test_guard_refuses_taps_on_gems_and_shop(templates):
+    from cocbot.bot import UnsafeTap
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    for point in [(1400, 150), (1472, 122), (1535, 453)]:   # gem bar, old blind close, Shop
+        with pytest.raises(UnsafeTap):
+            bot.d.tap(*point)
+    bot.d.tap(800, 450)                                       # the map is fine
+
+
+def test_go_home_stops_on_an_unknown_screen_without_tapping(templates, tmp_path, monkeypatch):
+    dev = sim.SimDevice(seed=1)
+    dev.state = "blank"
+    bot = _bot(templates, dev)
+    monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
+    with pytest.raises(RuntimeError, match="recognise"):
+        bot.go_home()
+    assert dev.taps == 0
+
+
+def test_go_home_closes_the_shop(templates):
+    dev = sim.SimDevice(seed=1)
+    dev.state = "shop"
+    _bot(templates, dev).go_home()
+    assert dev.state == "home"
+
+
+def test_start_refuses_without_required_templates(tmp_path):
+    import queue
+    import threading
+    from cocbot.bot import Bot
+    events = queue.Queue()
+    bot = Bot(sim.SimDevice(seed=1), load(), vision.Templates(tmp_path), LootTracker(), events,
+              threading.Lock())
+    bot._run()
+    texts = [events.get()["text"] for _ in range(events.qsize())]
+    assert any("btn_attack.png" in t for t in texts)

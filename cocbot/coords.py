@@ -26,6 +26,8 @@ POINTS = {
     "builder_button":       (1517, 726),  # MEASURED builders "2/2" above Build: opens Buildings & Heroes
     "builder_list":         (1390, 450),  # MEASURED middle of the Buildings & Heroes list (scrolls)
     "builder_close":        (1577, 29),   # MEASURED red X on Buildings & Heroes
+    "shop_close":           (1550, 55),   # MEASURED red X on the Shop (only ever used to close it)
+    "multiplayer_close":    (1200, 500),  # GUESS empty village beside the Multiplayer panel
     "upgrade_button":       (995, 723),   # MEASURED "Upgrade" under a selected wall (4th button)
     "upgrade_confirm":      (1124, 784),  # MEASURED "Confirm" in the Upgrade Wall dialog
     # Only used with battle.quick_train: true (older game versions that queue training)

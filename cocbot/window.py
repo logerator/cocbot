@@ -209,8 +209,9 @@ class WindowDevice:
             self.insets = raw
             self._save_cache()
         elif use_cache and self._load_cache():
-            log.warning("Couldn't measure the game picture on this screen; using the saved "
-                        "border %s.", self.insets)
+            x, y, w, h = self.client_rect()
+            log.warning("Measured border %s on a %dx%d window isn't a 16:9 game picture; using "
+                        "the saved border %s.", raw, w, h, self.insets)
         else:
             # Not 16:9 yet (window shape is off, or a dark screen). Use it for now; the
             # resize that follows makes it 16:9 and the next measurement confirms it.
@@ -336,6 +337,11 @@ class WindowDevice:
     def reset_failsafe(self) -> None:
         self._last_cursor = None
 
+    def _cursor(self) -> tuple[int, int]:
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        return pt.x, pt.y
+
     def _check_user_mouse(self) -> None:
         """Failsafe: if you move the mouse while the bot runs, stop.
 
@@ -357,7 +363,7 @@ class WindowDevice:
         self._send(MOUSEEVENTF_LEFTDOWN, sx, sy)
         time.sleep(0.04)
         self._send(MOUSEEVENTF_LEFTUP, sx, sy)
-        self._last_cursor = (sx, sy)
+        self._last_cursor = self._cursor()
 
     def tap(self, x: int, y: int, wait: float | None = None) -> None:
         self.focus()
@@ -385,7 +391,7 @@ class WindowDevice:
                        round(a[1] + (b[1] - a[1]) * t))
             time.sleep(ms / 1000 / steps)
         self._send(MOUSEEVENTF_LEFTUP, *b)
-        self._last_cursor = b
+        self._last_cursor = self._cursor()
         time.sleep(self.action_delay if wait is None else wait)
 
 

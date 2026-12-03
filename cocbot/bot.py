@@ -40,13 +40,58 @@ SCREENS = [
     ("battle", "btn_end_battle"),
     ("train", "train_window"),
     ("builder", "builder_window"),
+    ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("multiplayer", "btn_find_match"),
     ("home", "btn_attack"),
 ]
 
 
+# Templates the bot can't navigate without. Start refuses to run if any is missing.
+REQUIRED_TEMPLATES = ["btn_attack", "btn_find_match", "btn_next", "btn_end_battle",
+                      "btn_return_home"]
+
+# Areas the bot must never tap on its own: the resource/gem bars (they open the
+# Shop, which sells gems for real money) and the Shop button. In 1600x900
+# game-picture pixels (x, y, w, h). Closing a verified window whose X sits in
+# one of these passes allow=True.
+NO_TAP_ZONES = [
+    (1300, 0, 300, 240),    # gold / elixir / gems / shield bars, top-right
+    (1470, 395, 130, 120),  # Shop button, right edge of the home screen
+]
+
+
 class BotStopped(Exception):
     pass
+
+
+class UnsafeTap(RuntimeError):
+    pass
+
+
+class GuardedDevice:
+    """Wraps a device and refuses taps in NO_TAP_ZONES unless explicitly allowed."""
+
+    def __init__(self, device, coords: Coords):
+        self._d = device
+        self._zones = [coords.scale(x, y) + coords.scale(w, h) for x, y, w, h in NO_TAP_ZONES]
+
+    def __getattr__(self, name):
+        return getattr(self._d, name)
+
+    def _check(self, x: int, y: int) -> None:
+        for zx, zy, zw, zh in self._zones:
+            if zx <= x <= zx + zw and zy <= y <= zy + zh:
+                raise UnsafeTap(f"Refused to tap ({x}, {y}): too close to the gems/Shop. "
+                                "Check coords.py and your templates.")
+
+    def tap(self, x: int, y: int, wait: float | None = None, allow: bool = False) -> None:
+        if not allow:
+            self._check(x, y)
+        self._d.tap(x, y, wait=wait)
+
+    def tap_many(self, x: int, y: int, count: int, gap: float = 0.08) -> None:
+        self._check(x, y)
+        self._d.tap_many(x, y, count, gap)
 
 
 class Bot:
@@ -62,6 +107,7 @@ class Bot:
         self._thread: threading.Thread | None = None
         w, h = device.resolution()
         self.c = Coords(w, h, cfg.get("coords"))
+        self.d = GuardedDevice(device, self.c)
 
     # -- plumbing ----------------------------------------------------------------
     def emit(self, kind: str, text: str) -> None:
@@ -121,7 +167,31 @@ class Bot:
     def running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
+    def missing_templates(self) -> list[str]:
+        return [t for t in REQUIRED_TEMPLATES if not self.t.has(t)]
+
+    def stuck(self, what: str, img=None) -> RuntimeError:
+        """Save what's on screen for debugging and build the error that stops the bot."""
+        path = None
+        try:
+            import cv2
+            from pathlib import Path
+            out = Path(__file__).resolve().parent.parent / "screenshots"
+            out.mkdir(exist_ok=True)
+            path = out / f"stuck_{time.strftime('%Y%m%d_%H%M%S')}.png"
+            cv2.imwrite(str(path), self.d.screenshot() if img is None else img)
+        except Exception:  # a failed debug screenshot must not hide the real problem
+            log.exception("Could not save stuck screenshot")
+        where = f" Screenshot saved to {path}." if path else ""
+        return RuntimeError(f"{what} Stopped instead of tapping blindly.{where}")
+
     def _run(self) -> None:
+        missing = self.missing_templates()
+        if missing:
+            self.emit("log", "Missing templates in templates/: " + ", ".join(
+                f"{m}.png" for m in missing) + ". See templates/README.md.")
+            self.emit("status", "Stopped")
+            return
         if hasattr(self.d, "reset_failsafe"):
             self.d.reset_failsafe()  # the click on Start moved the mouse
         self.tracker.start()
@@ -132,8 +202,11 @@ class Bot:
         except BotStopped:
             pass
         except Exception as e:  # surface any failure in the dashboard instead of dying silently
-            log.exception("Bot crashed")
-            self.emit("log", f"Error: {e}")
+            if type(e).__name__ == "UserInterrupt":  # the mouse-move emergency brake
+                self.emit("log", str(e))
+            else:
+                log.exception("Bot stopped on an error")
+                self.emit("log", f"Error: {e}")
         finally:
             self.tracker.pause()
             self.emit("status", "Stopped")
@@ -154,19 +227,39 @@ class Bot:
 
     # -- the cycle -----------------------------------------------------------------
     def go_home(self) -> None:
-        for _ in range(8):
+        """Get back to the village, acting only on screens the bot recognises.
+
+        An unrecognised screen gets a few seconds to change (loading, clouds,
+        animations). If it stays unrecognised the bot stops rather than tapping
+        somewhere and hoping: a blind tap once landed on the gem bar and opened
+        the Shop.
+        """
+        unknown = 0
+        for _ in range(12):
             name, img = self.screen()
             if name == "home":
                 return
+            if name == "unknown":
+                unknown += 1
+                if unknown >= 4:
+                    raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
+                self.wait(1.5)
+                continue
+            unknown = 0
             if name == "results":
                 self.tap_tpl("btn_return_home", "return_home", img, wait=2)
             elif name in ("scout", "battle"):
                 self.end_battle(img)
             elif name == "builder":
-                self.d.tap(*self.c.p("builder_close"), wait=1)
-            else:  # popups, train window, unknown
-                self.d.tap(*self.c.p("close_window"), wait=1)
-        raise RuntimeError("Could not get back to the home screen. Check coords and templates.")
+                self.d.tap(*self.c.p("builder_close"), wait=1, allow=True)
+            elif name == "shop":
+                self.emit("log", "The Shop was open; closing it.")
+                self.d.tap(*self.c.p("shop_close"), wait=1, allow=True)
+            elif name == "train":
+                self.d.tap(*self.c.p("close_window"), wait=1, allow=True)
+            elif name == "multiplayer":
+                self.d.tap(*self.c.p("multiplayer_close"), wait=1)
+        raise self.stuck("Couldn't get back to the home screen.")
 
     def train(self, army: config.Army) -> None:
         """Quick Train, for game versions that still queue troops.
@@ -178,9 +271,11 @@ class Bot:
             return
         self.emit("status", f"Training: {army.name}")
         self.d.tap(*self.c.p("army_button"), wait=1)
+        if self.screen()[0] != "train":
+            raise self.stuck("The army window didn't open.")
         self.d.tap(*self.c.p("quick_train_tab"), wait=0.8)
         self.d.tap(*self.c.quick_train(army.quick_train_slot), wait=0.8)
-        self.d.tap(*self.c.p("close_window"), wait=0.8)
+        self.d.tap(*self.c.p("close_window"), wait=0.8, allow=True)
         self.wait(self.cfg["battle"].get("train_wait", 0))
 
     def walls(self) -> None:
@@ -199,13 +294,22 @@ class Bot:
         s = self.settings()["scouting"]
         self.emit("status", "Searching for a base")
         self.tap_tpl("btn_attack", "attack_button", wait=1.5)
-        self.tap_tpl("btn_find_match", "find_match", wait=1.5)
-        img = self.wait_for("scout", timeout=3)
-        if img is None:  # current versions show My Army first: press its "Attack!"
-            self.d.tap(*self.c.p("attack_confirm"), wait=1.5)
-            img = self.wait_for("scout", timeout=20)
+        img = self.wait_for("multiplayer", timeout=6)
         if img is None:
-            raise RuntimeError("Scouting screen never appeared")
+            raise self.stuck("Pressed Battle but the Multiplayer screen didn't show.")
+        self.tap_tpl("btn_find_match", "find_match", img, wait=1.5)
+        end = time.monotonic() + 25
+        img = None
+        while time.monotonic() < end:
+            name, shot = self.screen()
+            if name == "scout":
+                img = shot
+                break
+            if name == "train":  # current versions show My Army first: press its "Attack!"
+                self.tap_tpl("btn_army_attack", "attack_confirm", shot, wait=1.5)
+            self.wait(1.0)
+        if img is None:
+            raise self.stuck("The scouting screen never appeared.")
 
         for skip in range(int(s.get("max_skips", 60)) + 1):
             self.wait(1.5)  # let clouds clear and numbers settle
