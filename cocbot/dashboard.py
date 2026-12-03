@@ -89,7 +89,10 @@ class Dashboard:
         self.vars = {}
         fields = [("Min gold", "scouting", "min_gold", s), ("Min elixir", "scouting", "min_elixir", s),
                   ("Min dark", "scouting", "min_dark", s),
-                  ("Keep gold", "walls", "keep_gold", w), ("Keep elixir", "walls", "keep_elixir", w)]
+                  ("Keep gold", "walls", "keep_gold", w), ("Keep elixir", "walls", "keep_elixir", w),
+                  # 0 = no limit; counted from each Start
+                  ("Stop after walls", "stop_after", "walls", self.cfg["stop_after"]),
+                  ("Stop after min", "stop_after", "minutes", self.cfg["stop_after"])]
         for i, (label, section, key, src) in enumerate(fields):
             r, c = 1 + i // 2, (i % 2) * 2
             self._label(box, label, 9, MUTED).grid(row=r, column=c, sticky="w", padx=10, pady=3)

@@ -226,6 +226,15 @@ walls:
   resource: alternate   # gold | elixir | both (gold first) | alternate (gold, elixir, gold...)
   stop_when_done: true  # stop the bot once no Wall row shows in the builder menu twice in a row
 ```
+To stop on its own, set a limit (0 = keep going). Both count from each press of
+Start and can also be set on the dashboard:
+
+```yaml
+stop_after:
+  walls: 50      # stop once this many walls are upgraded
+  minutes: 120   # stop after this long; an attack under way finishes first
+```
+
 `alternate` and `both` skip a resource the wall's price would push below its
 `keep_` amount. The builder menu only lists things that can still be upgraded,
 so if there's no Wall row twice in a row, every wall is maxed for this Town Hall.
