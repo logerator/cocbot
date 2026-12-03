@@ -27,6 +27,7 @@ BUTTON_SCALES = tuple(round(0.9 + 0.025 * i, 3) for i in range(11))  # 0.9 .. 1.
 SELECT_TIMEOUT = 5.0  # the camera glides to the wall before its label and buttons show
 DIALOG_TIMEOUT = 5.0  # the game can take a few seconds to open a dialog or spend loot
 PANEL_SHIFT = 435     # px the builder panel pushes the resource bars to the left
+ROW_BOTTOM = 750      # a Wall row whose word sits lower than this is cut off by the list's end
 # The price on the dialog's gold Confirm button (1600x900). The game draws it red when
 # there isn't enough loot; pressing Confirm then only opens the Shop.
 CONFIRM_PRICE_AREA = (1040, 785, 1190, 818)
@@ -165,7 +166,10 @@ class WallUpgrader:
         ("Wall" at level 4 for 10 000, "Wall x 74" at level 2 for 1 000), and the cheap
         one is the one worth spending on."""
         img = self._settled_screenshot()
-        hits = find_all(img, self.t.get("builder_wall_entry"), thr)
+        # A row cut off by the bottom of the list (its "Wall" at y=782) didn't select a
+        # wall when tapped. Leave such rows out: the scroll below brings them up.
+        bottom = self.c.scale(0, ROW_BOTTOM)[1]
+        hits = [h for h in find_all(img, self.t.get("builder_wall_entry"), thr) if h[1] <= bottom]
         if not hits:
             return None, None
         ox, oy, w, h = self.c.regions["wall_row_price"]

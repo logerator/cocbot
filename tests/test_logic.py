@@ -611,11 +611,22 @@ def test_results_rows_are_read_top_to_bottom():
 def test_spells_land_well_inside_and_spread_out():
     c = Coords()
     cx, cy = c.centre()
-    army = Army("a", 1, "one_side", side="bottom_left", troops=[TroopDrop(7, 4, "spell")])
-    (step,) = attack.plan_attack(army, c)
-    assert len(step.drops) == 4 and all(n == 1 for _, n in step.drops)  # a spot per spell
+    army = Army("a", 1, "one_side", side="bottom_left",
+                troops=[TroopDrop(7, 4, "spell"), TroopDrop(8, 3, "spell")])
+    rage, freeze = attack.plan_attack(army, c)
+    assert len(rage.drops) == 4 and all(n == 1 for _, n in rage.drops)  # a spot per spell
+    xs = [x for (x, _), _ in rage.drops]
+    assert max(xs) - min(xs) > 200                                     # spread across the lane
     a, b = c.edge("bottom_left")
     mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
-    edge_to_centre = ((cx - mid[0]) ** 2 + (cy - mid[1]) ** 2) ** 0.5
-    for (x, y), _ in step.drops:   # nearer the centre than the edge
-        assert ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 < edge_to_centre * 0.6
+
+    def depth(step):  # how far the spots' middle is from the edge, toward the centre (0..1)
+        mx = sum(x for (x, _), _ in step.drops) / len(step.drops)
+        my = sum(y for (_, y), _ in step.drops) / len(step.drops)
+        full = ((cx - mid[0]) ** 2 + (cy - mid[1]) ** 2) ** 0.5
+        return 1 - ((cx - mx) ** 2 + (cy - my) ** 2) ** 0.5 / full
+
+    assert depth(rage) > 0.5 and depth(freeze) > depth(rage) + 0.1     # freeze deeper in
+    for s in (rage, freeze):
+        for (x, y), _ in s.drops:
+            assert 0 < x < 1600 and 0 < y < 785

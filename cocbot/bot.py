@@ -562,6 +562,21 @@ class Bot:
         return Loot(self.number(img, "result_gold"), self.number(img, "result_elixir"),
                     self.number(img, "result_dark"))
 
+    def _keep_results_shot(self, img, won: Loot, keep: int = 30) -> None:
+        """Save each results screen with what was read in its name (the last `keep`), so
+        a misread can be checked against the picture: screenshots/results/."""
+        try:
+            import cv2
+            from pathlib import Path
+            out = Path(__file__).resolve().parent.parent / "screenshots" / "results"
+            out.mkdir(parents=True, exist_ok=True)
+            name = f"{time.strftime('%Y%m%d_%H%M%S')}_{won.gold}g_{won.elixir}e_{won.dark}d.png"
+            cv2.imwrite(str(out / name), img)
+            for old in sorted(out.glob("*.png"))[:-keep]:
+                old.unlink()
+        except Exception:
+            log.exception("Could not save the results screenshot")
+
     def _save_once(self, img, what: str) -> None:
         """Save one screenshot of `what` per run, to send in when a read keeps failing."""
         saved = getattr(self, "_saved", set())
@@ -594,6 +609,7 @@ class Bot:
             img = shot
             won = self.results_loot(img)
             if won == last:
+                self._keep_results_shot(img, won)
                 return won, img
             last = won
         if last is None:
