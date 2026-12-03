@@ -103,7 +103,9 @@ class GuardedDevice:
     def tap(self, x: int, y: int, wait: float | None = None, allow: bool = False) -> None:
         if not allow:
             self._check(x, y)
+        log.debug("tap %d,%d", x, y)
         self._d.tap(x, y, wait=wait)
+        log.debug("tap %d,%d done", x, y)
 
     def tap_many(self, x: int, y: int, count: int, gap: float = 0.08) -> None:
         self._check(x, y)
@@ -146,7 +148,9 @@ class Bot:
         img = self.d.screenshot()
         for name, tpl in SCREENS:
             if find_one(img, self.t.get(tpl), self.thr()):
+                log.debug("screen: %s", name)
                 return name, img
+        log.debug("screen: unknown")
         return "unknown", img
 
     def wait_for(self, target: str, timeout: float = 20, poll: float = 1.0):
@@ -178,6 +182,15 @@ class Bot:
 
     def request_stop(self) -> None:
         self.stop.set()
+
+    def where(self) -> str:
+        """The bot thread's current call stack, for when it doesn't stop."""
+        import sys
+        import traceback
+        if not (self._thread and self._thread.is_alive()):
+            return ""
+        frame = sys._current_frames().get(self._thread.ident)
+        return "".join(traceback.format_stack(frame)) if frame else ""
 
     @property
     def running(self) -> bool:
