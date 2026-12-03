@@ -431,7 +431,7 @@ def test_go_home_does_not_close_a_weakly_matched_window(templates):
     dev = sim.SimDevice(seed=1)
     bot = _bot(templates, dev)
     bot.screen = lambda: ("train", dev.screenshot())
-    bot.confirmed = lambda name: False
+    bot.confirmed = lambda name, img=None: False
     with pytest.raises(RuntimeError, match="Couldn't recognise"):
         bot.go_home()
     assert dev.taps == 0
@@ -460,3 +460,17 @@ def test_storage_is_read_where_the_bars_are_with_the_builder_panel_open(template
         walls_mod.read_number = real
     x = Coords().r("home_gold")[0]
     assert calls[0] == x and calls[3] == x - PANEL_SHIFT
+
+
+def test_a_window_counts_as_confirmed_despite_one_odd_frame(templates):
+    """2 strong frames out of 4 is enough; one stray capture in between doesn't veto it."""
+    import numpy as np
+    dev = sim.SimDevice(seed=1)
+    dev.state = "builder"
+    bot = _bot(templates, dev)
+    good = dev.screenshot()
+    frames = iter([np.zeros_like(good), good])
+    bot.d.screenshot = lambda: next(frames)
+    assert bot.confirmed("builder", good)
+    frames = iter([np.zeros_like(good)] * 3)
+    assert not bot.confirmed("builder", good)
