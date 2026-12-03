@@ -159,15 +159,29 @@ class Bot:
         log.debug("screen: unknown")
         return "unknown", img
 
-    def confirmed(self, name: str, threshold: float = CONFIRM_THRESHOLD) -> bool:
-        """Whether screen `name` is really showing: a strong match on two screenshots in a row."""
+    def confirmed(self, name: str, img=None, threshold: float = CONFIRM_THRESHOLD) -> bool:
+        """Whether screen `name` is really showing: a strong match on 2 of up to 4 frames.
+
+        Not 2 in a row: on logan's PC the capture now and then returns a frame that
+        doesn't match the one just before (it's also why "home" flickers in the log
+        mid-battle). Requiring two consecutive frames refused a builder panel that
+        matched at 1.00 four times over.
+        """
         tpl = self.t.get(dict(SCREENS)[name], warn=False)
-        for i in range(2):
-            if i:
-                self.wait(0.3)
-            if not find_one(self.d.screenshot(), tpl, threshold):
-                return False
-        return True
+        frames = ([img] if img is not None else [])
+        strong = 0
+        for i in range(4):
+            if i < len(frames):
+                shot = frames[i]
+            else:
+                if i:
+                    self.wait(0.3)
+                shot = self.d.screenshot()
+            if find_one(shot, tpl, threshold):
+                strong += 1
+                if strong >= 2:
+                    return True
+        return False
 
     def wait_for(self, target: str, timeout: float = 20, poll: float = 1.0):
         end = time.monotonic() + timeout
@@ -351,7 +365,7 @@ class Bot:
                     raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
                 self.wait(1.5)
                 continue
-            if name in CLOSE_WITH_X and not self.confirmed(name):
+            if name in CLOSE_WITH_X and not self.confirmed(name, img):
                 # These closes tap inside the no-tap zone by the gem bar, so a weak match
                 # isn't enough: a dialog's brown title bar once passed for My Army and the
                 # close tap hit the gem bar's + (the Shop). Treat it as unrecognised.
