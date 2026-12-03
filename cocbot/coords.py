@@ -66,6 +66,9 @@ REGIONS = {
     "home_elixir":   (1320, 74, 225, 36),
     # GUESS: below TH7 this row shows gems, not dark elixir. Fine for walls, which never use dark.
     "home_dark":     (1320, 126, 225, 36),
+    # MEASURED: a builder-list row's price, relative to the centre of the word "Wall"
+    # found by builder_wall_entry.png (x/y are offsets, not screen positions)
+    "wall_row_price": (170, 8, 135, 28),
 }
 
 # Deployment lines just inside the grass diamond at default zoom, kept clear of the loot

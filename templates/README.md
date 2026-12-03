@@ -58,7 +58,10 @@ still get counted.
 
 ## Optional: digit OCR (recommended)
 
-`digit_0.png` ... `digit_9.png`: one crop per digit from the loot numbers on
-the scouting screen. With all ten present, the bot reads numbers by template
-matching instead of Tesseract, which is faster and more reliable on the game
-font. Without them it falls back to Tesseract.
+`digit_0.png` ... `digit_9.png`: one crop per digit from the loot numbers or
+the gold/elixir bars, about 16 px tall. Extra variants are fine (`digit_2_2.png`).
+With all ten present, the bot reads numbers by template matching instead of
+Tesseract. Matching is in grayscale and tries several sizes, so one set reads
+the scouting loot, the storage bars and the bigger results numbers. Tesseract
+misreads the game font often (it read 28 000 as 37 000), and wrong numbers
+break the loot-per-hour figures and the wall-upgrade check, so use digits.
