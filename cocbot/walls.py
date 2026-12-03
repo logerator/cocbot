@@ -309,8 +309,18 @@ class WallUpgrader:
                                    thr):
                     self._close_dialog()
                 break
-            confirm = find_one_scaled(self.d.screenshot(), self.t.get("btn_confirm", warn=False), thr)
-            self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.5)
+            dialog = self.t.get("upgrade_window", warn=False)
+            self._wait(0.5)  # a Confirm tap while the dialog is still popping in gets ignored
+            for attempt in range(2):
+                confirm = find_one_scaled(self.d.screenshot(),
+                                          self.t.get("btn_confirm", warn=False), thr)
+                self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.5)
+                # Still the same Wall dialog: that tap was missed, so press Confirm once more.
+                if not (attempt == 0 and dialog
+                        and find_one_scaled(self.d.screenshot(), dialog, thr)
+                        and self._says_wall(TITLE_AREA)):
+                    break
+                log.info("Walls: the upgrade dialog is still open, pressing Confirm again")
             if self._close_shop(thr):
                 break
             # The builder panel shifts the resource bars left, so reading storage

@@ -435,3 +435,10 @@ def test_go_home_does_not_close_a_weakly_matched_window(templates):
     with pytest.raises(RuntimeError, match="Couldn't recognise"):
         bot.go_home()
     assert dev.taps == 0
+
+
+def test_walls_press_confirm_again_when_the_first_tap_is_missed(templates):
+    dev, notes = sim.SimDevice(seed=1), []
+    dev.missed = {"confirm": 1}
+    assert _walls(templates, dev, notes).run() == 2
+    assert dev.wrong_upgrades == 0
