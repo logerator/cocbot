@@ -71,6 +71,52 @@ class BITMAPINFOHEADER(ctypes.Structure):
                 ("biClrImportant", wintypes.DWORD)]
 
 
+# -- Win32 signatures ----------------------------------------------------------------
+# ctypes assumes every argument and return value is a 32-bit C int unless told
+# otherwise. On 64-bit Windows, handles (HWND, HDC, HBITMAP) and pointers are
+# 64 bits, so without these declarations they get truncated or overflow.
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+LP = ctypes.c_void_p
+
+
+def _sig(dll, name, restype, *argtypes):
+    f = getattr(dll, name)
+    f.restype = restype
+    f.argtypes = list(argtypes)
+
+
+H, BOOL, INT, UINT = wintypes.HANDLE, wintypes.BOOL, ctypes.c_int, wintypes.UINT
+_sig(user32, "EnumWindows", BOOL, WNDENUMPROC, wintypes.LPARAM)
+_sig(user32, "IsWindowVisible", BOOL, wintypes.HWND)
+_sig(user32, "IsWindow", BOOL, wintypes.HWND)
+_sig(user32, "IsIconic", BOOL, wintypes.HWND)
+_sig(user32, "GetWindowTextLengthW", INT, wintypes.HWND)
+_sig(user32, "GetWindowTextW", INT, wintypes.HWND, wintypes.LPWSTR, INT)
+_sig(user32, "ShowWindow", BOOL, wintypes.HWND, INT)
+_sig(user32, "GetForegroundWindow", wintypes.HWND)
+_sig(user32, "SetForegroundWindow", BOOL, wintypes.HWND)
+_sig(user32, "GetClientRect", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+_sig(user32, "ClientToScreen", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+_sig(user32, "GetWindowLongW", wintypes.LONG, wintypes.HWND, INT)
+_sig(user32, "AdjustWindowRectEx", BOOL, ctypes.POINTER(wintypes.RECT), wintypes.DWORD, BOOL,
+     wintypes.DWORD)
+_sig(user32, "SetWindowPos", BOOL, wintypes.HWND, wintypes.HWND, INT, INT, INT, INT, UINT)
+_sig(user32, "GetDC", wintypes.HDC, wintypes.HWND)
+_sig(user32, "ReleaseDC", INT, wintypes.HWND, wintypes.HDC)
+_sig(user32, "SendInput", UINT, UINT, ctypes.POINTER(INPUT), INT)
+_sig(user32, "GetCursorPos", BOOL, ctypes.POINTER(wintypes.POINT))
+_sig(user32, "GetSystemMetrics", INT, INT)
+_sig(gdi32, "CreateCompatibleDC", wintypes.HDC, wintypes.HDC)
+_sig(gdi32, "CreateCompatibleBitmap", wintypes.HBITMAP, wintypes.HDC, INT, INT)
+_sig(gdi32, "SelectObject", wintypes.HGDIOBJ, wintypes.HDC, wintypes.HGDIOBJ)
+_sig(gdi32, "BitBlt", BOOL, wintypes.HDC, INT, INT, INT, INT, wintypes.HDC, INT, INT,
+     wintypes.DWORD)
+_sig(gdi32, "GetDIBits", INT, wintypes.HDC, wintypes.HBITMAP, UINT, UINT, LP,
+     ctypes.POINTER(BITMAPINFOHEADER), UINT)
+_sig(gdi32, "DeleteObject", BOOL, wintypes.HGDIOBJ)
+_sig(gdi32, "DeleteDC", BOOL, wintypes.HDC)
+
+
 class WindowError(RuntimeError):
     pass
 
@@ -84,7 +130,7 @@ def find_window(title: str) -> int:
     found: list[int] = []
     want = title.lower()
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    @WNDENUMPROC
     def cb(hwnd, _):
         if user32.IsWindowVisible(hwnd):
             n = user32.GetWindowTextLengthW(hwnd)
@@ -176,7 +222,10 @@ class WindowDevice:
             bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0,
                                    0, 0, 0, 0, 0)  # negative height = top-down rows
             buf = np.empty((h, w, 4), np.uint8)
-            gdi32.GetDIBits(mem, bmp, 0, h, buf.ctypes.data, ctypes.byref(bmi), DIB_RGB_COLORS)
+            lines = gdi32.GetDIBits(mem, bmp, 0, h, buf.ctypes.data_as(LP), ctypes.byref(bmi),
+                                    DIB_RGB_COLORS)
+            if lines != h:
+                raise WindowError("Screen capture failed (GetDIBits)")
         finally:
             gdi32.SelectObject(mem, old)
             gdi32.DeleteObject(bmp)
