@@ -141,9 +141,21 @@ class Dashboard:
         if self.bot.running:
             self.bot.request_stop()
             self.status.config(text="Stopping after this step...")
+            self.root.after(8000, self._report_if_hung)
         else:
             self.apply()
             self.bot.start()
+
+    def _report_if_hung(self) -> None:
+        """Stop should take effect within a step. If it hasn't, log where the bot is stuck."""
+        stack = self.bot.where()
+        if stack:
+            import logging
+            logging.getLogger("cocbot").warning("Bot didn't stop; it is stuck here:\n%s", stack)
+            last = [l.strip() for l in stack.strip().splitlines() if l.strip().startswith("File")]
+            self.events.put({"type": "log", "time": "--:--:--",
+                             "text": "Didn't stop. Stuck at " + (last[-1][:70] if last else "?")
+                                     + " (full trace in cocbot.log)"})
 
     def close(self) -> None:
         self.bot.request_stop()

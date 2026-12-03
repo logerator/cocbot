@@ -102,6 +102,18 @@ def main() -> None:
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if not args.capture:
+        # Everything the bot does (every tap, every screen it saw, every dashboard line)
+        # also goes to cocbot.log, so a stuck run can be traced afterwards.
+        from logging.handlers import RotatingFileHandler
+        fh = RotatingFileHandler(ROOT / "cocbot.log", maxBytes=2_000_000, backupCount=1,
+                                 encoding="utf-8")
+        fh.setLevel(logging.DEBUG)
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s "
+                                          "%(name)s: %(message)s"))
+        clog = logging.getLogger("cocbot")
+        clog.setLevel(logging.DEBUG)
+        clog.addHandler(fh)
     if args.capture:
         return capture(args.remeasure)
     cfg, lock, events, tracker, bot = build(args)

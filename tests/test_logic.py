@@ -365,3 +365,15 @@ def test_cycle_stops_when_a_window_covers_the_game(templates):
     with pytest.raises(RuntimeError, match="cocbot"):
         _bot(templates, dev).cycle()
     assert dev.taps == 0
+
+
+def test_where_shows_the_bot_threads_stack(templates):
+    import threading
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    gate = threading.Event()
+    bot._thread = threading.Thread(target=gate.wait, daemon=True)
+    bot._thread.start()
+    try:
+        assert "wait" in bot.where()
+    finally:
+        gate.set()
