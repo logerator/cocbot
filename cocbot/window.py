@@ -113,6 +113,8 @@ _sig(user32, "ReleaseDC", INT, wintypes.HWND, wintypes.HDC)
 _sig(user32, "SendInput", UINT, UINT, ctypes.POINTER(INPUT), INT)
 _sig(user32, "GetCursorPos", BOOL, ctypes.POINTER(wintypes.POINT))
 _sig(user32, "GetSystemMetrics", INT, INT)
+_sig(user32, "WindowFromPoint", wintypes.HWND, wintypes.POINT)
+_sig(user32, "GetAncestor", wintypes.HWND, wintypes.HWND, UINT)
 _sig(user32, "keybd_event", None, wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t)
 _sig(gdi32, "CreateCompatibleDC", wintypes.HDC, wintypes.HDC)
 _sig(gdi32, "CreateCompatibleBitmap", wintypes.HBITMAP, wintypes.HDC, INT, INT)
@@ -249,6 +251,28 @@ class WindowDevice:
         if self.hwnd is None or not user32.IsWindow(self.hwnd):
             self.connect()
         return self.hwnd
+
+    def covering_window(self) -> str | None:
+        """Title of a window lying over the game picture, or None if nothing covers it.
+
+        Screenshots are copied from the screen and clicks go to whatever is on
+        top, so a window over the game (the cocbot dashboard, a notification)
+        both hides buttons from the bot and swallows its clicks. Checked on a
+        6x5 grid of points over the game picture.
+        """
+        hwnd = self._hwnd()
+        left, top, w, h = self.game_rect()
+        for i in range(6):
+            for j in range(5):
+                pt = wintypes.POINT(left + int(w * (i + 0.5) / 6), top + int(h * (j + 0.5) / 5))
+                at = user32.WindowFromPoint(pt)
+                root = user32.GetAncestor(at, 2) if at else None  # GA_ROOT
+                if root and root != hwnd:
+                    n = user32.GetWindowTextLengthW(root)
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    user32.GetWindowTextW(root, buf, n + 1)
+                    return buf.value or "another window"
+        return None
 
     def focus(self) -> None:
         hwnd = self._hwnd()
