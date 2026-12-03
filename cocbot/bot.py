@@ -635,7 +635,8 @@ class Bot:
             img = shot
             won = self.results_loot(img)
             if won == last:
-                self._keep_results_shot(img, won)
+                if self.settings().get("debug", {}).get("save_results"):
+                    self._keep_results_shot(img, won)
                 return won, img
             last = won
         if last is None:

@@ -666,3 +666,15 @@ def test_a_wall_pass_never_goes_past_the_wall_limit(templates):
     with pytest.raises(BotStopped):
         bot.walls()
     assert bot.tracker.walls_upgraded == 1
+
+
+def test_results_screens_are_only_saved_when_asked(templates, monkeypatch):
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    saved = []
+    monkeypatch.setattr(bot, "_keep_results_shot", lambda img, won: saved.append(won))
+    bot.screen = lambda: ("results", bot.d.screenshot())
+    bot.read_results(None)
+    assert saved == []
+    bot.cfg["debug"] = {"save_results": True}
+    bot.read_results(None)
+    assert len(saved) == 1

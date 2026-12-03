@@ -147,12 +147,15 @@ def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float
 
 def read_rows(img: np.ndarray, templates: "Templates", prefix: str = "digit",
               threshold: float = 0.75,
-              scales=(1.0, 1.25, 1.5, 1.75, 2.0, 0.8)) -> list[int]:
+              scales=(1.0, 1.25, 1.4, 1.5, 1.55, 1.6, 1.65, 1.7, 1.75, 1.8, 2.0, 0.8)
+              ) -> list[int]:
     """Every number in `img`, one per text row, top to bottom.
 
     For places where the rows move around: the results screen lists gold and elixir,
     plus dark elixir once it's unlocked, and the rows sit at different heights then.
-    The scale whose digit matches add up to the most wins.
+    The scale whose digit matches add up to the most wins. The results digits are about
+    1.6x the scouting ones, so the scales are fine around there: at 1.75 a 6 in "304 062"
+    scored 0.74, just under the threshold, and the gold read 30,402.
     """
     gray = _gray(img)
     best = None
