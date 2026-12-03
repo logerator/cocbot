@@ -18,3 +18,43 @@ def to_absolute(sx: int, sy: int, vx: int, vy: int, vw: int, vh: int) -> tuple[i
     nx = round((sx - vx) * 65535 / max(vw - 1, 1))
     ny = round((sy - vy) * 65535 / max(vh - 1, 1))
     return nx, ny
+
+
+def detect_insets(img, dark: int = 45, frac: float = 0.5, max_frac: float = 0.25
+                  ) -> tuple[int, int, int, int]:
+    """Find the app's own chrome around the game picture: (left, top, right, bottom) pixels.
+
+    Google Play Games draws its title bar and sidebar *inside* the window's
+    client area, so Windows can't tell them apart from the game. They are
+    near-black (inside a thin grey border), while the game picture isn't, so a row or column counts as
+    chrome while at least `frac` of its pixels are darker than `dark`
+    (icons and the title text leave plenty of dark pixels). Scans stop at
+    `max_frac` of the size so a dark game screen can't swallow everything.
+    """
+    import numpy as np
+    d = img.max(axis=2) < dark
+    h, w = d.shape
+    cols, rows = d.mean(axis=0), d.mean(axis=1)
+
+    def run(values, limit):
+        start = 0
+        # the window's own 1-2px grey border sits outside the chrome: step over it
+        while start < 2 and values[start] < frac and values[start + 1] >= frac:
+            start += 1
+        n = start
+        while n < limit and values[n] >= frac:
+            n += 1
+        return n if n > start else 0
+
+    left = run(cols, int(w * max_frac))
+    right = run(cols[::-1], int(w * max_frac))
+    top = run(rows, int(h * max_frac))
+    bottom = run(rows[::-1], int(h * max_frac))
+    # Recompute rows/cols inside the found area so a sidebar can't hide a title bar and vice versa.
+    inner = d[:, left:w - right]
+    rows = inner.mean(axis=1)
+    top, bottom = run(rows, int(h * max_frac)), run(rows[::-1], int(h * max_frac))
+    inner = d[top:h - bottom, :]
+    cols = inner.mean(axis=0)
+    left, right = run(cols, int(w * max_frac)), run(cols[::-1], int(w * max_frac))
+    return int(left), int(top), int(right), int(bottom)

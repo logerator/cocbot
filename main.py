@@ -49,9 +49,10 @@ def build(args):
 def window_device(cfg: dict):
     from cocbot.window import WindowDevice
     c = cfg["connection"]
-    size = c.get("client_size")
+    size = c.get("game_size", c.get("client_size"))
+    insets = c.get("game_insets")
     return WindowDevice(c.get("window_title", "Clash of Clans"), float(c.get("action_delay", 0.4)),
-                        tuple(size) if size else None)
+                        tuple(size) if size else None, tuple(insets) if insets else None)
 
 
 def capture() -> None:
@@ -62,7 +63,10 @@ def capture() -> None:
     out.mkdir(exist_ok=True)
     path = out / f"screen_{time.strftime('%Y%m%d_%H%M%S')}.png"
     cv2.imwrite(str(path), d.screenshot())
-    print(f"Saved {path} ({d.resolution()[0]}x{d.resolution()[1]})")
+    w, h = d.resolution()
+    l, t, r, b = d.insets
+    print(f"Saved {path} (game picture {w}x{h}; cut off Play Games chrome: "
+          f"left {l}, top {t}, right {r}, bottom {b} px)")
 
 
 def headless(bot, tracker, events, cycles: int) -> None:

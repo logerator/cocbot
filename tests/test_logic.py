@@ -113,3 +113,29 @@ def test_to_absolute_covers_virtual_desktop():
     assert to_absolute(1919, 1079, 0, 0, 1920, 1080) == (65535, 65535)
     # second monitor to the left of the main one: negative origin
     assert to_absolute(-1920, 0, -1920, 0, 3840, 1080) == (0, 0)
+
+
+def _play_games_frame(game=(60, 160, 90)):
+    """A stand-in for the Google Play Games window: grey border, dark title bar and sidebar."""
+    import numpy as np
+    img = np.full((910, 1610, 3), 20, np.uint8)
+    img[0, :] = img[:, 0] = 76                         # 1px window border
+    img[39:, 64:] = game                               # game picture
+    img[5:30, 100:400] = 230                           # title text
+    for y in range(100, 900, 70):                      # sidebar icons
+        img[y:y + 20, 20:44] = 200
+    img[400:420, 300:340] = 10                         # some dark pixels inside the game
+    return img
+
+
+def test_detect_insets_finds_play_games_chrome():
+    from cocbot.winmath import detect_insets
+    assert detect_insets(_play_games_frame()) == (64, 39, 0, 0)
+
+
+def test_detect_insets_without_chrome_and_on_dark_screens():
+    import numpy as np
+    from cocbot.winmath import detect_insets
+    assert detect_insets(np.full((900, 1600, 3), (60, 160, 90), np.uint8)) == (0, 0, 0, 0)
+    l, t, r, b = detect_insets(np.zeros((900, 1600, 3), np.uint8))
+    assert l <= 400 and t <= 225   # an all-black screen can't swallow the whole picture

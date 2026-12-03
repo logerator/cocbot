@@ -49,8 +49,11 @@ much higher than real ones.
    screen**.
 3. **Window:** the bot finds the window whose title contains
    `connection.window_title` ("Clash of Clans"). On start it resizes the window
-   so the game picture is exactly `client_size` (1600x900). If your screen is
-   smaller than that, set `client_size: [1280, 720]` (it has to stay 16:9).
+   so the game picture is exactly `game_size` (1600x900). The Play Games title
+   bar and sidebar are measured and cut off automatically. If your screen is
+   too small for that, set `game_size: [1280, 720]` (it has to stay 16:9).
+   `python main.py --capture` prints what it cut off. If that looks wrong, set
+   `game_insets` by hand.
 4. **Keep the window visible.** Screenshots are copied from the screen, so
    the game can't be minimised or covered by another window. Clicks move your
    real mouse, so the PC is busy while the bot runs.
@@ -100,8 +103,12 @@ main.py ── builds ──> Device (window.py or sim.py)
 Google Play Games has no ADB, so `WindowDevice` works at the Windows level
 through `ctypes`:
 - **Find:** `EnumWindows` + `GetWindowTextW` find the game window by title.
-  `AdjustWindowRectEx` + `SetWindowPos` size it so the *client area* (the game
-  picture without the title bar) is exactly `client_size`.
+  Play Games draws its own title bar and sidebar *inside* the client area, so
+  `winmath.detect_insets` measures them: rows and columns at the edges that
+  are mostly near-black count as chrome, after stepping over the 1px grey
+  window border. Everything else (screenshots, clicks, `resolution()`) uses
+  only the game picture inside. `SetWindowPos` then resizes the window, measures,
+  and corrects until the game picture is exactly `game_size`.
 - **Capture:** `GetClientRect` + `ClientToScreen` locate the game picture on
   screen. `BitBlt` copies it from the desktop DC into a bitmap, and `GetDIBits`
   writes the pixels straight into a numpy array (BGRA → BGR). Copying from the

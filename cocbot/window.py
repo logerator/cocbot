@@ -11,9 +11,11 @@ Google Play Games doesn't expose ADB, so this backend works at the Windows level
   only reaches the foreground window, so the window gets brought to the front
   first, and the real mouse cursor moves while the bot runs.
 
-Coordinates are in client-area pixels. `resolution()` returns the client size,
-and `Coords` scales the 1600x900 layout to it, so the window should stay 16:9.
-`fit_client()` can resize the window to an exact client size such as 1600x900.
+Google Play Games draws its own title bar and left sidebar *inside* the client
+area, so the bot measures them (`winmath.detect_insets`) and works only with
+the game picture inside. Coordinates are game-picture pixels; `resolution()`
+returns its size, and on connect the window is resized so the game picture
+is exactly `game_size` (1600x900).
 
 Everything here uses plain ctypes, so there's nothing extra to install. Timing
 is fixed, and nothing is randomised.
@@ -21,11 +23,14 @@ is fixed, and nothing is randomised.
 from __future__ import annotations
 
 import ctypes
+import logging
 import sys
 import time
 from ctypes import wintypes
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 if sys.platform != "win32":  # importable elsewhere for tests; unusable at runtime
     raise ImportError("cocbot.window only works on Windows")
@@ -45,7 +50,6 @@ MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_VIRTUALDESK = 0x8000, 0x4000
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
 SRCCOPY, CAPTUREBLT, DIB_RGB_COLORS = 0x00CC0020, 0x40000000, 0
 SW_RESTORE, SWP_NOMOVE, SWP_NOZORDER = 9, 0x0002, 0x0004
-GWL_STYLE, GWL_EXSTYLE = -16, -20
 
 
 class MOUSEINPUT(ctypes.Structure):
@@ -95,11 +99,9 @@ _sig(user32, "GetWindowTextW", INT, wintypes.HWND, wintypes.LPWSTR, INT)
 _sig(user32, "ShowWindow", BOOL, wintypes.HWND, INT)
 _sig(user32, "GetForegroundWindow", wintypes.HWND)
 _sig(user32, "SetForegroundWindow", BOOL, wintypes.HWND)
+_sig(user32, "GetWindowRect", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT))
 _sig(user32, "GetClientRect", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT))
 _sig(user32, "ClientToScreen", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.POINT))
-_sig(user32, "GetWindowLongW", wintypes.LONG, wintypes.HWND, INT)
-_sig(user32, "AdjustWindowRectEx", BOOL, ctypes.POINTER(wintypes.RECT), wintypes.DWORD, BOOL,
-     wintypes.DWORD)
 _sig(user32, "SetWindowPos", BOOL, wintypes.HWND, wintypes.HWND, INT, INT, INT, INT, UINT)
 _sig(user32, "GetDC", wintypes.HDC, wintypes.HWND)
 _sig(user32, "ReleaseDC", INT, wintypes.HWND, wintypes.HDC)
@@ -149,13 +151,20 @@ def find_window(title: str) -> int:
 
 
 class WindowDevice:
-    """Same interface as SimDevice: connect, resolution, screenshot, tap, tap_many, swipe."""
+    """Same interface as SimDevice: connect, resolution, screenshot, tap, tap_many, swipe.
+
+    All coordinates are relative to the *game picture*: the client area minus
+    the title bar and sidebar that Google Play Games draws inside it.
+    """
 
     def __init__(self, title: str = "Clash of Clans", action_delay: float = 0.4,
-                 client_size: tuple[int, int] | None = (1600, 900)):
+                 game_size: tuple[int, int] | None = (1600, 900),
+                 insets: tuple[int, int, int, int] | None = None):
         self.title = title
         self.action_delay = action_delay
-        self.client_size = tuple(client_size) if client_size else None
+        self.game_size = tuple(game_size) if game_size else None
+        self.fixed_insets = tuple(insets) if insets else None
+        self.insets = self.fixed_insets or (0, 0, 0, 0)
         self.hwnd: int | None = None
         self._last_cursor: tuple[int, int] | None = None
 
@@ -165,9 +174,27 @@ class WindowDevice:
         if user32.IsIconic(self.hwnd):
             user32.ShowWindow(self.hwnd, SW_RESTORE)
             time.sleep(0.5)
-        if self.client_size and self.resolution() != self.client_size:
-            self.fit_client(*self.client_size)
         self.focus()
+        self.detect_insets()
+        for _ in range(2):  # resizing can change what the chrome measures, so check twice
+            if not self.game_size or self.resolution() == self.game_size:
+                break
+            l, t, r, b = self.insets
+            self.fit_client(self.game_size[0] + l + r, self.game_size[1] + t + b)
+            self.detect_insets()
+
+    def detect_insets(self) -> tuple[int, int, int, int]:
+        """Measure the app's title bar/sidebar, unless config.yaml fixes them."""
+        if self.fixed_insets is None:
+            x, y, w, h = self.client_rect()
+            l, t, r, b = detect_insets(self._grab(x, y, w, h))
+            gw, gh = w - l - r, h - t - b
+            if gh > 0 and 1.70 <= gw / gh <= 1.86:
+                self.insets = (l, t, r, b)
+            else:  # a dark loading screen fooled it: keep the last good value
+                log.warning("Game picture would be %dx%d (not 16:9); keeping insets %s. "
+                            "Set game_insets in config.yaml if this repeats.", gw, gh, self.insets)
+        return self.insets
 
     def _hwnd(self) -> int:
         if self.hwnd is None or not user32.IsWindow(self.hwnd):
@@ -181,7 +208,7 @@ class WindowDevice:
             time.sleep(0.2)
 
     def client_rect(self) -> tuple[int, int, int, int]:
-        """Client area as (left, top, width, height) in screen pixels."""
+        """Whole client area as (left, top, width, height) in screen pixels."""
         hwnd = self._hwnd()
         r = wintypes.RECT()
         user32.GetClientRect(hwnd, ctypes.byref(r))
@@ -189,27 +216,42 @@ class WindowDevice:
         user32.ClientToScreen(hwnd, ctypes.byref(pt))
         return pt.x, pt.y, r.right - r.left, r.bottom - r.top
 
+    def game_rect(self) -> tuple[int, int, int, int]:
+        """The game picture only, as (left, top, width, height) in screen pixels."""
+        x, y, w, h = self.client_rect()
+        l, t, r, b = self.insets
+        return x + l, y + t, w - l - r, h - t - b
+
     def resolution(self) -> tuple[int, int]:
-        _, _, w, h = self.client_rect()
+        _, _, w, h = self.game_rect()
         if w <= 0 or h <= 0:
             raise WindowError("Game window has no size (is it minimised?)")
         return w, h
 
     def fit_client(self, w: int, h: int) -> None:
-        """Resize the window so its client area is exactly w x h."""
+        """Resize the window until its client area is w x h.
+
+        The app draws its own frame, so the size Windows predicts is a few
+        pixels off. Measure and correct instead.
+        """
         hwnd = self._hwnd()
-        r = wintypes.RECT(0, 0, w, h)
-        style = user32.GetWindowLongW(hwnd, GWL_STYLE)
-        exstyle = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        user32.AdjustWindowRectEx(ctypes.byref(r), style, False, exstyle)
-        user32.SetWindowPos(hwnd, 0, 0, 0, r.right - r.left, r.bottom - r.top,
-                            SWP_NOMOVE | SWP_NOZORDER)
-        time.sleep(1.0)  # let the game re-layout
+        for _ in range(3):
+            _, _, cw, ch = self.client_rect()
+            if (cw, ch) == (w, h):
+                return
+            wr = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(wr))
+            user32.SetWindowPos(hwnd, 0, 0, 0, (wr.right - wr.left) + (w - cw),
+                                (wr.bottom - wr.top) + (h - ch), SWP_NOMOVE | SWP_NOZORDER)
+            time.sleep(1.0)  # let the game re-layout
 
     # -- screen ----------------------------------------------------------------------
     def screenshot(self) -> np.ndarray:
-        """Copy the client area from the screen into a BGR numpy array."""
-        x, y, w, h = self.client_rect()
+        """The game picture as a BGR numpy array."""
+        return self._grab(*self.game_rect())
+
+    def _grab(self, x: int, y: int, w: int, h: int) -> np.ndarray:
+        """Copy a screen rectangle into a BGR numpy array."""
         if w <= 0 or h <= 0:
             raise WindowError("Game window has no size (is it minimised?)")
         src = user32.GetDC(0)  # whole desktop: works for GPU-rendered windows
@@ -235,7 +277,7 @@ class WindowDevice:
 
     # -- input -------------------------------------------------------------------------
     def to_screen(self, x: float, y: float) -> tuple[int, int]:
-        left, top, w, h = self.client_rect()
+        left, top, w, h = self.game_rect()
         return client_to_screen(x, y, left, top, w, h)
 
     def _send(self, flags: int, sx: int, sy: int) -> None:
@@ -309,4 +351,4 @@ def virtual_screen() -> tuple[int, int, int, int]:
 
 
 # Pure helpers live in winmath.py so they can be unit tested on any OS.
-from .winmath import client_to_screen, to_absolute  # noqa: E402
+from .winmath import client_to_screen, detect_insets, to_absolute  # noqa: E402

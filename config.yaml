@@ -3,7 +3,9 @@
 connection:
   # Google Play Games for PC: the game window's title (part of it is enough)
   window_title: "Clash of Clans"
-  client_size: [1600, 900]          # resize the game picture to this; null = leave it alone
+  game_size: [1600, 900]            # resize the window so the game picture is this; null = leave it
+  game_insets: null                 # Play Games title bar/sidebar [left, top, right, bottom] px;
+                                    # null = measure automatically
   tesseract_cmd: "C:/Program Files/Tesseract-OCR/tesseract.exe"
   action_delay: 0.4                 # fixed seconds after each click
 
