@@ -1,73 +1,72 @@
-"""Screen coordinates and regions.
+"""Screen coordinates and regions, in game-picture pixels at 1600x900.
 
-!!! GUESSES !!!
-Every value here is an estimate for the game window at 1600x900 (client area,
-without the title bar).
-They have NOT been checked against a real screen. Before the first run:
-  1. Run `python main.py --capture` to save a screenshot to screenshots/.
+Marked MEASURED: read off logan's own 1600x900 screenshots (home, multiplayer,
+My Army, scouting) on 2026-12-03. Marked GUESS: no screenshot of that screen
+yet. To fix one:
+  1. Run `python main.py --capture` on that screen (saved to screenshots/).
   2. Open it in Paint (the cursor position is shown bottom left).
-  3. Correct the numbers below, or override them in config.yaml under `coords:`.
+  3. Correct the number below, or override it in config.yaml under `coords:`.
 
-Values are written for 1600x900 and scaled automatically to the real
-size of the game window, so a 1920x1080 window still roughly works. Keep the
-window 16:9: other shapes add black bars and shift everything.
+Values are scaled automatically if the game picture isn't 1600x900, as long
+as it stays 16:9.
 """
 from __future__ import annotations
 
 BASE_W, BASE_H = 1600, 900
 
-# Points (x, y) -- GUESS
 POINTS = {
-    "attack_button":        (90, 820),    # home screen, bottom-left "Attack!"
-    "find_match":           (300, 620),   # multiplayer screen "Find a Match"
-    "attack_confirm":       (1350, 700),  # army screen confirm, if shown
-    "next_base":            (1480, 720),  # scouting "Next"
-    "end_battle":           (90, 750),    # in-battle "End Battle" / "Surrender"
-    "end_battle_confirm":   (960, 600),   # "Okay" on surrender dialog
-    "return_home":          (800, 800),   # results screen "Return Home"
-    "army_button":          (90, 700),    # home screen "Army" (train) button
-    "quick_train_tab":      (1060, 90),   # train window, Quick Train tab
-    "close_window":         (1500, 80),   # red X on most popups
-    "builder_button":       (800, 40),    # top-centre builder menu
-    "upgrade_button":       (800, 820),   # bottom bar "Upgrade" after selecting a building
-    "upgrade_confirm":      (1000, 680),  # confirm dialog "Upgrade with ..."
+    "attack_button":        (88, 820),    # MEASURED home "Battle" (bottom-left)
+    "find_match":           (279, 630),   # MEASURED multiplayer "Find a Match"
+    "attack_confirm":       (1353, 768),  # MEASURED My Army "Attack!" (shown after Find a Match)
+    "next_base":            (1485, 685),  # MEASURED scouting "Next"
+    "end_battle":           (96, 710),    # MEASURED scouting/battle "End Battle"
+    "end_battle_confirm":   (960, 600),   # GUESS "Okay" on the end-battle dialog
+    "return_home":          (800, 800),   # GUESS results "Return Home"
+    "close_window":         (1472, 122),  # MEASURED red X on My Army (most popups use the same spot)
+    "builder_button":       (1517, 726),  # GUESS builders "2/2" above Build (bottom-right)
+    "upgrade_button":       (800, 820),   # GUESS bottom bar "Upgrade" after selecting a building
+    "upgrade_confirm":      (1000, 680),  # GUESS confirm dialog "Upgrade with ..."
+    # Only used with battle.quick_train: true (older game versions that queue training)
+    "army_button":          (90, 700),    # GUESS
+    "quick_train_tab":      (1060, 90),   # GUESS
 }
 
-# Quick-train saved army slots ("Train" buttons for Army 1/2/3) -- GUESS
+# Quick-train saved army slots ("Train" buttons for Army 1/2/3) -- GUESS, quick_train only
 QUICK_TRAIN_SLOTS = {
     1: (1300, 330),
     2: (1300, 530),
     3: (1300, 730),
 }
 
-# Troop bar during battle: slot 0 is leftmost -- GUESS
+# Troop bar during battle: slot 0 is leftmost -- MEASURED (first card, then the dashed slots)
 TROOP_BAR_Y = 830
-TROOP_BAR_X0 = 190
-TROOP_BAR_STEP = 105
+TROOP_BAR_X0 = 295
+TROOP_BAR_STEP = 101
 
-# Regions (x, y, w, h) for OCR -- GUESS
+# Regions (x, y, w, h) for OCR
 REGIONS = {
-    # Scouting screen: "Available loot" numbers top-left
-    "scout_gold":    (45, 95, 200, 40),
-    "scout_elixir":  (45, 140, 200, 40),
-    "scout_dark":    (45, 185, 200, 40),
-    # Results screen: loot gained, centre
+    # Scouting "Available Loot" numbers, top-left -- MEASURED gold/elixir
+    "scout_gold":    (66, 90, 170, 32),
+    "scout_elixir":  (66, 131, 170, 32),
+    "scout_dark":    (66, 172, 170, 32),   # GUESS: only shown once dark elixir unlocks (TH7)
+    # Results screen loot gained -- GUESS
     "result_gold":   (640, 330, 260, 50),
     "result_elixir": (640, 395, 260, 50),
     "result_dark":   (640, 460, 260, 50),
-    # Home screen storage totals, top-right
-    "home_gold":     (1250, 25, 230, 40),
-    "home_elixir":   (1250, 90, 230, 40),
-    "home_dark":     (1250, 155, 230, 40),
+    # Home storage totals, top-right -- MEASURED gold/elixir
+    "home_gold":     (1320, 22, 225, 36),
+    "home_elixir":   (1320, 74, 225, 36),
+    # GUESS: below TH7 this row shows gems, not dark elixir. Fine for walls, which never use dark.
+    "home_dark":     (1320, 126, 225, 36),
 }
 
-# Deployment lines: the four diamond edges of the map at default zoom -- GUESS
-# Each edge is ((x1, y1), (x2, y2)). Troops are dropped along these lines.
+# Deployment lines just inside the grass diamond at default zoom, kept clear of the loot
+# panel, End Battle, Next and the troop bar -- MEASURED from the scouting screenshots.
 EDGES = {
-    "top_left":     ((180, 430), (790, 20)),
-    "top_right":    ((810, 20), (1420, 430)),
-    "bottom_left":  ((180, 470), (640, 780)),   # stops above the troop bar
-    "bottom_right": ((1420, 470), (960, 780)),
+    "top_left":     ((100, 380), (700, 40)),
+    "top_right":    ((900, 40), (1500, 380)),
+    "bottom_left":  ((100, 440), (480, 700)),
+    "bottom_right": ((1500, 440), (1120, 700)),
 }
 
 

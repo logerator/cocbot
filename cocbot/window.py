@@ -23,10 +23,12 @@ is fixed, and nothing is randomised.
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
 import sys
 import time
 from ctypes import wintypes
+from pathlib import Path
 
 import numpy as np
 
@@ -159,42 +161,86 @@ class WindowDevice:
 
     def __init__(self, title: str = "Clash of Clans", action_delay: float = 0.4,
                  game_size: tuple[int, int] | None = (1600, 900),
-                 insets: tuple[int, int, int, int] | None = None):
+                 insets: tuple[int, int, int, int] | None = None,
+                 cache_path: str | Path | None = None):
         self.title = title
         self.action_delay = action_delay
         self.game_size = tuple(game_size) if game_size else None
         self.fixed_insets = tuple(insets) if insets else None
         self.insets = self.fixed_insets or (0, 0, 0, 0)
+        self.cache_path = Path(cache_path) if cache_path else None
         self.hwnd: int | None = None
         self._last_cursor: tuple[int, int] | None = None
 
     # -- window ----------------------------------------------------------------------
-    def connect(self) -> None:
+    def connect(self, remeasure: bool = False) -> None:
+        """Find the window, learn where the game picture is, and size it once.
+
+        Nothing here brings the window to the front, and resizing keeps its
+        position. The window is only resized when the game picture is the
+        wrong size, so running --capture repeatedly leaves it alone.
+        """
         self.hwnd = find_window(self.title)
         if user32.IsIconic(self.hwnd):
             user32.ShowWindow(self.hwnd, SW_RESTORE)
             time.sleep(0.5)
-        self.focus()
-        self.detect_insets()
-        for _ in range(2):  # resizing can change what the chrome measures, so check twice
-            if not self.game_size or self.resolution() == self.game_size:
-                break
-            l, t, r, b = self.insets
-            self.fit_client(self.game_size[0] + l + r, self.game_size[1] + t + b)
-            self.detect_insets()
+        if self.fixed_insets:
+            self.insets = self.fixed_insets
+        elif not remeasure and self._load_cache():
+            pass
+        else:
+            self._measure_and_cache()
+        if self.game_size and self.resolution() != self.game_size:
+            self._fit_game()
 
-    def detect_insets(self) -> tuple[int, int, int, int]:
-        """Measure the app's title bar/sidebar, unless config.yaml fixes them."""
-        if self.fixed_insets is None:
-            x, y, w, h = self.client_rect()
-            l, t, r, b = detect_insets(self._grab(x, y, w, h))
-            gw, gh = w - l - r, h - t - b
-            if gh > 0 and 1.70 <= gw / gh <= 1.86:
-                self.insets = (l, t, r, b)
-            else:  # a dark loading screen fooled it: keep the last good value
-                log.warning("Game picture would be %dx%d (not 16:9); keeping insets %s. "
-                            "Set game_insets in config.yaml if this repeats.", gw, gh, self.insets)
-        return self.insets
+    def _fit_game(self) -> None:
+        l, t, r, b = self.insets
+        self.fit_client(self.game_size[0] + l + r, self.game_size[1] + t + b)
+
+    def _measure_and_cache(self) -> None:
+        """Measure the chrome, resize, measure again; trust it once both agree."""
+        first = self._measure()
+        self.insets = first
+        if self.game_size:
+            self._fit_game()
+        second = self._measure()
+        if second != first:  # the first look was fooled (dark screen); go with the second
+            self.insets = second
+            if self.game_size:
+                self._fit_game()
+            if self._measure() != second:
+                raise WindowError(
+                    f"Couldn't measure the Play Games title bar/sidebar reliably ({first} vs "
+                    f"{second}). Go to the home screen and run `python main.py --capture "
+                    "--remeasure`, or set game_insets in config.yaml.")
+        self.insets = second
+        self._save_cache()
+
+    def _measure(self) -> tuple[int, int, int, int]:
+        x, y, w, h = self.client_rect()
+        l, t, _, _ = detect_insets(self._grab(x, y, w, h))
+        # Play Games only draws chrome on the left (sidebar) and top (title bar). The
+        # bottom and right are game picture, even when the game makes them dark
+        # (the troop bar in battle), so they are never cut.
+        if l > 200 or t > 120:
+            raise WindowError(f"Measured an implausible title bar/sidebar (left {l}, top {t}). "
+                              "Go to the home screen and run `python main.py --capture "
+                              "--remeasure`, or set game_insets in config.yaml.")
+        return l, t, 0, 0
+
+    def _load_cache(self) -> bool:
+        if not self.cache_path or not self.cache_path.exists():
+            return False
+        try:
+            data = json.loads(self.cache_path.read_text())
+            self.insets = tuple(int(v) for v in data["insets"])
+            return len(self.insets) == 4
+        except (ValueError, KeyError, TypeError):
+            return False
+
+    def _save_cache(self) -> None:
+        if self.cache_path:
+            self.cache_path.write_text(json.dumps({"insets": list(self.insets)}))
 
     def _hwnd(self) -> int:
         if self.hwnd is None or not user32.IsWindow(self.hwnd):

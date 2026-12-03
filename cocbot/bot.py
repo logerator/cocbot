@@ -153,6 +153,13 @@ class Bot:
         raise RuntimeError("Could not get back to the home screen. Check coords and templates.")
 
     def train(self, army: config.Army) -> None:
+        """Quick Train, for game versions that still queue troops.
+
+        Current versions refill your army instantly, so this is off unless
+        battle.quick_train is true.
+        """
+        if not self.cfg["battle"].get("quick_train", False):
+            return
         self.emit("status", f"Training: {army.name}")
         self.d.tap(*self.c.p("army_button"), wait=1)
         self.d.tap(*self.c.p("quick_train_tab"), wait=0.8)
@@ -177,8 +184,8 @@ class Bot:
         self.emit("status", "Searching for a base")
         self.tap_tpl("btn_attack", "attack_button", wait=1.5)
         self.tap_tpl("btn_find_match", "find_match", wait=1.5)
-        img = self.wait_for("scout", timeout=8)
-        if img is None:  # some versions show an army confirm screen first
+        img = self.wait_for("scout", timeout=3)
+        if img is None:  # current versions show My Army first: press its "Attack!"
             self.d.tap(*self.c.p("attack_confirm"), wait=1.5)
             img = self.wait_for("scout", timeout=20)
         if img is None:

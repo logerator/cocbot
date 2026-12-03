@@ -4,3 +4,4 @@ sim_templates/
 screenshots/
 loot_log.csv
 .pytest_cache/
+window_insets.json

@@ -52,13 +52,14 @@ def window_device(cfg: dict):
     size = c.get("game_size", c.get("client_size"))
     insets = c.get("game_insets")
     return WindowDevice(c.get("window_title", "Clash of Clans"), float(c.get("action_delay", 0.4)),
-                        tuple(size) if size else None, tuple(insets) if insets else None)
+                        tuple(size) if size else None, tuple(insets) if insets else None,
+                        cache_path=ROOT / "window_insets.json")
 
 
-def capture() -> None:
+def capture(remeasure: bool = False) -> None:
     import cv2
     d = window_device(config.load())
-    d.connect()
+    d.connect(remeasure=remeasure)
     out = ROOT / "screenshots"
     out.mkdir(exist_ok=True)
     path = out / f"screen_{time.strftime('%Y%m%d_%H%M%S')}.png"
@@ -93,13 +94,15 @@ def main() -> None:
     ap.add_argument("--sim", action="store_true", help="use the built-in simulator")
     ap.add_argument("--seed", type=int, default=None, help="simulator random seed")
     ap.add_argument("--capture", action="store_true", help="save a screenshot of the game window")
+    ap.add_argument("--remeasure", action="store_true",
+                    help="with --capture: measure the Play Games title bar/sidebar again")
     ap.add_argument("--headless", type=int, metavar="N", help="run N cycles without a window")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if args.capture:
-        return capture()
+        return capture(args.remeasure)
     cfg, lock, events, tracker, bot = build(args)
     if args.headless:
         return headless(bot, tracker, events, args.headless)

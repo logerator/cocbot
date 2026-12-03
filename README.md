@@ -50,13 +50,17 @@ much higher than real ones.
 3. **Window:** the bot finds the window whose title contains
    `connection.window_title` ("Clash of Clans"). On start it resizes the window
    so the game picture is exactly `game_size` (1600x900). The Play Games title
-   bar and sidebar are measured and cut off automatically. If your screen is
-   too small for that, set `game_size: [1280, 720]` (it has to stay 16:9).
-   `python main.py --capture` prints what it cut off. If that looks wrong, set
-   `game_insets` by hand.
+   bar and sidebar are measured once, on the first run, and saved to
+   `window_insets.json`. After that the window is only resized if its size is
+   wrong, and it's never moved. Do the first `python main.py --capture` on the
+   **home screen**, because dark screens can fool the measurement. If it does
+   get fooled, run `python main.py --capture --remeasure` on the home screen.
+   If your screen is too small for 1600x900, set `game_size: [1280, 720]`
+   (it has to stay 16:9).
 4. **Keep the window visible.** Screenshots are copied from the screen, so
-   the game can't be minimised or covered by another window. Clicks move your
-   real mouse, so the PC is busy while the bot runs.
+   the game can't be minimised, covered, or hanging off the edge of a
+   monitor. It can be on any monitor and doesn't need a screen to itself.
+   Clicks move your real mouse, so don't use the PC while the bot runs.
 5. **Tesseract** (only if you skip digit templates): install it from
    github.com/UB-Mannheim/tesseract/wiki and set `connection.tesseract_cmd`.
 6. **Templates:** capture your own (see `templates/README.md`). The bot can't
@@ -64,9 +68,11 @@ much higher than real ones.
 7. **Coordinates:** run `python main.py --capture` on each screen, check the
    points in `cocbot/coords.py` against the screenshot, and fix any that are off.
    You can also override them in `config.yaml` under `coords:`.
-8. **Quick Train:** in the game, save your armies as Quick Train Army 1/2/3 and
-   match them to `quick_train_slot` in `config.yaml`. Fill in each army's
-   troop bar slots, counts and real cost.
+8. **Armies:** in `config.yaml`, fill in each army's troop bar slots, counts and
+   real cost. Use the army you set in the game. Current versions refill it
+   instantly, so the bot doesn't train. If yours still queues training, set
+   `battle.quick_train: true` and match `quick_train_slot` to your saved Quick
+   Train armies.
 9. `python main.py`
 
 **To stop:** press Stop, or just **move the mouse yourself**. The bot notices
@@ -81,12 +87,12 @@ process into an elevated window.
 
 | What | Where | Why |
 |---|---|---|
-| Every tap point and OCR region | `cocbot/coords.py` | Estimated for 1600x900 but never checked against a real screen |
+| Results, wall and dialog tap points | `cocbot/coords.py` (marked GUESS) | Home, multiplayer, My Army and scouting points were measured from real screenshots. The rest still need one each |
 | Window title | `config.yaml` `window_title` | Check that it matches the title Google Play Games actually gives the game window |
 | Deployment edge lines | `coords.py` `EDGES` | Depend on zoom. Zoom fully out before starting |
 | Troop costs per army | `config.yaml` | Depend on your troop levels |
 | All templates | `templates/` | Have to come from your screenshots |
-| Training time | `battle.train_wait` | Set it if your army isn't ready right after Quick Train |
+| Training | `battle.quick_train` | Off: current versions refill your army instantly. Turn it on only if yours queues training |
 | End-battle point | `coords.py` `end_battle` | Assumes "End Battle" sits bottom-left during a battle |
 
 ## How it works

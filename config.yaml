@@ -22,6 +22,7 @@ scouting:
 battle:
   max_seconds: 150                  # end the battle after this long at the latest
   wait_after_deploy: 60             # seconds to let troops work before checking for idle
+  quick_train: false                # true only if your game version queues troop training
 
 walls:
   enabled: true
@@ -32,10 +33,9 @@ walls:
 
 active_army: Goblin snipe
 
-# Army presets. Each one names a Quick Train slot that you have already saved
-# in the game (Army > Quick Train > Army 1/2/3), what is in the troop bar during
-# battle, and how to drop it. Costs are GUESSES: put in your own (shown in the
-# train screen) so the loot-to-cost check is accurate.
+# Army presets: what is in the troop bar during battle and how to drop it.
+# quick_train_slot only matters with battle.quick_train: true. Costs are GUESSES:
+# put in your own so the loot-to-cost check is accurate.
 armies:
   - name: Goblin snipe
     quick_train_slot: 1
