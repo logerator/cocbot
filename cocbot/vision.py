@@ -107,18 +107,41 @@ def parse_number(text: str) -> int | None:
     return int(digits) if digits else None
 
 
-def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.8) -> int | None:
+def _gray(img: np.ndarray) -> np.ndarray:
+    return img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+
+
+def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.75,
+                scales=(1.0, 0.9, 1.1, 0.8, 1.25, 1.5, 1.75, 2.0)) -> int | None:
     """Template-matching OCR: find every digit_0..digit_9 match, sort left to right.
 
     Faster and more predictable than Tesseract on a fixed game font, but it
     needs one small crop per digit (templates/digit_0.png ... digit_9.png).
+    Matching is done in grayscale, since the game tints the same digits gold,
+    pink or grey depending on where they are. The digits are drawn at different
+    sizes on different screens (results are bigger), so the region is also tried
+    shrunk by a few factors; the size whose matches score best wins.
     """
+    gray = _gray(img)
+    best = None
+    for s in scales:
+        g = gray if s == 1.0 else cv2.resize(gray, None, fx=1 / s, fy=1 / s,
+                                             interpolation=cv2.INTER_AREA)
+        got = _read_digits_once(g, templates, threshold)
+        if got and (best is None or got[1] > best[1]):
+            best = got
+        if best and s == 1.0 and best[1] > 0.9:
+            break  # clean read at the native size: don't look further
+    return best[0] if best else None
+
+
+def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float):
     hits: list[tuple[int, int, float, str]] = []
     widths = []
     for d in "0123456789":
-        tpls = templates.get(f"digit_{d}")
+        tpls = [_gray(t) for t in templates.get(f"digit_{d}")]
         widths += [t.shape[1] for t in tpls]
-        for x, y, s in find_all(img, tpls, threshold, min_dist=3):
+        for x, y, s in find_all(gray, tpls, threshold, min_dist=3):
             hits.append((x, y, s, d))
     if not hits:
         return None
@@ -131,7 +154,7 @@ def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.8)
         if all(abs(h[0] - k[0]) >= min_gap for k in kept):
             kept.append(h)
     kept.sort(key=lambda h: h[0])
-    return int("".join(h[3] for h in kept))
+    return int("".join(h[3] for h in kept)), sum(h[2] for h in kept) / len(kept)
 
 
 def has_digit_templates(templates: "Templates") -> bool:

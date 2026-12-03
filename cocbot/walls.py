@@ -5,7 +5,7 @@ import logging
 
 from .coords import Coords
 from .loot import Loot
-from .vision import Templates, find_one, find_one_scaled, read_number
+from .vision import Templates, find_all, find_one, find_one_scaled, read_number
 
 log = logging.getLogger(__name__)
 
@@ -48,12 +48,15 @@ class WallUpgrader:
         Only scrolls and closes once the menu is confirmed open: its close X
         sits over the gold bar on the village screen, which opens the Shop.
         """
-        self.d.tap(*self.c.p("builder_button"), wait=0.8)
-        if not find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+        for _ in range(2):  # a tap right after a screen change is sometimes ignored
+            self.d.tap(*self.c.p("builder_button"), wait=0.8)
+            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                break
+        else:
             self.note("Walls: builder menu didn't open (or builder_window.png is missing)")
             return False
         for _ in range(4):
-            hit = find_one(self.d.screenshot(), self.t.get("builder_wall_entry"), thr)
+            hit = self._cheapest_wall_row(thr)
             if hit:
                 self.d.tap(*hit, wait=0.8)
                 return True
@@ -64,6 +67,28 @@ class WallUpgrader:
         if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
         return False
+
+    def _cheapest_wall_row(self, thr: float):
+        """The Wall row with the lowest price. Walls of different levels get separate rows
+        ("Wall" at level 4 for 10 000, "Wall x 74" at level 2 for 1 000), and the cheap
+        one is the one worth spending on."""
+        img = self.d.screenshot()
+        hits = find_all(img, self.t.get("builder_wall_entry"), thr)
+        if len(hits) <= 1:
+            return (hits[0][0], hits[0][1]) if hits else None
+        ox, oy, w, h = self.c.regions["wall_row_price"]
+        tess = self.cfg["connection"].get("tesseract_cmd")
+        priced = []
+        for x, y, _ in hits:
+            dx, dy = self.c.scale(ox, oy)
+            pw, ph = self.c.scale(w, h)
+            price = read_number(img, (x + dx, y + dy, pw, ph), tess, self.t)
+            priced.append((price if price else float("inf"), y, (x, y)))
+        priced.sort()
+        if priced[0][0] == float("inf"):
+            self.note("Walls: couldn't read the Wall row prices, using the lowest row")
+            return max(priced, key=lambda p: p[1])[2]
+        return priced[0][2]
 
     def _find_upgrade(self, use: list[str], thr: float):
         """Where the Upgrade button is, and the template that found it (None = fixed point)."""
