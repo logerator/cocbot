@@ -52,7 +52,8 @@ still get counted.
 | File | What to crop |
 |---|---|
 | `builder_wall_entry.png` | the "Wall" row in the Buildings & Heroes list (under Other upgrades; you may need to scroll) |
-| `btn_upgrade_gold.png` | the hammer and the word "Upgrade" on the gold upgrade button shown after a wall is selected. Leave out the price, since it changes with wall level |
+| `wall_label.png`, `btn_select_row.png`, `btn_upgrade_hammer.png` | **shipped with the bot**, cut from a 1600x900 capture: the word "Wall" in the selected wall's label, the Select Row button (only walls have it), and the hammer + "Upgrade" without the price. Replace them only if they stop matching |
+| `btn_upgrade_gold.png` | (optional with `btn_upgrade_hammer.png`) the hammer and the word "Upgrade" on the gold upgrade button shown after a wall is selected. Leave out the price, since it changes with wall level |
 | `btn_upgrade_elixir.png` | the upgrade-with-elixir button |
 | `upgrade_window.png` | the "Upgrade time" box in any "Upgrade ... to Level N?" dialog | **safety**: the bot recognises the dialog and closes it with its X. It only presses Confirm when the dialog's title says Wall |
 | `btn_confirm.png` | (optional) the Confirm button in the Upgrade Wall dialog. Without it the bot taps `coords.upgrade_confirm` |

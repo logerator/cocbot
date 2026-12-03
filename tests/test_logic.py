@@ -277,7 +277,7 @@ def test_walls_say_why_when_the_upgrade_template_misses(templates, tmp_path):
     notes = []
     n = WallUpgrader(sim.SimDevice(seed=1), Coords(), vision.Templates(tmp_path), cfg,
                      note=notes.append).run()
-    assert n == 0 and any("btn_upgrade_gold.png" in m for m in notes)
+    assert n == 0 and any("Upgrade button wasn't found" in m for m in notes)
 
 
 def _templates_with_noise(templates, tmp_path, name):
@@ -349,7 +349,7 @@ def test_walls_never_confirm_an_upgrade_of_another_building(templates):
     dev.wrong_building = True
     assert _walls(templates, dev, notes).run() == 0
     assert dev.wrong_upgrades == 0
-    assert any("something else got selected" in m for m in notes)
+    assert any("no wall got selected" in m for m in notes)
 
 
 def test_go_home_closes_an_upgrade_dialog_without_confirming(templates):
@@ -377,3 +377,24 @@ def test_where_shows_the_bot_threads_stack(templates):
         assert "wait" in bot.where()
     finally:
         gate.set()
+
+
+def test_end_battle_does_not_trust_one_home_frame(templates):
+    """A passing "home" frame right after End Battle used to skip the Okay."""
+    dev = sim.SimDevice(seed=1)
+    bot = _bot(templates, dev)
+    reads = iter(["home", "battle", "battle", "results"])
+    bot.screen = lambda: (next(reads), dev.screenshot())
+    bot.end_battle(dev.screenshot())
+    assert next(reads, None) is None  # it kept looking until the results
+
+
+def test_results_are_read_once_the_numbers_stop_counting(templates):
+    from cocbot.loot import Loot
+    dev = sim.SimDevice(seed=1)
+    bot = _bot(templates, dev)
+    bot.screen = lambda: ("results", dev.screenshot())
+    counts = iter([10, 500, 900, 900])
+    bot.number = lambda img, region: next(counts) if region == "result_gold" else 0
+    won, img = bot.read_results(None)
+    assert won == Loot(900, 0, 0) and img is not None
