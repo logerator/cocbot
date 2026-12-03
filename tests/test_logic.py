@@ -424,3 +424,14 @@ def test_walls_close_the_shop_if_confirm_opens_it(templates):
     dev.storage["gold"] = dev.storage["elixir"] = 100_000  # less than a sim wall costs
     assert _walls(templates, dev, notes).run() == 0
     assert dev.state == "home" and any("opened the Shop" in m for m in notes)
+
+
+def test_go_home_does_not_close_a_weakly_matched_window(templates):
+    """A dialog that only weakly looks like My Army must not get the close tap (gem bar)."""
+    dev = sim.SimDevice(seed=1)
+    bot = _bot(templates, dev)
+    bot.screen = lambda: ("train", dev.screenshot())
+    bot.confirmed = lambda name: False
+    with pytest.raises(RuntimeError, match="Couldn't recognise"):
+        bot.go_home()
+    assert dev.taps == 0
