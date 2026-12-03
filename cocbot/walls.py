@@ -24,7 +24,9 @@ WALL_WORD_THRESHOLD = 0.75
 # which broke a template that included it).
 LABEL_SCALES = tuple(round(0.85 + 0.05 * i, 2) for i in range(9))   # 0.85 .. 1.25
 BUTTON_SCALES = tuple(round(0.9 + 0.025 * i, 3) for i in range(11))  # 0.9 .. 1.15
-SELECT_TIMEOUT = 3.0  # the camera glides to the wall before its label and buttons show
+SELECT_TIMEOUT = 5.0  # the camera glides to the wall before its label and buttons show
+DIALOG_TIMEOUT = 5.0  # the game can take a few seconds to open a dialog or spend loot
+PANEL_SHIFT = 435     # px the builder panel pushes the resource bars to the left
 
 
 def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
@@ -56,9 +58,21 @@ class WallUpgrader:
             self._note(msg)
 
     def _storage(self) -> Loot:
+        """Gold/elixir/dark in storage, read where the bars are right now.
+
+        The builder panel pushes the bars left by PANEL_SHIFT. Reading the usual spot
+        with the panel open read the panel instead (1,505 gold for 130,000), which
+        looked like "nothing to spend" and left gold piling up.
+        """
         img = self.d.screenshot()
+        thr = self.cfg["scouting"].get("match_threshold", 0.8)
+        dx = -self.c.scale(PANEL_SHIFT, 0)[0] if find_one(
+            img, self.t.get("builder_window", warn=False), thr) else 0
         tess = self.cfg["connection"].get("tesseract_cmd")
-        n = lambda r: read_number(img, self.c.r(r), tess, self.t) or 0  # noqa: E731
+
+        def n(region: str) -> int:
+            x, y, w, h = self.c.r(region)
+            return read_number(img, (x + dx, y, w, h), tess, self.t) or 0
         return Loot(n("home_gold"), n("home_elixir"), n("home_dark"))
 
     def _settled_storage(self, tries: int = 5) -> Loot:
@@ -83,6 +97,10 @@ class WallUpgrader:
         # after giving the panel time to slide in: right after a battle it opens slowly,
         # and a second tap then landed on a row inside it and opened that upgrade.
         for _ in range(2):
+            # Already open (a close tap the game ignored): tapping the builder button now
+            # would land on a row inside the panel.
+            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                break
             self.d.tap(*self.c.p("builder_button"), wait=0.8)
             if self._wait_for_builder(thr):
                 break
@@ -231,6 +249,34 @@ class WallUpgrader:
                   f"and stopped walls for now (screenshot: {path})")
         return True
 
+    def _poll(self, check, timeout: float) -> bool:
+        """Call check() every 0.4 s until it's true or `timeout` seconds pass."""
+        end = time.monotonic() + timeout
+        while True:
+            if check():
+                return True
+            if time.monotonic() >= end:
+                return False
+            self._wait(0.4)
+
+    def _dropped(self, before: Loot) -> bool:
+        """Whether storage went down. Only judged once the dialog is gone: it covers the
+        resource bars, and reading them through it gives junk numbers."""
+        thr = self.cfg["scouting"].get("match_threshold", 0.8)
+        if find_one_scaled(self.d.screenshot(), self.t.get("upgrade_window", warn=False), thr) \
+                or self._says_wall(TITLE_AREA):
+            return False
+        now = self._storage()
+        return now.gold < before.gold or now.elixir < before.elixir
+
+    def _close_builder(self, thr: float) -> None:
+        """Close the builder panel (only when it's verifiably open: its X sits on the
+        gold bar once it's gone)."""
+        for _ in range(2):
+            if not find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                return
+            self.d.tap(*self.c.p("builder_close"), wait=1.0, allow=True)
+
     def _close_dialog(self) -> None:
         self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
 
@@ -294,42 +340,44 @@ class WallUpgrader:
                 self.note("Walls: a wall is selected but its Upgrade button wasn't found "
                           f"(screenshot: {path})")
                 break  # the wall just stays selected; go_home doesn't mind
-            self.d.tap(*btn, wait=1.0)
-            if tpl and find_one_scaled(self.d.screenshot(), tpl, thr, scales=BUTTON_SCALES):
-                self.d.tap(*btn, wait=1.0)  # the dialog didn't open: that tap was missed
             # Only ever confirm an upgrade whose dialog title says Wall. Anything else
             # (a mis-tapped building) gets closed. The fixed Confirm point is the gold
             # one; the Hammer (magic item) Confirm next to it is never tapped.
-            if not self._says_wall(TITLE_AREA) and not (self._wait(0.8) or
-                                                         self._says_wall(TITLE_AREA)):
+            self.d.tap(*btn, wait=1.0)
+            if not self._poll(lambda: self._says_wall(TITLE_AREA), DIALOG_TIMEOUT / 2):
+                if tpl and find_one_scaled(self.d.screenshot(), tpl, thr, scales=BUTTON_SCALES):
+                    log.info("Walls: no dialog yet and Upgrade is still there, tapping it again")
+                    self.d.tap(*btn, wait=1.0)
+            if not self._poll(lambda: self._says_wall(TITLE_AREA), DIALOG_TIMEOUT / 2):
                 path = self._debug_shot("not_wall_dialog")
-                self.note("Walls: the upgrade dialog isn't for a Wall, closed it without "
-                          f"confirming (screenshot: {path})")
+                self.note("Walls: no Wall upgrade dialog showed, so nothing was confirmed "
+                          f"(screenshot: {path})")
                 if find_one_scaled(self.d.screenshot(), self.t.get("upgrade_window", warn=False),
                                    thr):
                     self._close_dialog()
                 break
             dialog = self.t.get("upgrade_window", warn=False)
             self._wait(0.5)  # a Confirm tap while the dialog is still popping in gets ignored
+            after, dropped = before, False
             for attempt in range(2):
                 confirm = find_one_scaled(self.d.screenshot(),
                                           self.t.get("btn_confirm", warn=False), thr)
-                self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.5)
+                self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.0)
+                if self._close_shop(thr):
+                    return done
+                # Wait for the loot to come off (a lagging game takes a few seconds).
+                dropped = self._poll(lambda: self._dropped(before), DIALOG_TIMEOUT)
+                after = self._settled_storage()
+                if dropped:
+                    break
                 # Still the same Wall dialog: that tap was missed, so press Confirm once more.
                 if not (attempt == 0 and dialog
                         and find_one_scaled(self.d.screenshot(), dialog, thr)
                         and self._says_wall(TITLE_AREA)):
                     break
                 log.info("Walls: the upgrade dialog is still open, pressing Confirm again")
-            if self._close_shop(thr):
-                break
-            # The builder panel shifts the resource bars left, so reading storage
-            # with it open reads the wrong spot. Close it first (verified open).
-            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
-                self.d.tap(*self.c.p("builder_close"), wait=1.0, allow=True)
-            after = self._settled_storage()
             cost = before - after
-            if cost.gold <= 0 and cost.elixir <= 0:
+            if not dropped or (cost.gold <= 0 and cost.elixir <= 0):
                 path = self._debug_shot("no_drop")
                 self.note("Walls: pressed Upgrade and Confirm but storage didn't drop "
                           f"(screenshot: {path})")
@@ -337,4 +385,5 @@ class WallUpgrader:
             done += 1
             if on_upgrade:
                 on_upgrade(Loot(max(cost.gold, 0), max(cost.elixir, 0), 0))
+        self._close_builder(thr)
         return done

@@ -442,3 +442,21 @@ def test_walls_press_confirm_again_when_the_first_tap_is_missed(templates):
     dev.missed = {"confirm": 1}
     assert _walls(templates, dev, notes).run() == 2
     assert dev.wrong_upgrades == 0
+
+
+def test_storage_is_read_where_the_bars_are_with_the_builder_panel_open(templates):
+    from cocbot.walls import PANEL_SHIFT, WallUpgrader
+    dev = sim.SimDevice(seed=1)
+    w = WallUpgrader(dev, Coords(), templates, load())
+    calls = []
+    import cocbot.walls as walls_mod
+    real = walls_mod.read_number
+    walls_mod.read_number = lambda img, region, *a: calls.append(region[0]) or 1
+    try:
+        w._storage()                                   # village: the usual spot
+        dev.state = "builder"
+        w._storage()                                   # panel open: bars pushed left
+    finally:
+        walls_mod.read_number = real
+    x = Coords().r("home_gold")[0]
+    assert calls[0] == x and calls[3] == x - PANEL_SHIFT
