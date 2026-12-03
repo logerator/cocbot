@@ -562,7 +562,8 @@ class Bot:
         self.emit("status", f"Attacking ({army.strategy}"
                             + (f", from {side.replace('_', ' ')})" if army.strategy == "one_side"
                                else ")"))
-        attack.execute(self.d, self.c, steps, self.stop)
+        attack.execute(self.d, self.c, steps, self.stop,
+                       tap_interval=config.range_setting(b, "tap_interval", attack.TAP_INTERVAL, top=5))
 
         reason = self.watch_battle(b)
         if reason:

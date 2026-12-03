@@ -196,6 +196,7 @@ upgrade), because it's an investment, not a loss.
   side: random                 # any edge each attack (rotate goes round in order, or a fixed edge)
   spacing: [0.02, 0.05]        # damage troops: a spot each, 2-5% of the edge apart (default)
   spell_depth: [0.60, 0.75]    # spells land 60-75% of the way to the centre (default)
+  hero_spacing: [0.05, 0.10]   # heroes: a spot each, 5-10% of the edge apart (default)
   troops:                      # slot = position in the battle bar, 0 = leftmost
     - {slot: 0, count: 12, role: main}     # balloons
     - {slot: 1, count: 12, role: main}     # dragons
@@ -209,7 +210,8 @@ upgrade), because it's an investment, not a loss.
 ```
 Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero` →
 `cleanup` → `spell`.
-- **Heroes** each drop where the troops go in. About a second later the bot taps
+- **Heroes** each drop where the troops go in, on their own spot a random
+  `hero_spacing` apart (one_side; with edge_spread each hero gets its own edge). About a second later the bot taps
   their card again, which fires the ability right away (`battle.hero_ability_after`,
   default 1.0 s).
 - **Damage troops** (`main`, one_side) each get their own spot along the edge, around
@@ -222,7 +224,10 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
   type on a line 70% of the lane wide, each later type 0.25 narrower. Override per spell
   like this: `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't
   read the base, so spells go where the troops walk in.
-- `spacing` and `spell_depth` take `[low, high]` for a random value each attack, or one
+- **Tap interval:** after each drop tap the bot waits a random time in
+  `battle.tap_interval` (default `[0.4, 0.8]` seconds). Set it to one number, such as
+  `0.08`, for a fixed, fast drop. Each drop spot shows in the log as `drop N at x,y`.
+- `spacing`, `spell_depth` and `hero_spacing` take `[low, high]` for a random value each attack, or one
   number to keep it fixed.
 - **`side: rotate`** (one_side) attacks from bottom left, top left, top right, then
   bottom right, then starts over. **`side: random`** picks any of the four each attack.
