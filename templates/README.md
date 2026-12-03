@@ -2,14 +2,15 @@
 
 The bot finds buttons and buildings by matching small PNG crops ("templates")
 against the screen. These have to come from **your own screenshots**, because
-they depend on your game language, BlueStacks resolution and graphics settings.
+they depend on your game language, window size and graphics settings.
 None are shipped. The simulator (`python main.py --sim`) generates its own set
 in `sim_templates/` so you can see what they look like.
 
 ## How to make one
 
-1. Set BlueStacks to **1600x900** (Settings > Display). Other sizes are scaled,
-   but templates match best at the size they were cut at.
+1. Keep `client_size: [1600, 900]` in config.yaml so the bot sizes the game
+   window the same way every time. Templates match best at the size they were
+   cut at.
 2. Get the game to the screen you need and run `python main.py --capture`.
 3. Open the PNG from `screenshots/` in Paint or any editor, crop tightly around
    the item, and save it here with the exact name below.

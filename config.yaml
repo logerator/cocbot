@@ -1,11 +1,11 @@
 # cocbot settings. The dashboard edits the common ones; everything else lives here.
 
 connection:
-  # BlueStacks 5 bundled adb, or platform-tools adb.exe
-  adb_path: "C:/Program Files/BlueStacks_nxt/HD-Adb.exe"
-  serial: "127.0.0.1:5555"          # BlueStacks > Settings > Advanced > ADB shows the port
+  # Google Play Games for PC: the game window's title (part of it is enough)
+  window_title: "Clash of Clans"
+  client_size: [1600, 900]          # resize the game picture to this; null = leave it alone
   tesseract_cmd: "C:/Program Files/Tesseract-OCR/tesseract.exe"
-  action_delay: 0.4                 # fixed seconds after each tap
+  action_delay: 0.4                 # fixed seconds after each click
 
 scouting:
   min_gold: 250000

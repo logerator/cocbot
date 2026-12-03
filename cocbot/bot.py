@@ -121,6 +121,8 @@ class Bot:
         return bool(self._thread and self._thread.is_alive())
 
     def _run(self) -> None:
+        if hasattr(self.d, "reset_failsafe"):
+            self.d.reset_failsafe()  # the click on Start moved the mouse
         self.tracker.start()
         self.emit("status", "Running")
         try:

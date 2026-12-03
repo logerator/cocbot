@@ -1,7 +1,7 @@
 """Attack strategies: turn an army + scouted base into a list of drop actions.
 
 Planning is pure (`plan_attack` returns DropStep objects) and execution
-(`execute`) just replays the plan with ADB taps at fixed timing. That split
+(`execute`) just replays the plan with clicks at fixed timing. That split
 lets you unit test a strategy and preview it without a device.
 """
 from __future__ import annotations
