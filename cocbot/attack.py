@@ -20,8 +20,11 @@ ROLE_ORDER = {"tank": 0, "siege": 1, "support": 2, "main": 3, "hero": 4, "cleanu
 SPELL_DELAY = 4.0      # s before each spell step: time for the troops to reach the base
 # logan's first real run: spells at 0.3 landed too close to the edge and too bunched up.
 SPELL_DEPTH = 0.6      # first spell: 60% of the way from the edge to the centre
-SPELL_DEPTH_STEP = 0.1   # each later spell type lands a bit deeper
-SPELL_DEPTH_MAX = 0.85
+SPELL_DEPTH_STEP = 0.15  # each later spell type (freeze after rage) lands deeper
+SPELL_DEPTH_MAX = 0.9
+# One_side spells spread over this share of the edge's length, at whatever depth: deep in
+# the base the edge pulled toward the centre gets short, and the spells bunched up there.
+SPELL_SPREAD = 0.7
 # side: rotate goes round the base, one edge per attack.
 ROTATION = ["bottom_left", "top_left", "top_right", "bottom_right"]
 
@@ -80,13 +83,25 @@ def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str]) -> l
         pts = []
         for e in edges:
             a, b = coords.edge(e)
-            a, b = _toward(a, c, depth), _toward(b, c, depth)
-            # one spot per spell, spread across the lane (one per edge for edge_spread)
-            pts += points_on_edge(a, b, 1 if len(edges) > 1 else max(1, t.count),
-                                  margin=0.1)
+            m = _toward(((a[0] + b[0]) // 2, (a[1] + b[1]) // 2), c, depth)
+            if len(edges) > 1:   # edge_spread: one spot inside each edge
+                pts.append(m)
+                continue
+            # one spot per spell along a line parallel to the edge, SPELL_SPREAD of its length
+            hx, hy = (b[0] - a[0]) * SPELL_SPREAD / 2, (b[1] - a[1]) * SPELL_SPREAD / 2
+            line = [_on_screen(coords, (round(m[0] - hx), round(m[1] - hy))),
+                    _on_screen(coords, (round(m[0] + hx), round(m[1] + hy)))]
+            pts += points_on_edge(*line, max(1, t.count), margin=0.0)
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=0.3,
                               pause_before=t.delay if t.delay is not None else SPELL_DELAY))
     return steps
+
+
+def _on_screen(coords: Coords, p: Point) -> Point:
+    """Keep a spell spot on the battlefield: off the screen edges and above the troop bar."""
+    x0, y0 = coords.scale(40, 60)
+    x1, y1 = coords.scale(1560, 760)
+    return min(max(p[0], x0), x1), min(max(p[1], y0), y1)
 
 
 def side_for(army: Army, attack_no: int) -> str:
