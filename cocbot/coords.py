@@ -1,14 +1,16 @@
 """Screen coordinates and regions.
 
 !!! GUESSES !!!
-Every value here is an estimate for BlueStacks 5 at 1600x900 landscape.
+Every value here is an estimate for the game window at 1600x900 (client area,
+without the title bar).
 They have NOT been checked against a real screen. Before the first run:
   1. Run `python main.py --capture` to save a screenshot to screenshots/.
   2. Open it in Paint (the cursor position is shown bottom left).
   3. Correct the numbers below, or override them in config.yaml under `coords:`.
 
 Values are written for 1600x900 and scaled automatically to the real
-resolution reported by ADB, so a 1920x1080 instance still roughly works.
+size of the game window, so a 1920x1080 window still roughly works. Keep the
+window 16:9: other shapes add black bars and shift everything.
 """
 from __future__ import annotations
 

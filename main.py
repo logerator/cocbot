@@ -1,8 +1,8 @@
 """cocbot entry point.
 
-  python main.py              dashboard, connected to BlueStacks over ADB
+  python main.py              dashboard, driving the game in Google Play Games
   python main.py --sim        dashboard, connected to the built-in simulator
-  python main.py --capture    save one BlueStacks screenshot to screenshots/
+  python main.py --capture    save one screenshot of the game window to screenshots/
   python main.py --sim --headless 5   run 5 cycles without a window, print stats
 """
 from __future__ import annotations
@@ -32,9 +32,7 @@ def build(args):
         cfg["_no_save"] = True
         log_path = None
     else:
-        from cocbot.adb import Device
-        c = cfg["connection"]
-        device = Device(c["adb_path"], c["serial"], float(c.get("action_delay", 0.4)))
+        device = window_device(cfg)
         device.connect()
         tpl_dir = ROOT / "templates"
         log_path = ROOT / "loot_log.csv"
@@ -48,11 +46,17 @@ def build(args):
     return cfg, lock, events, tracker, bot
 
 
+def window_device(cfg: dict):
+    from cocbot.window import WindowDevice
+    c = cfg["connection"]
+    size = c.get("client_size")
+    return WindowDevice(c.get("window_title", "Clash of Clans"), float(c.get("action_delay", 0.4)),
+                        tuple(size) if size else None)
+
+
 def capture() -> None:
     import cv2
-    from cocbot.adb import Device
-    c = config.load()["connection"]
-    d = Device(c["adb_path"], c["serial"])
+    d = window_device(config.load())
     d.connect()
     out = ROOT / "screenshots"
     out.mkdir(exist_ok=True)
@@ -84,7 +88,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--sim", action="store_true", help="use the built-in simulator")
     ap.add_argument("--seed", type=int, default=None, help="simulator random seed")
-    ap.add_argument("--capture", action="store_true", help="save a BlueStacks screenshot")
+    ap.add_argument("--capture", action="store_true", help="save a screenshot of the game window")
     ap.add_argument("--headless", type=int, metavar="N", help="run N cycles without a window")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()

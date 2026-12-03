@@ -99,3 +99,17 @@ def test_digit_ocr_numbers(templates):
         import cv2
         cv2.putText(img, sim.fmt(n), (6, 40), sim.FONT, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
         assert vision.read_digits(img, templates) == n
+
+
+def test_client_to_screen_offsets_and_clamps():
+    from cocbot.winmath import client_to_screen
+    assert client_to_screen(100, 50, 300, 200, 1600, 900) == (400, 250)
+    assert client_to_screen(-5, 2000, 300, 200, 1600, 900) == (300, 1099)
+
+
+def test_to_absolute_covers_virtual_desktop():
+    from cocbot.winmath import to_absolute
+    assert to_absolute(0, 0, 0, 0, 1920, 1080) == (0, 0)
+    assert to_absolute(1919, 1079, 0, 0, 1920, 1080) == (65535, 65535)
+    # second monitor to the left of the main one: negative origin
+    assert to_absolute(-1920, 0, -1920, 0, 3840, 1080) == (0, 0)

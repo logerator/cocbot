@@ -1,6 +1,6 @@
 # cocbot
 
-A farming bot for Clash of Clans running in BlueStacks 5 on Windows, plus a
+A farming bot for Clash of Clans running in Google Play Games for PC on Windows, plus a
 built-in simulator so you can develop and test the whole thing without the game.
 
 > **Heads up:** automating Clash of Clans breaks Supercell's Terms of Service,
@@ -22,7 +22,7 @@ What it does:
 - **Switches armies and strategies.** Three presets ship in
   `config.yaml` (collector snipe, edge spread, one-side push). You can add your own.
 
-## Quick start: simulator (no BlueStacks needed)
+## Quick start: simulator (no game needed)
 
 ```bat
 py -3.12 -m venv .venv
@@ -40,31 +40,46 @@ much higher than real ones.
 `python main.py --sim --headless 5` runs 5 cycles with no window and prints stats.
 `python -m pytest tests` runs the unit tests.
 
-## Setup: BlueStacks 5
+## Setup: Google Play Games for PC
 
-1. **Python 3.10+** from python.org, then the `pip install` above.
-2. **BlueStacks:** go to Settings > Display and set **1600x900** landscape.
-   Then go to Settings > Advanced and turn on **Android Debug Bridge**, and note the
-   address (usually `127.0.0.1:5555`).
-3. **ADB:** BlueStacks ships `HD-Adb.exe` in its install folder. Put that path
-   (or Google platform-tools `adb.exe`) in `config.yaml` under `connection.adb_path`.
-4. **Tesseract** (only if you skip digit templates): install it from
+1. **Python 3.10+** from python.org, then the `pip install` above. Nothing
+   else is needed for the window control, which uses built-in Windows APIs.
+2. **Google Play Games:** install it from play.google.com/googleplaygames,
+   install Clash of Clans, and start the game. Run it **windowed, not full
+   screen**.
+3. **Window:** the bot finds the window whose title contains
+   `connection.window_title` ("Clash of Clans"). On start it resizes the window
+   so the game picture is exactly `client_size` (1600x900). If your screen is
+   smaller than that, set `client_size: [1280, 720]` (it has to stay 16:9).
+4. **Keep the window visible.** Screenshots are copied from the screen, so
+   the game can't be minimised or covered by another window. Clicks move your
+   real mouse, so the PC is busy while the bot runs.
+5. **Tesseract** (only if you skip digit templates): install it from
    github.com/UB-Mannheim/tesseract/wiki and set `connection.tesseract_cmd`.
-5. **Templates:** capture your own (see `templates/README.md`). The bot can't
+6. **Templates:** capture your own (see `templates/README.md`). The bot can't
    recognize anything until you do.
-6. **Coordinates:** run `python main.py --capture` on each screen, check the
+7. **Coordinates:** run `python main.py --capture` on each screen, check the
    points in `cocbot/coords.py` against the screenshot, and fix any that are off.
    You can also override them in `config.yaml` under `coords:`.
-7. **Quick Train:** in the game, save your armies as Quick Train Army 1/2/3 and
+8. **Quick Train:** in the game, save your armies as Quick Train Army 1/2/3 and
    match them to `quick_train_slot` in `config.yaml`. Fill in each army's
    troop bar slots, counts and real cost.
-8. `python main.py`
+9. `python main.py`
+
+**To stop:** press Stop, or just **move the mouse yourself**. The bot notices
+the cursor isn't where it left it and stops, which is easier than catching
+the Stop button while it's clicking.
+
+If clicks don't register, the game may be running as administrator. Start
+your terminal as administrator too, since Windows blocks input from a normal
+process into an elevated window.
 
 ### Things that are guesses and need your input
 
 | What | Where | Why |
 |---|---|---|
 | Every tap point and OCR region | `cocbot/coords.py` | Estimated for 1600x900 but never checked against a real screen |
+| Window title | `config.yaml` `window_title` | Check that it matches the title Google Play Games actually gives the game window |
 | Deployment edge lines | `coords.py` `EDGES` | Depend on zoom. Zoom fully out before starting |
 | Troop costs per army | `config.yaml` | Depend on your troop levels |
 | All templates | `templates/` | Have to come from your screenshots |
@@ -74,19 +89,35 @@ much higher than real ones.
 ## How it works
 
 ```
-main.py ── builds ──> Device (adb.py or sim.py)
+main.py ── builds ──> Device (window.py or sim.py)
                       Templates (vision.py)
                       LootTracker (loot.py)
                       Bot (bot.py) ─── runs in its own thread
                       Dashboard (dashboard.py) ─── Tk main thread
 ```
 
-### Device layer: `adb.py`, `sim.py`
-`Device` wraps the adb CLI: `exec-out screencap -p` returns a PNG that gets
-decoded straight into a numpy array (no file round trip), and
-`shell input tap/swipe` handles input. `SimDevice` has the same five methods,
-so everything above it can't tell the two apart. This is the seam that makes
-the bot testable.
+### Device layer: `window.py`, `sim.py`
+Google Play Games has no ADB, so `WindowDevice` works at the Windows level
+through `ctypes`:
+- **Find:** `EnumWindows` + `GetWindowTextW` find the game window by title.
+  `AdjustWindowRectEx` + `SetWindowPos` size it so the *client area* (the game
+  picture without the title bar) is exactly `client_size`.
+- **Capture:** `GetClientRect` + `ClientToScreen` locate the game picture on
+  screen. `BitBlt` copies it from the desktop DC into a bitmap, and `GetDIBits`
+  writes the pixels straight into a numpy array (BGRA → BGR). Copying from the
+  desktop rather than the window works for GPU-rendered games, which is why
+  the window has to be visible.
+- **Click:** game coordinates are client pixels, so the bot adds the client
+  origin, then converts to `SendInput`'s absolute 0..65535 units across the
+  whole virtual desktop (so multi-monitor setups with negative coordinates
+  work). The click is move → down → up, and a swipe is down, evenly spaced
+  moves, then up. Timing is fixed.
+- **DPI:** the process declares itself per-monitor DPI aware, so Windows
+  display scaling (125%, 150%) doesn't shift clicks.
+
+`SimDevice` has the same methods, so everything above it can't tell the two
+apart. This is the seam that makes the bot testable. The pure coordinate maths
+is in `winmath.py`, so it gets unit tested on any OS.
 
 ### Vision: `vision.py`
 - **Template matching:** `cv2.matchTemplate(TM_CCOEFF_NORMED)` gives a 0..1
@@ -156,7 +187,8 @@ new strategy, write a `plan_*` function in `attack.py` and register it in
 ```
 main.py              entry point and CLI flags
 config.yaml          settings and army presets
-cocbot/adb.py        BlueStacks over ADB
+cocbot/window.py     Google Play Games window capture and mouse input
+cocbot/winmath.py    window coordinate maths
 cocbot/sim.py        simulator and its templates
 cocbot/vision.py     template matching and OCR
 cocbot/coords.py     screen coordinates (guesses, check these)

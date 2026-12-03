@@ -1,6 +1,6 @@
-"""A simulated farming game for developing and testing the bot without BlueStacks.
+"""A simulated farming game for developing and testing the bot without the real game.
 
-`SimDevice` has the same interface as `adb.Device` (screenshot, tap, swipe,
+`SimDevice` has the same interface as `window.WindowDevice` (screenshot, tap, swipe,
 tap_many, resolution, connect), so the real bot code runs unchanged against
 it: same screen detection, same template matching, same digit OCR, same taps.
 It is a stand-in with simple shapes and text, not a copy of any real game's art.
