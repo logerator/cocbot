@@ -219,6 +219,18 @@ class WallUpgrader:
             log.exception("Could not save walls screenshot")
             return None
 
+    def _close_shop(self, thr: float) -> bool:
+        """Close the Shop if the game opened it, which it does when Confirm is pressed
+        without enough loot (it offers the rest for gems). Nothing in it is ever tapped
+        except its own X."""
+        if not find_one(self.d.screenshot(), self.t.get("shop_window", warn=False), thr):
+            return False
+        path = self._debug_shot("shop")
+        self.d.tap(*self.c.p("shop_close"), wait=1.0, allow=True)
+        self.note("Walls: the game opened the Shop after Confirm (not enough loot?). Closed it "
+                  f"and stopped walls for now (screenshot: {path})")
+        return True
+
     def _close_dialog(self) -> None:
         self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
 
@@ -299,6 +311,8 @@ class WallUpgrader:
                 break
             confirm = find_one_scaled(self.d.screenshot(), self.t.get("btn_confirm", warn=False), thr)
             self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.5)
+            if self._close_shop(thr):
+                break
             # The builder panel shifts the resource bars left, so reading storage
             # with it open reads the wrong spot. Close it first (verified open).
             if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):

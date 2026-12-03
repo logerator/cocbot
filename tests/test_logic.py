@@ -339,10 +339,12 @@ def test_find_one_scaled_finds_a_smaller_button():
 
 
 def _walls(templates, dev, notes):
+    from cocbot.bot import GuardedDevice
     from cocbot.walls import WallUpgrader
     cfg = load()
     cfg["walls"].update(enabled=True, keep_gold=0, keep_elixir=0, resource="both", max_per_cycle=2)
-    return WallUpgrader(dev, Coords(), templates, cfg, note=notes.append, wait=lambda s: None)
+    return WallUpgrader(GuardedDevice(dev, Coords()), Coords(), templates, cfg,
+                        note=notes.append, wait=lambda s: None)
 
 
 def test_walls_upgrade_when_the_selection_and_dialog_say_wall(templates):
@@ -414,3 +416,11 @@ def test_walls_only_start_upgrades_they_can_pay_for(templates):
     assert w._affordable(10_000, Loot(15_000, 0, 0), ["gold"])
     assert not w._affordable(10_000, Loot(14_999, 0, 0), ["gold"])
     assert w._affordable(10_000, Loot(0, 20_000, 0), ["gold", "elixir"])
+
+
+def test_walls_close_the_shop_if_confirm_opens_it(templates):
+    """Confirming without enough loot opens the Shop: close it with its X, buy nothing."""
+    dev, notes = sim.SimDevice(seed=1), []
+    dev.storage["gold"] = dev.storage["elixir"] = 100_000  # less than a sim wall costs
+    assert _walls(templates, dev, notes).run() == 0
+    assert dev.state == "home" and any("opened the Shop" in m for m in notes)
