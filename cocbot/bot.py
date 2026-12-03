@@ -454,7 +454,9 @@ class Bot:
                 log.info("Back on the village instead of scouting; pressing Battle again")
                 return None
             self.wait(1.0)
-        return None
+        # Not the village, not scouting: don't press Battle here (its spot is End Battle
+        # on the scouting screen, which sent the bot home in a loop). Stop and show it.
+        raise self.stuck("Pressed Find a Match but the scouting screen never appeared.")
 
     def find_target(self, army: config.Army):
         """Open matchmaking and press Next until a base passes `evaluate`."""
