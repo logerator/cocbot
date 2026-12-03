@@ -378,13 +378,12 @@ class WindowDevice:
     def _click(self, x: float, y: float) -> None:
         self._check_user_mouse()
         sx, sy = self.to_screen(x, y)
-        # Play Games turns the mouse into a touch. A press that is too short, or that
-        # lands the instant the cursor jumps, sometimes doesn't register (a missed
-        # "Okay"), so let the move settle and hold the button a little.
+        # Keep this timing. A longer settle/hold (50/80 ms) was tried and Play Games
+        # then ignored taps on dialogs and menus (Okay, the Wall row, Battle).
         self._send(MOUSEEVENTF_MOVE, sx, sy)
-        time.sleep(0.05)
+        time.sleep(0.02)
         self._send(MOUSEEVENTF_LEFTDOWN, sx, sy)
-        time.sleep(0.08)
+        time.sleep(0.04)
         self._send(MOUSEEVENTF_LEFTUP, sx, sy)
         self._last_cursor = self._cursor()
 

@@ -252,6 +252,7 @@ class Bot:
                 return
             okay = find_one(img, self.t.get("btn_okay", warn=False), self.thr())
             if okay:
+                self.emit("log", f"Pressing Okay (try {attempt + 1})")
                 self.d.tap(*okay, wait=1.5)
             elif blind_okays < 3 and attempt % 2 == 0:
                 blind_okays += 1
