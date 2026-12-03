@@ -129,6 +129,9 @@ class Bot:
         self.events = events
         self.stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._wall_next = "gold"   # walls.resource: alternate
+        self._no_wall_rows = 0     # wall passes in a row whose builder menu had no Wall row
+        self._attacks: dict[str, int] = {}  # army name -> attacks so far (side: rotate)
         w, h = device.resolution()
         self.c = Coords(w, h, cfg.get("coords"))
         self.d = GuardedDevice(device, self.c)
@@ -415,12 +418,20 @@ class Bot:
         if not s["walls"].get("enabled"):
             return
         self.emit("status", "Checking walls")
-        n = WallUpgrader(self.d, self.c, self.t, s,
-                         note=lambda m: self.emit("log", m), wait=self.wait).run(
-            on_upgrade=self.tracker.record_wall, stop=self.stop)
+        w = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
+                         wait=self.wait, next_resource=self._wall_next)
+        n = w.run(on_upgrade=self.tracker.record_wall, stop=self.stop)
+        self._wall_next = w.next_resource
         if n:
             self.emit("log", f"Upgraded {n} wall(s)")
+        self._no_wall_rows = self._no_wall_rows + 1 if w.no_wall_row else 0
         self.go_home()
+        if self._no_wall_rows >= 2 and s["walls"].get("stop_when_done", True):
+            # The builder menu only lists what can still be upgraded: no Wall row twice in a
+            # row means every wall is maxed for this Town Hall, so there's nothing to farm for.
+            self.emit("log", "No walls left to upgrade (no Wall row in the builder menu "
+                             "twice in a row), so the bot stops.")
+            raise BotStopped()
 
     def _open_scouting(self):
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
@@ -517,8 +528,13 @@ class Bot:
 
     def fight(self, army: config.Army, base) -> None:
         b = self.settings()["battle"]
-        steps = attack.plan_attack(army, self.c)
-        self.emit("status", f"Attacking ({army.strategy})")
+        n = self._attacks.get(army.name, 0)
+        self._attacks[army.name] = n + 1
+        side = attack.side_for(army, n)
+        steps = attack.plan_attack(army, self.c, n, hero_ability_after=b.get("hero_ability_after", 1.0))
+        self.emit("status", f"Attacking ({army.strategy}"
+                            + (f", from {side.replace('_', ' ')})" if army.strategy == "one_side"
+                               else ")"))
         attack.execute(self.d, self.c, steps, self.stop)
 
         reason = self.watch_battle(b)

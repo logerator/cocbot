@@ -160,8 +160,8 @@ menus.
   loot minimum (gold, elixir, dark). The reason for each skip shows on the dashboard.
 - Strategies turn the army into a list of `DropStep(slot, [(point, count)], pause)`:
   - `edge_spread` spreads every troop evenly around all four edges.
-  - `one_side` drops tanks, then support, then damage on the army's `side`
-    (default `bottom_left`), then cleanup on the other edges.
+  - `one_side` drops tanks, siege, support, damage and heroes on the army's `side`
+    (default `bottom_left`, or `rotate`), then cleanup on the other edges, then spells.
 
   Planning and execution are separate, so strategies can be unit tested without a device.
 
@@ -182,17 +182,48 @@ upgrade), because it's an investment, not a loss.
 ## Adding an army
 
 ```yaml
-- name: Dragon spam
+- name: Dragon push
   quick_train_slot: 3
   strategy: one_side
-  side: top_right
-  troops:
-    - {slot: 0, count: 10, role: main}
-    - {slot: 1, count: 4, role: support}
+  side: rotate                 # a different edge each attack (or a fixed edge)
+  troops:                      # slot = position in the battle bar, 0 = leftmost
+    - {slot: 0, count: 12, role: main}     # balloons
+    - {slot: 1, count: 12, role: main}     # dragons
+    - {slot: 2, count: 1, role: siege}
+    - {slot: 3, count: 1, role: hero}      # king
+    - {slot: 4, count: 1, role: hero}      # queen
+    - {slot: 5, count: 1, role: hero}      # warden
+    - {slot: 6, count: 1, role: hero}      # champion
+    - {slot: 7, count: 4, role: spell}     # rage
+    - {slot: 8, count: 3, role: spell}     # freeze
 ```
-Roles control drop order: `tank` → `support` → `main` → `cleanup`. To add a
-new strategy, write a `plan_*` function in `attack.py` and register it in
+Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero` →
+`cleanup` → `spell`.
+- **Heroes** each drop where the troops go in. About a second later the bot taps
+  their card again, which fires the ability right away (`battle.hero_ability_after`,
+  default 1.0 s).
+- **Spells** are cast a few seconds after the troops (`delay`, default 4 s per spell
+  type), a little way into the base from the attacked edge (`depth`: 0 is the edge,
+  1 is the centre). The first spell type lands at 0.3, and each later type lands
+  0.15 deeper, so the order you list them in matters. Override per spell like this:
+  `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't read
+  the base, so spells go where the troops walk in.
+- **`side: rotate`** (one_side) attacks from bottom left, top left, top right, then
+  bottom right, then starts over.
+
+To add a new strategy, write a `plan_*` function in `attack.py` and register it in
 `STRATEGIES` and `config.VALID_STRATEGIES`.
+
+## Walls
+
+```yaml
+walls:
+  resource: alternate   # gold | elixir | both (gold first) | alternate (gold, elixir, gold...)
+  stop_when_done: true  # stop the bot once no Wall row shows in the builder menu twice in a row
+```
+`alternate` and `both` skip a resource the wall's price would push below its
+`keep_` amount. The builder menu only lists things that can still be upgraded,
+so if there's no Wall row twice in a row, every wall is maxed for this Town Hall.
 
 ## Files
 
