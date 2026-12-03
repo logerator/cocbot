@@ -357,3 +357,11 @@ def test_go_home_closes_an_upgrade_dialog_without_confirming(templates):
     dev.state, dev.pending = "other_confirm", "gold"
     _bot(templates, dev).go_home()
     assert dev.state == "home" and dev.wrong_upgrades == 0
+
+
+def test_cycle_stops_when_a_window_covers_the_game(templates):
+    dev = sim.SimDevice(seed=1)
+    dev.covering_window = lambda: "cocbot"
+    with pytest.raises(RuntimeError, match="cocbot"):
+        _bot(templates, dev).cycle()
+    assert dev.taps == 0

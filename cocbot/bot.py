@@ -273,12 +273,16 @@ class Bot:
                 self.d.tap(*okay, wait=1.5)
             elif blind_okays < 3 and attempt % 2 == 0:
                 blind_okays += 1
+                self.emit("log", f"Pressing Okay at its usual spot (try {attempt + 1})")
                 self.d.tap(*self.c.p("end_battle_confirm"), wait=1.5)
             elif name in ("scout", "battle") and attempt in (3, 7):
+                self.emit("log", "No dialog yet, pressing End Battle again")
                 press_end(img)  # no dialog after a while: the first press didn't register
             else:
                 self.wait(1.0)
-        self.emit("log", "Pressed Surrender/Okay but the battle didn't end")
+        self.check_uncovered()
+        raise self.stuck("Pressed End Battle and Okay several times but the battle didn't end.",
+                         img)
 
     def zoom_out(self) -> None:
         """Zoom fully out so the deployment edges in coords.py sit on the grass."""
@@ -450,7 +454,17 @@ class Bot:
         self.emit("log", f"Won {won.gold:,}g {won.elixir:,}e {won.dark:,}d")
         self.tap_tpl("btn_return_home", "return_home", img, wait=2)
 
+    def check_uncovered(self) -> None:
+        """Stop if another window lies over the game: it would hide buttons and eat clicks."""
+        cover = getattr(self.d, "covering_window", None)
+        title = cover() if cover else None
+        if title:
+            raise RuntimeError(f"The window '{title}' is covering part of the game, so the bot "
+                               "can't see or click everything there. Move it off the game "
+                               "window (put the cocbot dashboard beside it) and press Start.")
+
     def cycle(self) -> None:
+        self.check_uncovered()
         self.go_home()
         army = config.active_army(self.settings())
         self.train(army)
