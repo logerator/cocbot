@@ -54,6 +54,7 @@ still get counted.
 | `builder_wall_entry.png` | the "Wall" row in the Buildings & Heroes list (under Other upgrades; you may need to scroll) |
 | `btn_upgrade_gold.png` | the hammer and the word "Upgrade" on the gold upgrade button shown after a wall is selected. Leave out the price, since it changes with wall level |
 | `btn_upgrade_elixir.png` | the upgrade-with-elixir button |
+| `btn_confirm.png` | (optional) the Confirm button in the Upgrade Wall dialog. Without it the bot taps `coords.upgrade_confirm` |
 
 ## Optional: digit OCR (recommended)
 
