@@ -39,8 +39,13 @@ def evaluate(base: BaseInfo, s: dict) -> Verdict:
 
 def read_base(screen: np.ndarray, coords: Coords, templates: Templates,
               tesseract_cmd: str | None = None) -> BaseInfo:
-    """Read the available loot shown while scouting."""
+    """Read the available loot shown while scouting.
+
+    Uses scout_digit_* (cut from real scouting screens, shipped in templates/) before
+    any general digit_* set or Tesseract, which misread these small, often grey numbers.
+    """
     def num(region: str) -> int:
-        return read_number(screen, coords.r(region), tesseract_cmd, templates) or 0
+        return read_number(screen, coords.r(region), tesseract_cmd, templates,
+                           prefixes=("scout_digit", "digit")) or 0
 
     return BaseInfo(num("scout_gold"), num("scout_elixir"), num("scout_dark"))

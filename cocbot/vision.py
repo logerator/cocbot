@@ -112,7 +112,8 @@ def _gray(img: np.ndarray) -> np.ndarray:
 
 
 def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.75,
-                scales=(1.0, 0.9, 1.1, 0.8, 1.25, 1.5, 1.75, 2.0)) -> int | None:
+                scales=(1.0, 0.9, 1.1, 0.8, 1.25, 1.5, 1.75, 2.0),
+                prefix: str = "digit") -> int | None:
     """Template-matching OCR: find every digit_0..digit_9 match, sort left to right.
 
     Faster and more predictable than Tesseract on a fixed game font, but it
@@ -127,7 +128,7 @@ def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.75
     for s in scales:
         g = gray if s == 1.0 else cv2.resize(gray, None, fx=1 / s, fy=1 / s,
                                              interpolation=cv2.INTER_AREA)
-        got = _read_digits_once(g, templates, threshold)
+        got = _read_digits_once(g, templates, threshold, prefix)
         if got and (best is None or got[1] > best[1]):
             best = got
         if best and s == 1.0 and best[1] > 0.9:
@@ -135,11 +136,12 @@ def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.75
     return best[0] if best else None
 
 
-def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float):
+def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float,
+                      prefix: str = "digit"):
     hits: list[tuple[int, int, float, str]] = []
     widths = []
     for d in "0123456789":
-        tpls = [_gray(t) for t in templates.get(f"digit_{d}")]
+        tpls = [_gray(t) for t in templates.get(f"{prefix}_{d}")]
         widths += [t.shape[1] for t in tpls]
         for x, y, s in find_all(gray, tpls, threshold, min_dist=3):
             hits.append((x, y, s, d))
@@ -157,19 +159,22 @@ def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float
     return int("".join(h[3] for h in kept)), sum(h[2] for h in kept) / len(kept)
 
 
-def has_digit_templates(templates: "Templates") -> bool:
-    return all(templates.has(f"digit_{d}") for d in "0123456789")
+def has_digit_templates(templates: "Templates", prefix: str = "digit") -> bool:
+    return all(templates.has(f"{prefix}_{d}") for d in "0123456789")
 
 
 def read_number(screen: np.ndarray, region: tuple[int, int, int, int],
                 tesseract_cmd: str | None = None,
-                templates: "Templates | None" = None) -> int | None:
+                templates: "Templates | None" = None,
+                prefixes: tuple[str, ...] = ("digit",)) -> int | None:
     """Read a number such as '1 234 567' from a screen region. None if unreadable.
 
-    Uses digit templates when all ten exist, otherwise Tesseract.
+    Uses the first set of digit templates (prefix_0 .. prefix_9) that is complete,
+    otherwise Tesseract.
     """
-    if templates is not None and has_digit_templates(templates):
-        return read_digits(crop(screen, region), templates)
+    for prefix in prefixes if templates is not None else ():
+        if has_digit_templates(templates, prefix):
+            return read_digits(crop(screen, region), templates, prefix=prefix)
     if pytesseract is None:
         raise RuntimeError("pytesseract is not installed (pip install pytesseract)")
     if tesseract_cmd:
