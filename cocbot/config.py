@@ -39,6 +39,8 @@ class Army:
     spell_depth: tuple[float, float] = (0.60, 0.75)
     # one_side heroes: gap between their spots, as a share of the edge (random in range)
     hero_spacing: tuple[float, float] = (0.05, 0.10)
+    # spells: how much deeper each later spell type lands than the one before (random)
+    spell_depth_step: tuple[float, float] = (0.12, 0.18)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Army":
@@ -57,6 +59,7 @@ class Army:
             spacing=range_setting(d, "spacing", (0.02, 0.05)),
             spell_depth=range_setting(d, "spell_depth", (0.60, 0.75)),
             hero_spacing=range_setting(d, "hero_spacing", (0.05, 0.10)),
+            spell_depth_step=range_setting(d, "spell_depth_step", (0.12, 0.18)),
         )
 
 
