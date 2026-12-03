@@ -154,6 +154,8 @@ class SimDevice:
         self.result = {"gold": 0, "elixir": 0, "dark": 0}
         self.bases_seen = 0
         self.taps = 0
+        self.zooms = 0
+        self.missed_okays = 0     # tests: how many Okay taps to ignore (dialog still popping in)
 
     # -- device interface ---------------------------------------------------------
     def connect(self) -> None:
@@ -178,6 +180,9 @@ class SimDevice:
 
     def swipe(self, *args, **kwargs) -> None:
         pass
+
+    def zoom_out(self, ticks: int = 10, with_ctrl: bool = False) -> None:
+        self.zooms += 1  # the sim has a single fixed zoom
 
     # -- game logic -------------------------------------------------------------------
     def _hit(self, x: int, y: int) -> str | None:
@@ -273,7 +278,9 @@ class SimDevice:
                         self.state = "battle"
                         self.battle_start = time.monotonic()
         elif s == "end_confirm":
-            if hit == "btn_okay":
+            if hit == "btn_okay" and self.missed_okays > 0:
+                self.missed_okays -= 1
+            elif hit == "btn_okay":
                 self._finish_battle()
         elif s == "shop":
             if hit == "shop_x":

@@ -233,12 +233,37 @@ class Bot:
         game hasn't moved on to the results or home screen by itself.
         """
         img = self.d.screenshot() if img is None else img
-        hit = (find_one(img, self.t.get("btn_surrender", warn=False), self.thr())
-               or find_one(img, self.t.get("btn_end_battle"), self.thr()))
-        self.d.tap(*(hit or self.c.p("end_battle")), wait=1.2)
-        name, img = self.screen()
-        if name not in ("home", "results", "multiplayer"):
-            self.tap_tpl("btn_okay", "end_battle_confirm", img, wait=2)
+
+        def press_end(shot) -> None:
+            hit = (find_one(shot, self.t.get("btn_surrender", warn=False), self.thr())
+                   or find_one(shot, self.t.get("btn_end_battle"), self.thr()))
+            self.d.tap(*(hit or self.c.p("end_battle")), wait=1.2)
+
+        press_end(img)
+        # A tap can land while the dialog is still popping in and get ignored, so
+        # keep checking until the battle is really over instead of tapping once.
+        for attempt in range(8):
+            name, img = self.screen()
+            if name in ("home", "results", "multiplayer"):
+                return
+            okay = find_one(img, self.t.get("btn_okay", warn=False), self.thr())
+            if okay:
+                self.d.tap(*okay, wait=1.5)
+            elif not self.t.has("btn_okay") and name == "battle":
+                self.d.tap(*self.c.p("end_battle_confirm"), wait=1.5)
+            elif name in ("scout", "battle") and attempt in (2, 5):
+                press_end(img)  # no dialog after a while: the first press didn't register
+            else:
+                self.wait(1.0)
+        self.emit("log", "Pressed Surrender/Okay but the battle didn't end")
+
+    def zoom_out(self) -> None:
+        """Zoom fully out so the deployment edges in coords.py sit on the grass."""
+        b = self.settings()["battle"]
+        if not b.get("zoom_out", True) or not hasattr(self.d, "zoom_out"):
+            return
+        self.d.zoom_out(int(b.get("zoom_ticks", 10)),
+                        bool(self.cfg["connection"].get("zoom_with_ctrl", False)))
 
     # -- the cycle -----------------------------------------------------------------
     def go_home(self) -> None:
@@ -298,8 +323,9 @@ class Bot:
         if not s["walls"].get("enabled"):
             return
         self.emit("status", "Checking walls")
-        n = WallUpgrader(self.d, self.c, self.t, s).run(on_upgrade=self.tracker.record_wall,
-                                                      stop=self.stop)
+        n = WallUpgrader(self.d, self.c, self.t, s,
+                         note=lambda m: self.emit("log", m)).run(
+            on_upgrade=self.tracker.record_wall, stop=self.stop)
         if n:
             self.emit("log", f"Upgraded {n} wall(s)")
         self.go_home()
@@ -328,6 +354,7 @@ class Bot:
 
         for skip in range(int(s.get("max_skips", 60)) + 1):
             self.wait(1.5)  # let clouds clear and numbers settle
+            self.zoom_out()  # collector positions and drop edges both assume full zoom-out
             img = self.d.screenshot()
             base = read_base(img, self.c, self.t, self.thr(),
                              self.cfg["connection"].get("tesseract_cmd"))

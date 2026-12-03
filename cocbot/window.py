@@ -50,6 +50,8 @@ except (OSError, AttributeError):
 INPUT_MOUSE = 0
 MOUSEEVENTF_MOVE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0001, 0x0002, 0x0004
 MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_VIRTUALDESK = 0x8000, 0x4000
+MOUSEEVENTF_WHEEL, WHEEL_DELTA = 0x0800, 120
+VK_CONTROL, KEYEVENTF_KEYUP = 0x11, 0x0002
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
 SRCCOPY, CAPTUREBLT, DIB_RGB_COLORS = 0x00CC0020, 0x40000000, 0
 SW_RESTORE, SWP_NOMOVE, SWP_NOZORDER = 9, 0x0002, 0x0004
@@ -111,6 +113,7 @@ _sig(user32, "ReleaseDC", INT, wintypes.HWND, wintypes.HDC)
 _sig(user32, "SendInput", UINT, UINT, ctypes.POINTER(INPUT), INT)
 _sig(user32, "GetCursorPos", BOOL, ctypes.POINTER(wintypes.POINT))
 _sig(user32, "GetSystemMetrics", INT, INT)
+_sig(user32, "keybd_event", None, wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t)
 _sig(gdi32, "CreateCompatibleDC", wintypes.HDC, wintypes.HDC)
 _sig(gdi32, "CreateCompatibleBitmap", wintypes.HBITMAP, wintypes.HDC, INT, INT)
 _sig(gdi32, "SelectObject", wintypes.HGDIOBJ, wintypes.HDC, wintypes.HGDIOBJ)
@@ -342,11 +345,11 @@ class WindowDevice:
             x, y = x * w / self.game_size[0], y * h / self.game_size[1]
         return client_to_screen(x, y, left, top, w, h)
 
-    def _send(self, flags: int, sx: int, sy: int) -> None:
+    def _send(self, flags: int, sx: int, sy: int, data: int = 0) -> None:
         nx, ny = to_absolute(sx, sy, *virtual_screen())
         inp = INPUT(type=INPUT_MOUSE)
-        inp.mi = MOUSEINPUT(nx, ny, 0, flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                            0, None)
+        inp.mi = MOUSEINPUT(nx, ny, data & 0xFFFFFFFF,
+                            flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, 0, None)
         if user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) != 1:
             raise WindowError(f"SendInput failed (error {ctypes.get_last_error()}). "
                               "If the game runs as admin, run the bot as admin too.")
@@ -375,10 +378,13 @@ class WindowDevice:
     def _click(self, x: float, y: float) -> None:
         self._check_user_mouse()
         sx, sy = self.to_screen(x, y)
+        # Play Games turns the mouse into a touch. A press that is too short, or that
+        # lands the instant the cursor jumps, sometimes doesn't register (a missed
+        # "Okay"), so let the move settle and hold the button a little.
         self._send(MOUSEEVENTF_MOVE, sx, sy)
-        time.sleep(0.02)
+        time.sleep(0.05)
         self._send(MOUSEEVENTF_LEFTDOWN, sx, sy)
-        time.sleep(0.04)
+        time.sleep(0.08)
         self._send(MOUSEEVENTF_LEFTUP, sx, sy)
         self._last_cursor = self._cursor()
 
@@ -410,6 +416,30 @@ class WindowDevice:
         self._send(MOUSEEVENTF_LEFTUP, *b)
         self._last_cursor = self._cursor()
         time.sleep(self.action_delay if wait is None else wait)
+
+
+    def zoom_out(self, ticks: int = 10, with_ctrl: bool = False) -> None:
+        """Scroll the mouse wheel down over the middle of the game, which zooms out.
+
+        Set connection.zoom_with_ctrl if your Play Games only zooms with Ctrl+wheel.
+        """
+        self.focus()
+        self._check_user_mouse()
+        w, h = self.game_size or self.actual_size()
+        sx, sy = self.to_screen(w / 2, h / 2)
+        self._send(MOUSEEVENTF_MOVE, sx, sy)
+        time.sleep(0.05)
+        if with_ctrl:
+            user32.keybd_event(VK_CONTROL, 0, 0, 0)
+        try:
+            for _ in range(ticks):
+                self._send(MOUSEEVENTF_WHEEL, sx, sy, -WHEEL_DELTA)
+                time.sleep(0.05)
+        finally:
+            if with_ctrl:
+                user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+        self._last_cursor = self._cursor()
+        time.sleep(0.8)  # let the camera settle before reading the base
 
 
 def virtual_screen() -> tuple[int, int, int, int]:

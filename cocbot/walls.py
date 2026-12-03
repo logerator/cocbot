@@ -23,11 +23,18 @@ def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
 
 
 class WallUpgrader:
-    def __init__(self, device, coords: Coords, templates: Templates, cfg: dict):
+    def __init__(self, device, coords: Coords, templates: Templates, cfg: dict, note=None):
         self.d = device
         self.c = coords
         self.t = templates
         self.cfg = cfg
+        self._note = note
+
+    def note(self, msg: str) -> None:
+        """Tell the dashboard (and the log) why walls stopped."""
+        log.info(msg)
+        if self._note:
+            self._note(msg)
 
     def _storage(self) -> Loot:
         img = self.d.screenshot()
@@ -43,7 +50,7 @@ class WallUpgrader:
         """
         self.d.tap(*self.c.p("builder_button"), wait=0.8)
         if not find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
-            log.info("Builder menu didn't open (or builder_window.png is missing)")
+            self.note("Walls: builder menu didn't open (or builder_window.png is missing)")
             return False
         for _ in range(4):
             hit = find_one(self.d.screenshot(), self.t.get("builder_wall_entry"), thr)
@@ -58,6 +65,18 @@ class WallUpgrader:
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
         return False
 
+    def _find_upgrade(self, use: list[str], thr: float):
+        """Where the Upgrade button is, and the template that found it (None = fixed point)."""
+        screen = self.d.screenshot()
+        for res in use:
+            tpl = self.t.get(f"btn_upgrade_{res}")
+            hit = find_one(screen, tpl, thr)
+            if hit:
+                return hit, tpl
+        if not any(self.t.has(f"btn_upgrade_{r}") for r in use):
+            return self.c.p("upgrade_button"), None  # no templates yet: the usual spot
+        return None, None
+
     def run(self, on_upgrade=None, stop=None) -> int:
         """Upgrade walls until storages drop to the keep thresholds. Returns count."""
         w = self.cfg["walls"]
@@ -71,25 +90,22 @@ class WallUpgrader:
             if not use:
                 break
             if not self._open_wall(thr):
-                log.info("No wall found in builder menu (all builders busy or walls maxed?)")
+                self.note("Walls: no Wall row found in the builder menu")
                 break
-            screen = self.d.screenshot()
-            btn = None
-            for res in use:
-                btn = find_one(screen, self.t.get(f"btn_upgrade_{res}"), thr)
-                if btn:
-                    break
-            if btn is None and not any(self.t.has(f"btn_upgrade_{r}") for r in use):
-                btn = self.c.p("upgrade_button")  # no templates yet: the usual spot
+            btn, tpl = self._find_upgrade(use, thr)
             if not btn:
-                log.info("No affordable wall upgrade button found")
+                names = ", ".join(f"btn_upgrade_{r}.png" for r in use)
+                self.note(f"Walls: a wall is selected but {names} didn't match the Upgrade "
+                          "button. Re-crop it from a capture (hammer + 'Upgrade', no price).")
                 break  # the wall just stays selected; go_home doesn't mind
-            self.d.tap(*btn, wait=0.8)
-            self.d.tap(*self.c.p("upgrade_confirm"), wait=1.0)
+            self.d.tap(*btn, wait=1.0)
+            if tpl and find_one(self.d.screenshot(), tpl, thr):
+                self.d.tap(*btn, wait=1.0)  # the dialog didn't open: that tap was missed
+            self.d.tap(*self.c.p("upgrade_confirm"), wait=1.5)
             after = self._storage()
             cost = before - after
             if cost.gold <= 0 and cost.elixir <= 0:
-                log.info("Wall upgrade did not go through (storage unchanged)")
+                self.note("Walls: pressed Upgrade and Confirm but storage didn't drop")
                 break
             done += 1
             if on_upgrade:
