@@ -36,7 +36,7 @@ RED_PRICE_SHARE = 0.1  # measured: red price ~0.24 of the area, white price 0
 def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
     """Which resources are above their keep-threshold and allowed by config."""
     allowed = {"gold": ["gold"], "elixir": ["elixir"]}.get(w.get("resource", "both"),
-                                                          ["gold", "elixir"])
+                                                          ["gold", "elixir"])  # both, alternate
     out = []
     if "gold" in allowed and gold > w.get("keep_gold", 0):
         out.append("gold")
@@ -47,7 +47,10 @@ def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
 
 class WallUpgrader:
     def __init__(self, device, coords: Coords, templates: Templates, cfg: dict, note=None,
-                 wait=None):
+                 wait=None, next_resource: str = "gold"):
+        self.next_resource = next_resource  # resource: alternate. The bot keeps it between passes
+        self.no_wall_row = False  # the builder menu opened but had no Wall row at all
+        self.row_price = None     # price on the Wall row just tapped (None = unreadable)
         self.d = device
         self.c = coords
         self.t = templates
@@ -119,6 +122,7 @@ class WallUpgrader:
                               "spend above the keep amounts")
                     self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
                     return None
+                self.row_price = price
                 self.d.tap(*hit, wait=0.8)
                 if self._wall_selected(thr):
                     return True
@@ -134,6 +138,7 @@ class WallUpgrader:
             self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
         if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
+        self.no_wall_row = True
         self.note("Walls: no Wall row found in the builder menu")
         return None
 
@@ -300,6 +305,19 @@ class WallUpgrader:
     def _close_dialog(self) -> None:
         self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
 
+    def _pick(self, use: list[str], have: Loot) -> str | None:
+        """Which resource to pay with: the one whose turn it is (resource: alternate), else
+        gold first, skipping one the row's price would take below its keep amount."""
+        w = self.cfg["walls"]
+        order = ["gold", "elixir"]
+        if w.get("resource") == "alternate" and self.next_resource == "elixir":
+            order.reverse()
+        for r in order:
+            if r in use and (self.row_price is None
+                             or getattr(have, r) - self.row_price >= w.get(f"keep_{r}", 0)):
+                return r
+        return None
+
     def _find_upgrade(self, use: list[str], thr: float, timeout: float = 5.0):
         """Where the Upgrade button is, and the template that found it (None = fixed point).
 
@@ -317,9 +335,9 @@ class WallUpgrader:
                 hits = self._all_scaled(screen, hammer, thr)
                 if hits:
                     # A wall that takes gold or elixir shows two Upgrade buttons, gold
-                    # first; take the elixir one only when elixir is all there is to spend.
+                    # first (a low wall takes gold only and shows one).
                     hits.sort()
-                    return (hits[-1] if use == ["elixir"] else hits[0]), hammer
+                    return (hits[-1] if use[0] == "elixir" else hits[0]), hammer
             for res in use:
                 tpl = self.t.get(f"btn_upgrade_{res}", warn=False)
                 hit = find_one_scaled(screen, tpl, thr) if tpl else None
@@ -331,14 +349,20 @@ class WallUpgrader:
 
     @staticmethod
     def _all_scaled(screen, templates, thr):
-        """find_all at the first of BUTTON_SCALES that finds anything."""
+        """find_all at the one of BUTTON_SCALES that matches best.
+
+        Taking the first scale with any hit missed the gold Upgrade button on a high
+        wall: at 0.975 only the elixir one passed (0.82 vs 0.80), at 1.0 both do (0.92,
+        0.95), so the bot always paid with elixir.
+        """
         import cv2
+        best = []
         for s in BUTTON_SCALES:
             tpls = templates if s == 1.0 else [cv2.resize(t, None, fx=s, fy=s) for t in templates]
             hits = find_all(screen, tpls, thr, min_dist=60)
-            if hits:
-                return [(x, y) for x, y, _ in hits]
-        return []
+            if hits and (not best or max(h[2] for h in hits) > max(h[2] for h in best)):
+                best = hits
+        return [(x, y) for x, y, _ in best]
 
     def run(self, on_upgrade=None, stop=None) -> int:
         """Upgrade walls until storages drop to the keep thresholds. Returns count."""
@@ -354,7 +378,12 @@ class WallUpgrader:
                 break
             if not self._open_wall(thr, before, use):
                 break
-            btn, tpl = self._find_upgrade(use, thr)
+            pay = self._pick(use, before)
+            if pay is None:
+                self.note(f"Walls: the next wall costs {self.row_price:,}, more than there is "
+                          "to spend above the keep amounts")
+                break
+            btn, tpl = self._find_upgrade([pay] + [r for r in use if r != pay], thr)
             if not btn:
                 path = self._debug_shot("no_upgrade")
                 self.note("Walls: a wall is selected but its Upgrade button wasn't found "
@@ -409,6 +438,8 @@ class WallUpgrader:
                           f"(screenshot: {path})")
                 break
             done += 1
+            # Paid with gold -> elixir next time (resource: alternate), and the other way round.
+            self.next_resource = "gold" if cost.elixir > cost.gold else "elixir"
             if on_upgrade:
                 on_upgrade(Loot(max(cost.gold, 0), max(cost.elixir, 0), 0))
         self._close_builder(thr)

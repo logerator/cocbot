@@ -506,3 +506,90 @@ def test_scouting_numbers_from_real_screens(path):
     expect = int(path.stem.rsplit("_", 1)[1])
     assert read_number(img, (0, 0, img.shape[1], img.shape[0]), templates=t,
                        prefixes=("scout_digit",)) == expect
+
+
+def test_both_wall_upgrade_buttons_are_found_on_a_high_wall():
+    """logan's TH15 wall: gold and elixir Upgrade, plus the blue Wall Ring one (never tapped)."""
+    import cv2
+    from cocbot.walls import WallUpgrader
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "wall_buttons_gold_elixir_ring.png"))
+    hammer = vision.Templates(Path(__file__).parent.parent / "templates").get("btn_upgrade_hammer")
+    hits = sorted(WallUpgrader._all_scaled(img, hammer, 0.8))
+    assert len(hits) == 2
+    assert abs(hits[0][0] - 78) < 15 and abs(hits[1][0] - 206) < 15  # not the ring at ~333
+
+
+def test_walls_alternate_gold_and_elixir(templates):
+    from cocbot.walls import WallUpgrader
+    cfg = load()
+    cfg["walls"].update(resource="alternate", keep_gold=0, keep_elixir=0)
+    w = WallUpgrader(sim.SimDevice(seed=1), Coords(), templates, cfg)
+    have = Loot(5_000_000, 5_000_000, 0)
+    w.row_price = 1_000_000
+    assert w._pick(["gold", "elixir"], have) == "gold"
+    w.next_resource = "elixir"
+    assert w._pick(["gold", "elixir"], have) == "elixir"
+    assert w._pick(["gold", "elixir"], Loot(5_000_000, 500_000, 0)) == "gold"  # can't: other one
+    cfg["walls"]["resource"] = "both"
+    assert w._pick(["gold", "elixir"], have) == "gold"
+    assert w._pick(["gold", "elixir"], Loot(500_000, 0, 0)) is None
+
+
+def test_one_side_rotate_attacks_from_a_new_side_each_time():
+    army = Army("a", 1, "one_side", side="rotate", troops=[TroopDrop(0, 10, "tank")])
+    sides = [attack.side_for(army, n) for n in range(5)]
+    assert len(set(sides[:4])) == 4 and sides[4] == sides[0]
+    assert attack.plan_attack(army, Coords(), 0) != attack.plan_attack(army, Coords(), 1)
+    assert attack.side_for(Army("b", 1, "one_side", side="top_left"), 3) == "top_left"
+
+
+def test_heroes_fire_their_ability_and_spells_land_inside_the_base():
+    c = Coords()
+    cx, cy = c.centre()
+    for strat in attack.STRATEGIES:
+        army = Army("a", 1, strat, troops=[
+            TroopDrop(0, 12, "main"), TroopDrop(3, 1, "hero"), TroopDrop(4, 1, "hero"),
+            TroopDrop(7, 4, "spell"), TroopDrop(8, 3, "spell"), TroopDrop(2, 1, "siege")])
+        steps = attack.plan_attack(army, c, hero_ability_after=1.0)
+        heroes = [s for s in steps if s.slot in (3, 4)]
+        assert all(s.ability_after == 1.0 for s in heroes)
+        assert [s.slot for s in steps[-2:]] == [7, 8]          # spells last
+        for s in steps[-2:]:
+            assert s.pause_before > 0 and sum(n for _, n in s.drops) == (4 if s.slot == 7 else 3)
+            for (x, y), _ in s.drops:                          # nearer the centre than the edge
+                assert y < 785
+        assert sum(n for s in steps for _, n in s.drops) == 22
+
+
+def test_execute_taps_a_hero_card_again_for_its_ability():
+    taps = []
+
+    class Dev:
+        def tap(self, x, y, wait=None): taps.append((x, y))
+        def tap_many(self, x, y, n, gap=0.08): taps.extend([(x, y)] * n)
+
+    c = Coords()
+    attack.execute(Dev(), c, [attack.DropStep(3, [((500, 500), 1)], ability_after=0.0)])
+    assert taps == [c.troop_slot(3), (500, 500), c.troop_slot(3)]
+
+
+def test_unknown_role_is_refused():
+    with pytest.raises(ValueError, match="role"):
+        Army.from_dict({"name": "x", "troops": [{"slot": 0, "count": 1, "role": "heroo"}]})
+
+
+def test_bot_stops_when_no_wall_row_shows_twice_in_a_row(templates, monkeypatch):
+    import cocbot.bot as botmod
+    from cocbot.bot import BotStopped
+
+    class NoWalls:
+        def __init__(self, *a, next_resource="gold", **k):
+            self.next_resource, self.no_wall_row = next_resource, True
+        def run(self, **k): return 0
+
+    monkeypatch.setattr(botmod, "WallUpgrader", NoWalls)
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["walls"]["enabled"] = True
+    bot.walls()                       # once could be a slow menu
+    with pytest.raises(BotStopped):
+        bot.walls()

@@ -113,6 +113,11 @@ class Coords:
     def troop_slot(self, index: int) -> tuple[int, int]:
         return self.scale(TROOP_BAR_X0 + index * TROOP_BAR_STEP, TROOP_BAR_Y)
 
+    def centre(self) -> tuple[int, int]:
+        """Middle of the base when zoomed out: the average of the deploy edges' ends."""
+        pts = [p for e in EDGES.values() for p in e]
+        return self.scale(sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+
     def edge(self, name: str) -> tuple[tuple[int, int], tuple[int, int]]:
         a, b = EDGES[name]
         return self.scale(*a), self.scale(*b)

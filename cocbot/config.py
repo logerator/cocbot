@@ -9,7 +9,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "config.yaml"
 VALID_STRATEGIES = {"edge_spread", "one_side"}
-VALID_SIDES = {"top_left", "top_right", "bottom_left", "bottom_right"}
+VALID_SIDES = {"top_left", "top_right", "bottom_left", "bottom_right", "rotate"}
+VALID_ROLES = {"tank", "siege", "support", "main", "hero", "spell", "cleanup"}
 # Settings from older versions that no longer do anything (army costs and full-collector
 # scouting were removed). Dropped on load so the next save leaves them out too.
 OLD_SCOUTING_KEYS = ("min_full_collectors", "min_loot_to_cost", "dark_weight")
@@ -20,7 +21,9 @@ OLD_ARMY_KEYS = ("cost_elixir", "cost_dark")
 class TroopDrop:
     slot: int
     count: int
-    role: str = "main"   # tank | support | main | cleanup
+    role: str = "main"   # tank | siege | support | main | hero | spell | cleanup
+    delay: float | None = None   # spells: seconds to wait before casting (default 4)
+    depth: float | None = None   # spells: 0 = at the edge, 1 = base centre
 
 
 @dataclass
@@ -28,7 +31,7 @@ class Army:
     name: str
     quick_train_slot: int
     strategy: str
-    side: str = "bottom_left"   # the edge one_side attacks from
+    side: str = "bottom_left"   # the edge one_side attacks from, or rotate (a new one each time)
     troops: list[TroopDrop] = field(default_factory=list)
 
     @classmethod
@@ -44,9 +47,17 @@ class Army:
             quick_train_slot=int(d.get("quick_train_slot", 1)),
             strategy=strategy,
             side=_side(d),
-            troops=[TroopDrop(int(t["slot"]), int(t["count"]), t.get("role", "main"))
-                    for t in d.get("troops", [])],
+            troops=[_troop(d, t) for t in d.get("troops", [])],
         )
+
+
+def _troop(d: dict, t: dict) -> TroopDrop:
+    role = t.get("role", "main")
+    if role not in VALID_ROLES:
+        raise ValueError(f"Army '{d.get('name')}': unknown role '{role}'. "
+                         f"Use one of {sorted(VALID_ROLES)}")
+    opt = lambda k: float(t[k]) if t.get(k) is not None else None  # noqa: E731
+    return TroopDrop(int(t["slot"]), int(t.get("count", 1)), role, opt("delay"), opt("depth"))
 
 
 def _side(d: dict) -> str:
