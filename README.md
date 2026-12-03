@@ -174,8 +174,13 @@ menus.
 | UI → Bot: stop | `threading.Event`. Every wait uses `stop.wait(seconds)`, so Stop takes effect within one step |
 
 ### Loot per hour
-Each results screen is saved to `screenshots/results/` (the last 30), with what was read
-in the file name, so a wrong "Won" line can be checked against the picture.
+To check a wrong "Won" line, add this to config.yaml. Each results screen is then saved
+to `screenshots/results/` (the last 30), with what was read in the file name:
+
+```yaml
+debug:
+  save_results: true
+```
 
 Time only counts while the bot is running, so pausing doesn't lower the
 rate. Loot is what you won from battle results (training is free). Wall
