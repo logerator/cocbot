@@ -207,9 +207,10 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
   default 1.0 s).
 - **Spells** are cast a few seconds after the troops (`delay`, default 4 s per spell
   type), a little way into the base from the attacked edge (`depth`: 0 is the edge,
-  1 is the centre). Each spell gets its own spot, on a line across 70% of the lane's
-  width. The first spell type lands at 0.6, and each later type lands 0.15 deeper (up to
-  0.9), so list rage before freeze. Override per spell like this:
+  1 is the centre). Each spell gets its own spot on a line across the lane. The first
+  spell type lands at 0.6 on a line 70% of the lane wide. Each later type lands 0.25
+  deeper (up to 0.9) on a line 0.25 narrower, so freezes listed after rage go at 0.85,
+  closer together. Override per spell like this:
   `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't read
   the base, so spells go where the troops walk in.
 - **`side: rotate`** (one_side) attacks from bottom left, top left, top right, then

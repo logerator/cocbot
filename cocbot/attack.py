@@ -20,11 +20,13 @@ ROLE_ORDER = {"tank": 0, "siege": 1, "support": 2, "main": 3, "hero": 4, "cleanu
 SPELL_DELAY = 4.0      # s before each spell step: time for the troops to reach the base
 # logan's first real run: spells at 0.3 landed too close to the edge and too bunched up.
 SPELL_DEPTH = 0.6      # first spell: 60% of the way from the edge to the centre
-SPELL_DEPTH_STEP = 0.15  # each later spell type (freeze after rage) lands deeper
+SPELL_DEPTH_STEP = 0.25  # each later spell type (freeze after rage) lands deeper
 SPELL_DEPTH_MAX = 0.9
 # One_side spells spread over this share of the edge's length, at whatever depth: deep in
 # the base the edge pulled toward the centre gets short, and the spells bunched up there.
 SPELL_SPREAD = 0.7
+SPELL_SPREAD_STEP = 0.25  # each later spell type sits closer together (freezes: 0.45)
+SPELL_SPREAD_MIN = 0.3
 # side: rotate goes round the base, one edge per attack.
 ROTATION = ["bottom_left", "top_left", "top_right", "bottom_right"]
 
@@ -88,7 +90,8 @@ def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str]) -> l
                 pts.append(m)
                 continue
             # one spot per spell along a line parallel to the edge, SPELL_SPREAD of its length
-            hx, hy = (b[0] - a[0]) * SPELL_SPREAD / 2, (b[1] - a[1]) * SPELL_SPREAD / 2
+            spread = max(SPELL_SPREAD_MIN, SPELL_SPREAD - SPELL_SPREAD_STEP * k)
+            hx, hy = (b[0] - a[0]) * spread / 2, (b[1] - a[1]) * spread / 2
             line = [_on_screen(coords, (round(m[0] - hx), round(m[1] - hy))),
                     _on_screen(coords, (round(m[0] + hx), round(m[1] + hy)))]
             pts += points_on_edge(*line, max(1, t.count), margin=0.0)

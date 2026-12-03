@@ -138,23 +138,9 @@ def read_digits(img: np.ndarray, templates: "Templates", threshold: float = 0.75
 
 def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float,
                       prefix: str = "digit"):
-    hits: list[tuple[int, int, float, str]] = []
-    widths = []
-    for d in "0123456789":
-        tpls = [_gray(t) for t in templates.get(f"{prefix}_{d}")]
-        widths += [t.shape[1] for t in tpls]
-        for x, y, s in find_all(gray, tpls, threshold, min_dist=3):
-            hits.append((x, y, s, d))
-    if not hits:
+    kept = _digit_hits(gray, templates, threshold, prefix, same_row_only=False)
+    if not kept:
         return None
-    # cross-digit suppression: a '3' may also match '8' at the same spot; keep the best
-    widths.sort()
-    min_gap = max(4, int(widths[len(widths) // 2] * 0.6))
-    hits.sort(key=lambda h: -h[2])
-    kept: list[tuple[int, int, float, str]] = []
-    for h in hits:
-        if all(abs(h[0] - k[0]) >= min_gap for k in kept):
-            kept.append(h)
     kept.sort(key=lambda h: h[0])
     return int("".join(h[3] for h in kept)), sum(h[2] for h in kept) / len(kept)
 
@@ -192,25 +178,33 @@ def read_rows(img: np.ndarray, templates: "Templates", prefix: str = "digit",
             if len(r) >= 1]
 
 
-def _digit_hits(gray: np.ndarray, templates: "Templates", threshold: float, prefix: str):
-    """Digit matches (x, y, score, digit) with overlapping weaker ones dropped."""
-    hits: list[tuple[int, int, float, str]] = []
-    widths = []
+def _digit_hits(gray: np.ndarray, templates: "Templates", threshold: float, prefix: str,
+                same_row_only: bool = True):
+    """Digit matches (x, y, score, digit), with weaker matches on top of a better one dropped.
+
+    "On top of" is judged by the narrower of the two digits: one gap for all digits
+    (60% of the median width) was wider than the step between two 1s, so "540 116"
+    lost a 1 and read 54,016.
+    """
+    hits = []
     for d in "0123456789":
-        tpls = [_gray(t) for t in templates.get(f"{prefix}_{d}")]
-        widths += [t.shape[1] for t in tpls]
-        for x, y, s in find_all(gray, tpls, threshold, min_dist=3):
-            hits.append((x, y, s, d))
-    if not hits:
-        return []
-    widths.sort()
-    min_gap = max(4, int(widths[len(widths) // 2] * 0.6))
+        for t in templates.get(f"{prefix}_{d}"):
+            t = _gray(t)
+            for x, y, s in find_all(gray, [t], threshold, min_dist=3):
+                hits.append((x, y, s, d, t.shape[1], t.shape[0]))
     hits.sort(key=lambda h: -h[2])
-    kept: list[tuple[int, int, float, str]] = []
+    kept = []
     for h in hits:
-        if all(abs(h[0] - k[0]) >= min_gap or abs(h[1] - k[1]) >= min_gap * 2 for k in kept):
+        clash = False
+        for k in kept:
+            gap = max(3, 0.6 * min(h[4], k[4]))
+            if abs(h[0] - k[0]) < gap and (not same_row_only
+                                            or abs(h[1] - k[1]) < 0.6 * min(h[5], k[5])):
+                clash = True
+                break
+        if not clash:
             kept.append(h)
-    return kept
+    return [h[:4] for h in kept]
 
 
 def has_digit_templates(templates: "Templates", prefix: str = "digit") -> bool:
