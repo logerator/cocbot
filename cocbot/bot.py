@@ -185,6 +185,18 @@ class Bot:
     def missing_templates(self) -> list[str]:
         return [t for t in REQUIRED_TEMPLATES if not self.t.has(t)]
 
+    def screen_scores(self, img) -> str:
+        """How well each screen template matches, so a stuck report shows which one missed."""
+        import cv2
+        out = []
+        for _, name in SCREENS + [("", "btn_okay")]:
+            best = 0.0
+            for t in self.t.get(name, warn=False):
+                if t.shape[0] <= img.shape[0] and t.shape[1] <= img.shape[1]:
+                    best = max(best, float(cv2.matchTemplate(img, t, cv2.TM_CCOEFF_NORMED).max()))
+            out.append(f"{name} {best:.2f}" if self.t.has(name) else f"{name} (none)")
+        return ", ".join(out)
+
     def stuck(self, what: str, img=None) -> RuntimeError:
         """Save what's on screen for debugging and build the error that stops the bot."""
         path = None
@@ -194,7 +206,11 @@ class Bot:
             out = Path(__file__).resolve().parent.parent / "screenshots"
             out.mkdir(exist_ok=True)
             path = out / f"stuck_{time.strftime('%Y%m%d_%H%M%S')}.png"
-            cv2.imwrite(str(path), self.d.screenshot() if img is None else img)
+            img = self.d.screenshot() if img is None else img
+            cv2.imwrite(str(path), img)
+            scores = self.screen_scores(img)
+            log.warning("Best template scores on that screen (need %.2f): %s", self.thr(), scores)
+            path.with_suffix(".txt").write_text(f"{what}\n{scores}\n")
         except Exception:  # a failed debug screenshot must not hide the real problem
             log.exception("Could not save stuck screenshot")
         where = f" Screenshot saved to {path}." if path else ""

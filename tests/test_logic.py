@@ -309,3 +309,9 @@ def test_find_target_presses_battle_again_when_the_tap_is_missed(templates):
     bot = _bot(templates, dev)
     bot.go_home()
     assert bot.find_target(cfgmod.active_army(bot.cfg)) is not None
+
+
+def test_stuck_report_lists_template_scores(templates):
+    dev = sim.SimDevice(seed=1)
+    scores = _bot(templates, dev).screen_scores(dev.screenshot())
+    assert "btn_attack 1.00" in scores and "btn_find_match" in scores
