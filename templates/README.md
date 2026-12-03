@@ -21,6 +21,10 @@ animated parts. Leave out the background where you can.
 
 ## Required
 
+The bot won't start without the first five (`btn_attack`, `btn_find_match`,
+`btn_next`, `btn_end_battle`, `btn_return_home`). It only taps on screens it
+recognises, so a missing template means it stops instead of guessing.
+
 | File | What to crop | Used for |
 |---|---|---|
 | `btn_attack.png` | "Attack!" button on the home screen | detecting the home screen |
@@ -30,6 +34,7 @@ animated parts. Leave out the background where you can.
 | `btn_surrender.png` | "Surrender" button (same spot, once troops are down) | detecting a battle in progress |
 | `btn_okay.png` | "Okay" on the "Surrender?" dialog (optional) | confirming a surrender |
 | `btn_return_home.png` | "Return Home" on the results screen | detecting results |
+| `shop_window.png` | the Shop's top tab row (the icons next to its red X) | **safety**: if the Shop ever opens, the bot closes it instead of stopping there |
 | `train_window.png` | title area of the Army/Train window | closing it if stuck |
 | `builder_window.png` | "Buildings & Heroes" title of the builder panel | closing it if stuck |
 | `collector_gold_full.png` | a gold mine that is visibly full, while scouting | full-collector detection |

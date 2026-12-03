@@ -36,8 +36,15 @@ class WallUpgrader:
         return Loot(n("home_gold"), n("home_elixir"), n("home_dark"))
 
     def _open_wall(self, thr: float) -> bool:
-        """Open the builder menu and tap the first 'Wall' entry. Scrolls if needed."""
+        """Open the builder menu and tap the first 'Wall' entry. Scrolls if needed.
+
+        Only scrolls and closes once the menu is confirmed open: its close X
+        sits over the gold bar on the village screen, which opens the Shop.
+        """
         self.d.tap(*self.c.p("builder_button"), wait=0.8)
+        if not find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+            log.info("Builder menu didn't open (or builder_window.png is missing)")
+            return False
         for _ in range(4):
             hit = find_one(self.d.screenshot(), self.t.get("builder_wall_entry"), thr)
             if hit:
@@ -47,7 +54,8 @@ class WallUpgrader:
             x, y = self.c.p("builder_list")
             dy = self.c.scale(0, 250)[1]
             self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
-        self.d.tap(*self.c.p("builder_close"), wait=0.5)
+        if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+            self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
         return False
 
     def run(self, on_upgrade=None, stop=None) -> int:
@@ -75,8 +83,7 @@ class WallUpgrader:
                 btn = self.c.p("upgrade_button")  # no templates yet: the usual spot
             if not btn:
                 log.info("No affordable wall upgrade button found")
-                self.d.tap(*self.c.p("close_window"), wait=0.5)
-                break
+                break  # the wall just stays selected; go_home doesn't mind
             self.d.tap(*btn, wait=0.8)
             self.d.tap(*self.c.p("upgrade_confirm"), wait=1.0)
             after = self._storage()

@@ -76,6 +76,11 @@ much higher than real ones.
    Train armies.
 9. `python main.py`
 
+**Safety:** the bot only taps on screens it recognises from your templates,
+and it refuses any tap near the resource/gem bars or the Shop button, since
+those open the Shop. When it can't tell where it is, it stops and saves a
+screenshot to `screenshots/stuck_*.png`.
+
 **To stop:** press Stop, or just **move the mouse yourself**. The bot notices
 the cursor isn't where it left it and stops, which is easier than catching
 the Stop button while it's clicking.

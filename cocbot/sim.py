@@ -48,6 +48,8 @@ BUTTONS = {
     "btn_surrender":     ("end_battle", (150, 60), (50, 50, 200), "GIVE UP"),
     "btn_okay":          ("end_battle_confirm", (180, 64), (60, 180, 60), "OKAY"),
     "btn_return_home":   ("return_home", (280, 70), (60, 170, 60), "RETURN HOME"),
+    "shop_window":       ((800, 170), (360, 60), (40, 120, 200), "SHOP"),
+    "shop_x":            ("shop_close", (60, 60), (40, 40, 210), "X"),
 }
 for i, pt in C.QUICK_TRAIN_SLOTS.items():
     BUTTONS[f"train_{i}"] = (pt, (200, 70), (60, 150, 200), f"TRAIN {i}")
@@ -64,6 +66,8 @@ SCREEN_BUTTONS = {
     "battle": ["btn_surrender"],
     "end_confirm": ["btn_surrender", "btn_okay"],
     "results": ["btn_return_home"],
+    "shop": ["shop_window", "shop_x"],
+    "blank": [],
 }
 
 
@@ -226,7 +230,7 @@ class SimDevice:
                     self.troops = {i: 100 for i in range(4)}
                 self._new_base()
                 self.state = "scout"
-            elif hit == "close":
+            elif hit == "close" or (hit is None and x > 820):  # tap beside the panel
                 self.state = "home"
         elif s == "train":
             if hit and hit.startswith("train_") and hit != "train_window":
@@ -271,6 +275,9 @@ class SimDevice:
         elif s == "end_confirm":
             if hit == "btn_okay":
                 self._finish_battle()
+        elif s == "shop":
+            if hit == "shop_x":
+                self.state = "home"
         elif s == "results":
             if hit == "btn_return_home":
                 for k in self.storage:
@@ -320,7 +327,8 @@ def make_templates(folder: str | Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     pad = 2
     for name in BUTTONS:
-        if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall")):
+        if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall",
+                                "shop_window")):
             continue
         img = np.full((H, W, 3), MAP_BG, np.uint8)
         _draw_button(img, name)
