@@ -8,7 +8,7 @@ in `sim_templates/` so you can see what they look like.
 
 ## How to make one
 
-1. Keep `client_size: [1600, 900]` in config.yaml so the bot sizes the game
+1. Keep `game_size: [1600, 900]` in config.yaml so the bot sizes the game
    window the same way every time. Templates match best at the size they were
    cut at.
 2. Get the game to the screen you need and run `python main.py --capture`.
