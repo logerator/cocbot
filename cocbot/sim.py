@@ -150,6 +150,7 @@ class SimDevice:
         self.taps = 0
         self.zooms = 0
         self.wrong_building = False  # tests: a Wall-row tap selects some other building
+        self.bounce_home = 0         # tests: Find a Match taps that land back on the village
         self.wrong_upgrades = 0      # confirmed upgrades of something that isn't a wall
         self.missed: dict[str, int] = {}  # tests: button -> how many taps on it get ignored
 
@@ -229,7 +230,10 @@ class SimDevice:
             elif hit == "builder":
                 self.state = "builder"
         elif s == "multiplayer":
-            if hit == "btn_find_match":
+            if hit == "btn_find_match" and self.bounce_home > 0:  # tests: back to the village
+                self.bounce_home -= 1
+                self.state = "home"
+            elif hit == "btn_find_match":
                 if not any(self.troops.values()):  # armies refill instantly, as in the real game
                     self.troops = {i: 100 for i in range(4)}
                 self._new_base()

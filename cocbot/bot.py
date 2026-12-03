@@ -422,10 +422,9 @@ class Bot:
             self.emit("log", f"Upgraded {n} wall(s)")
         self.go_home()
 
-    def find_target(self, army: config.Army):
-        """Open matchmaking and press Next until a base passes `evaluate`."""
-        s = self.settings()["scouting"]
-        self.emit("status", "Searching for a base")
+    def _open_scouting(self):
+        """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
+        if the game ended up back on the village (a press it ignored)."""
         img = None
         for _ in range(3):  # a tap right after the builder menu closes is sometimes ignored
             self.tap_tpl("btn_attack", "attack_button", wait=1.5)
@@ -436,15 +435,36 @@ class Bot:
             raise self.stuck("Pressed Battle but the Multiplayer screen didn't show.")
         self.tap_tpl("btn_find_match", "find_match", img, wait=1.5)
         end = time.monotonic() + 25
-        img = None
+        seen = {"home": 0, "multiplayer": 0}
         while time.monotonic() < end:
             name, shot = self.screen()
             if name == "scout":
-                img = shot
-                break
+                return shot
             if name == "train":  # current versions show My Army first: press its "Attack!"
                 self.tap_tpl("btn_army_attack", "attack_confirm", shot, wait=1.5)
+            # Count only steady reads: a single frame of either has turned out to be a
+            # passing capture.
+            for k in seen:
+                seen[k] = seen[k] + 1 if name == k else 0
+            if seen["multiplayer"] >= 2:  # Find a Match didn't register
+                log.info("Still on Multiplayer, pressing Find a Match again")
+                self.tap_tpl("btn_find_match", "find_match", shot, wait=1.5)
+                seen["multiplayer"] = 0
+            if seen["home"] >= 3:
+                log.info("Back on the village instead of scouting; pressing Battle again")
+                return None
             self.wait(1.0)
+        return None
+
+    def find_target(self, army: config.Army):
+        """Open matchmaking and press Next until a base passes `evaluate`."""
+        s = self.settings()["scouting"]
+        self.emit("status", "Searching for a base")
+        img = None
+        for _ in range(3):  # back on the village after Find a Match: start over
+            img = self._open_scouting()
+            if img is not None:
+                break
         if img is None:
             raise self.stuck("The scouting screen never appeared.")
 

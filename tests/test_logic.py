@@ -474,3 +474,13 @@ def test_a_window_counts_as_confirmed_despite_one_odd_frame(templates):
     assert bot.confirmed("builder", good)
     frames = iter([np.zeros_like(good)] * 3)
     assert not bot.confirmed("builder", good)
+
+
+def test_find_target_starts_over_when_find_a_match_lands_on_the_village(templates):
+    from cocbot.config import active_army
+    dev = sim.SimDevice(seed=1)
+    dev.bounce_home = 1
+    bot = _bot(templates, dev)
+    bot.cfg["scouting"].update(min_gold=0, min_elixir=0, min_dark=0)
+    assert bot.find_target(active_army(bot.cfg)) is not None
+    assert dev.state == "scout"
