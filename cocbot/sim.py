@@ -220,6 +220,8 @@ class SimDevice:
                 self.state = "builder"
         elif s == "multiplayer":
             if hit == "btn_find_match":
+                if not any(self.troops.values()):  # armies refill instantly, as in the real game
+                    self.troops = {i: 100 for i in range(4)}
                 self._new_base()
                 self.state = "scout"
             elif hit == "close":
