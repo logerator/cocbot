@@ -20,7 +20,7 @@ POINTS = {
     "attack_confirm":       (1353, 768),  # MEASURED My Army "Attack!" (shown after Find a Match)
     "next_base":            (1485, 685),  # MEASURED scouting "Next"
     "end_battle":           (96, 710),    # MEASURED scouting/battle "End Battle"
-    "end_battle_confirm":   (960, 600),   # GUESS "Okay" on the end-battle dialog
+    "end_battle_confirm":   (947, 560),   # MEASURED "Okay" on the "Surrender?" dialog (mid-battle only)
     "return_home":          (803, 775),   # MEASURED results "Return Home"
     "close_window":         (1472, 122),  # MEASURED red X on My Army (most popups use the same spot)
     "builder_button":       (1517, 726),  # MEASURED builders "2/2" above Build: opens Buildings & Heroes
