@@ -161,7 +161,7 @@ menus.
 - Strategies turn the army into a list of `DropStep(slot, [(point, count)], pause)`:
   - `edge_spread` spreads every troop evenly around all four edges.
   - `one_side` drops tanks, siege, support, damage and heroes on the army's `side`
-    (default `bottom_left`, or `rotate`), then cleanup on the other edges, then spells.
+    (default `bottom_left`, or `rotate` or `random`), then cleanup on the other edges, then spells.
 
   Planning and execution are separate, so strategies can be unit tested without a device.
 
@@ -193,7 +193,9 @@ upgrade), because it's an investment, not a loss.
 - name: Dragon push
   quick_train_slot: 3
   strategy: one_side
-  side: rotate                 # a different edge each attack (or a fixed edge)
+  side: random                 # any edge each attack (rotate goes round in order, or a fixed edge)
+  spacing: [0.02, 0.05]        # damage troops: a spot each, 2-5% of the edge apart (default)
+  spell_depth: [0.60, 0.75]    # spells land 60-75% of the way to the centre (default)
   troops:                      # slot = position in the battle bar, 0 = leftmost
     - {slot: 0, count: 12, role: main}     # balloons
     - {slot: 1, count: 12, role: main}     # dragons
@@ -210,16 +212,20 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
 - **Heroes** each drop where the troops go in. About a second later the bot taps
   their card again, which fires the ability right away (`battle.hero_ability_after`,
   default 1.0 s).
+- **Damage troops** (`main`, one_side) each get their own spot along the edge, around
+  its middle, a random `spacing` apart (default 2-5% of the edge's length, new gaps
+  every attack). With more troops than fit, the extra ones share the spots.
 - **Spells** are cast a few seconds after the troops (`delay`, default 4 s per spell
-  type), a little way into the base from the attacked edge (`depth`: 0 is the edge,
-  1 is the centre). Each spell gets its own spot on a line across the lane. The first
-  spell type lands at 0.6 on a line 70% of the lane wide. Each later type lands 0.25
-  deeper (up to 0.9) on a line 0.25 narrower, so freezes listed after rage go at 0.85,
-  closer together. Override per spell like this:
-  `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't read
-  the base, so spells go where the troops walk in.
+  type), a little way into the base from the attacked edge. Each spell type lands at a
+  random depth in `spell_depth` (0 is the edge, 1 is the centre; default 60-75%), picked
+  again every attack. Each spell gets its own spot on a line across the lane: the first
+  type on a line 70% of the lane wide, each later type 0.25 narrower. Override per spell
+  like this: `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't
+  read the base, so spells go where the troops walk in.
+- `spacing` and `spell_depth` take `[low, high]` for a random value each attack, or one
+  number to keep it fixed.
 - **`side: rotate`** (one_side) attacks from bottom left, top left, top right, then
-  bottom right, then starts over.
+  bottom right, then starts over. **`side: random`** picks any of the four each attack.
 
 To add a new strategy, write a `plan_*` function in `attack.py` and register it in
 `STRATEGIES` and `config.VALID_STRATEGIES`.

@@ -557,7 +557,8 @@ class Bot:
         n = self._attacks.get(army.name, 0)
         self._attacks[army.name] = n + 1
         side = attack.side_for(army, n)
-        steps = attack.plan_attack(army, self.c, n, hero_ability_after=b.get("hero_ability_after", 1.0))
+        steps = attack.plan_attack(army, self.c, n, side=side,
+                                   hero_ability_after=b.get("hero_ability_after", 1.0))
         self.emit("status", f"Attacking ({army.strategy}"
                             + (f", from {side.replace('_', ' ')})" if army.strategy == "one_side"
                                else ")"))

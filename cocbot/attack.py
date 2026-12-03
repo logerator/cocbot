@@ -6,6 +6,7 @@ lets you unit test a strategy and preview it without a device.
 """
 from __future__ import annotations
 
+import random
 import time
 from dataclasses import dataclass
 
@@ -18,16 +19,14 @@ Point = tuple[int, int]
 ROLE_ORDER = {"tank": 0, "siege": 1, "support": 2, "main": 3, "hero": 4, "cleanup": 5,
               "spell": 6}
 SPELL_DELAY = 4.0      # s before each spell step: time for the troops to reach the base
-# logan's first real run: spells at 0.3 landed too close to the edge and too bunched up.
-SPELL_DEPTH = 0.6      # first spell: 60% of the way from the edge to the centre
-SPELL_DEPTH_STEP = 0.25  # each later spell type (freeze after rage) lands deeper
-SPELL_DEPTH_MAX = 0.9
+# Spells land a random depth in the army's spell_depth range (default 60-75% of the way
+# from the edge to the centre), picked again for each spell type and each attack.
 # One_side spells spread over this share of the edge's length, at whatever depth: deep in
 # the base the edge pulled toward the centre gets short, and the spells bunched up there.
 SPELL_SPREAD = 0.7
 SPELL_SPREAD_STEP = 0.25  # each later spell type sits closer together (freezes: 0.45)
 SPELL_SPREAD_MIN = 0.3
-# side: rotate goes round the base, one edge per attack.
+# side: rotate goes round the base, one edge per attack; side: random picks any edge.
 ROTATION = ["bottom_left", "top_left", "top_right", "bottom_right"]
 
 
@@ -74,14 +73,35 @@ def _ordered(army: Army) -> list[TroopDrop]:
     return sorted(army.troops, key=lambda t: ROLE_ORDER.get(t.role, 3))
 
 
-def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str]) -> list[DropStep]:
+def _pick(rng: random.Random, span: tuple[float, float]) -> float:
+    lo, hi = span
+    return lo if hi <= lo else rng.uniform(lo, hi)
+
+
+def spaced_points(a: Point, b: Point, n: int, gap: tuple[float, float],
+                  rng: random.Random, margin: float = 0.05) -> list[Point]:
+    """Up to n spots along a-b around its middle, each a random `gap` share of the edge's
+    length from the last. Stops once the row would pass the outer margin."""
+    if n <= 0:
+        return []
+    ts = [0.0]
+    for _ in range(n - 1):
+        ts.append(ts[-1] + _pick(rng, gap))
+    while len(ts) > 1 and ts[-1] - ts[0] > 1 - 2 * margin:
+        ts.pop()
+    start = 0.5 - (ts[-1] - ts[0]) / 2
+    return [(round(a[0] + (b[0] - a[0]) * (start + t)), round(a[1] + (b[1] - a[1]) * (start + t)))
+            for t in ts]
+
+
+def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str],
+                 depth_range: tuple[float, float], rng: random.Random) -> list[DropStep]:
     """Cast each spell type a little inside the base from the attacked edge(s), where the
     troops will be by then: rage/heal on them, freeze on what they're hitting. Without
     reading the base, "where the troops walk in" is the best place the bot knows."""
     steps, c = [], coords.centre()
     for k, t in enumerate(spells):
-        depth = (t.depth if t.depth is not None
-                 else min(SPELL_DEPTH_MAX, SPELL_DEPTH + SPELL_DEPTH_STEP * k))
+        depth = t.depth if t.depth is not None else _pick(rng, depth_range)
         pts = []
         for e in edges:
             a, b = coords.edge(e)
@@ -107,16 +127,21 @@ def _on_screen(coords: Coords, p: Point) -> Point:
     return min(max(p[0], x0), x1), min(max(p[1], y0), y1)
 
 
-def side_for(army: Army, attack_no: int) -> str:
-    """The edge one_side attacks from: the army's side, or the next one round the base."""
-    return ROTATION[attack_no % len(ROTATION)] if army.side == "rotate" else army.side
+def side_for(army: Army, attack_no: int, rng: random.Random | None = None) -> str:
+    """The edge one_side attacks from: the army's side, the next one round the base
+    (rotate) or any of the four (random)."""
+    if army.side == "rotate":
+        return ROTATION[attack_no % len(ROTATION)]
+    if army.side == "random":
+        return (rng or random).choice(ROTATION)
+    return army.side
 
 
 # -- strategies --------------------------------------------------------------------
 EDGE_NAMES = ["top_left", "top_right", "bottom_left", "bottom_right"]
 
 
-def plan_edge_spread(army: Army, coords: Coords, attack_no: int = 0,
+def plan_edge_spread(army: Army, coords: Coords, side: str, rng: random.Random,
                      hero_ability_after: float = 1.0) -> list[DropStep]:
     """Every troop spread evenly around all four edges. Good for dead bases. Each hero gets
     its own edge; spells go just inside every edge."""
@@ -136,15 +161,15 @@ def plan_edge_spread(army: Army, coords: Coords, attack_no: int = 0,
             pts += points_on_edge(*coords.edge(e), per_edge)
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=0.5))
     return steps + _spell_steps([t for t in _ordered(army) if t.role == "spell"], coords,
-                                EDGE_NAMES)
+                                EDGE_NAMES, army.spell_depth, rng)
 
 
-def plan_one_side(army: Army, coords: Coords, attack_no: int = 0,
+def plan_one_side(army: Army, coords: Coords, side: str, rng: random.Random,
                   hero_ability_after: float = 1.0) -> list[DropStep]:
-    """Tanks first on one edge (the army's `side`, or a new one each attack with rotate),
-    then siege, support, damage and heroes behind them, cleanup on the other edges, and
-    the spells a few seconds later on the way in."""
-    edge = side_for(army, attack_no)
+    """Tanks first on the given edge, then siege, support, damage and heroes behind them,
+    cleanup on the other edges, and the spells a few seconds later on the way in. Damage
+    troops get a spot each, a random `spacing` apart, so no two attacks line up the same."""
+    edge = side
     a, b = coords.edge(edge)
     steps = []
     for t in _ordered(army):
@@ -163,10 +188,10 @@ def plan_one_side(army: Army, coords: Coords, attack_no: int = 0,
             pts, pause = [p for e in EDGE_NAMES if e != edge
                           for p in points_on_edge(*coords.edge(e), 2)], 0.5
         else:
-            pts, pause = points_on_edge(a, b, 6, margin=0.2), 0.5
+            pts, pause = spaced_points(a, b, t.count, army.spacing, rng), 0.5
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=pause))
     return steps + _spell_steps([t for t in _ordered(army) if t.role == "spell"], coords,
-                                [edge])
+                                [edge], army.spell_depth, rng)
 
 
 STRATEGIES = {
@@ -176,9 +201,13 @@ STRATEGIES = {
 
 
 def plan_attack(army: Army, coords: Coords, attack_no: int = 0,
-                hero_ability_after: float = 1.0) -> list[DropStep]:
-    """attack_no counts this army's attacks (side: rotate picks the edge from it)."""
-    return STRATEGIES[army.strategy](army, coords, attack_no, hero_ability_after)
+                hero_ability_after: float = 1.0, side: str | None = None,
+                rng: random.Random | None = None) -> list[DropStep]:
+    """attack_no counts this army's attacks (side: rotate picks the edge from it). Pass
+    `side` to use an edge already picked (side: random), and `rng` for repeatable plans."""
+    rng = rng or random.Random()
+    side = side or side_for(army, attack_no, rng)
+    return STRATEGIES[army.strategy](army, coords, side, rng, hero_ability_after)
 
 
 def execute(device, coords: Coords, steps: list[DropStep], stop=None) -> int:
