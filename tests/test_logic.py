@@ -627,7 +627,7 @@ def test_spells_land_well_inside_and_spread_out():
         full = ((cx - mid[0]) ** 2 + (cy - mid[1]) ** 2) ** 0.5
         return 1 - ((cx - mx) ** 2 + (cy - my) ** 2) ** 0.5 / full
 
-    assert depth(rage) > 0.5 and depth(freeze) > depth(rage) + 0.1     # freeze deeper in
+    assert 0.55 < depth(rage) < 0.8 and 0.55 < depth(freeze) < 0.8     # 60-75% in
     for s in (rage, freeze):
         for (x, y), _ in s.drops:
             assert 0 < x < 1600 and 0 < y < 785
@@ -678,3 +678,47 @@ def test_results_screens_are_only_saved_when_asked(templates, monkeypatch):
     bot.cfg["debug"] = {"save_results": True}
     bot.read_results(None)
     assert len(saved) == 1
+
+
+def test_deployment_varies_each_attack_within_the_set_ranges():
+    import random
+    c = Coords()
+    army = Army("a", 1, "one_side", side="bottom_left",
+                troops=[TroopDrop(1, 10, "main"), TroopDrop(7, 4, "spell")])
+    a, b = c.edge("bottom_left")
+    length = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+    plans = [attack.plan_attack(army, c, rng=random.Random(seed)) for seed in range(5)]
+    assert len({str(p) for p in plans}) == 5                    # never the same twice
+    for dragons, _ in plans:
+        pts = [p for p, _ in dragons.drops]
+        assert len(pts) == 10                                   # a spot per dragon
+        for p, q in zip(pts, pts[1:]):
+            gap = ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) ** 0.5 / length
+            assert 0.019 < gap < 0.051
+    fixed = Army.from_dict({"name": "f", "strategy": "one_side", "spacing": 0.03,
+                            "spell_depth": [0.7, 0.7], "troops": [{"slot": 1, "count": 5}]})
+    assert fixed.spacing == (0.03, 0.03) and fixed.spell_depth == (0.7, 0.7)
+    assert (attack.plan_attack(fixed, c, rng=random.Random(1))
+            == attack.plan_attack(fixed, c, rng=random.Random(2)))
+    with pytest.raises(ValueError):
+        Army.from_dict({"name": "x", "strategy": "one_side", "spell_depth": [0.8, 0.6]})
+
+
+def test_big_troop_counts_still_fit_on_the_edge():
+    import random
+    c = Coords()
+    army = Army("a", 1, "one_side", troops=[TroopDrop(0, 100, "main")])
+    (step,) = attack.plan_attack(army, c, rng=random.Random(0))
+    assert sum(n for _, n in step.drops) == 100
+    a, b = c.edge("bottom_left")
+    xs = [x for (x, _), _ in step.drops]
+    assert min(a[0], b[0]) < min(xs) and max(xs) < max(a[0], b[0])
+
+
+def test_side_random_picks_from_all_four_edges():
+    import random
+    army = Army("a", 1, "one_side", side="random", troops=[TroopDrop(0, 10, "tank")])
+    rng = random.Random(3)
+    sides = {attack.side_for(army, n, rng) for n in range(40)}
+    assert sides == set(attack.ROTATION)
+    assert Army.from_dict({"name": "r", "strategy": "one_side", "side": "random"}).side == "random"
