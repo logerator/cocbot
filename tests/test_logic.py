@@ -315,3 +315,18 @@ def test_stuck_report_lists_template_scores(templates):
     dev = sim.SimDevice(seed=1)
     scores = _bot(templates, dev).screen_scores(dev.screenshot())
     assert "btn_attack 1.00" in scores and "btn_find_match" in scores
+
+
+def test_find_one_scaled_finds_a_smaller_button():
+    import cv2
+    import numpy as np
+    from cocbot.vision import find_one, find_one_scaled
+    rng = np.random.default_rng(1)
+    tpl = rng.integers(0, 255, (24, 24, 3), np.uint8)
+    tpl = cv2.resize(tpl, (100, 100), interpolation=cv2.INTER_NEAREST)
+    screen = rng.integers(0, 255, (400, 600, 3), np.uint8)
+    small = cv2.resize(tpl, None, fx=0.9, fy=0.9, interpolation=cv2.INTER_AREA)
+    screen[200:200 + small.shape[0], 300:300 + small.shape[1]] = small
+    assert find_one(screen, [tpl], 0.8) is None
+    x, y = find_one_scaled(screen, [tpl], 0.8)
+    assert abs(x - 345) <= 3 and abs(y - 245) <= 3

@@ -5,7 +5,7 @@ import logging
 
 from .coords import Coords
 from .loot import Loot
-from .vision import Templates, find_one, read_number
+from .vision import Templates, find_one, find_one_scaled, read_number
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class WallUpgrader:
 
     def note(self, msg: str) -> None:
         """Tell the dashboard (and the log) why walls stopped."""
-        log.info(msg)
+        log.warning(msg)  # warning so it also shows in the console, not only the dashboard
         if self._note:
             self._note(msg)
 
@@ -70,7 +70,7 @@ class WallUpgrader:
         screen = self.d.screenshot()
         for res in use:
             tpl = self.t.get(f"btn_upgrade_{res}")
-            hit = find_one(screen, tpl, thr)
+            hit = find_one_scaled(screen, tpl, thr)
             if hit:
                 return hit, tpl
         if not any(self.t.has(f"btn_upgrade_{r}") for r in use):
@@ -99,9 +99,14 @@ class WallUpgrader:
                           "button. Re-crop it from a capture (hammer + 'Upgrade', no price).")
                 break  # the wall just stays selected; go_home doesn't mind
             self.d.tap(*btn, wait=1.0)
-            if tpl and find_one(self.d.screenshot(), tpl, thr):
+            if tpl and find_one_scaled(self.d.screenshot(), tpl, thr):
                 self.d.tap(*btn, wait=1.0)  # the dialog didn't open: that tap was missed
-            self.d.tap(*self.c.p("upgrade_confirm"), wait=1.5)
+            confirm = find_one_scaled(self.d.screenshot(), self.t.get("btn_confirm", warn=False), thr)
+            self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.5)
+            # The builder panel shifts the resource bars left, so reading storage
+            # with it open reads the wrong spot. Close it first (verified open).
+            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                self.d.tap(*self.c.p("builder_close"), wait=1.0, allow=True)
             after = self._storage()
             cost = before - after
             if cost.gold <= 0 and cost.elixir <= 0:

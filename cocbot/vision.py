@@ -80,6 +80,23 @@ def find_one(screen: np.ndarray, templates: list[np.ndarray],
     return (hits[0][0], hits[0][1]) if hits else None
 
 
+def find_one_scaled(screen: np.ndarray, templates: list[np.ndarray], threshold: float = 0.8,
+                    scales=(1.0, 0.95, 1.05, 0.9, 1.1, 0.85, 1.15)) -> tuple[int, int] | None:
+    """find_one that also tries the templates a little smaller and bigger.
+
+    For buttons the game draws at more than one size, like a wall's Upgrade
+    button (smaller while the builder panel is open). Slower, so only used there.
+    """
+    for s in scales:
+        tpls = templates if s == 1.0 else [
+            cv2.resize(t, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+            for t in templates]
+        hit = find_one(screen, tpls, threshold)
+        if hit:
+            return hit
+    return None
+
+
 def crop(screen: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
     x, y, w, h = region
     return screen[y:y + h, x:x + w]
