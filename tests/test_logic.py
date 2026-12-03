@@ -593,3 +593,29 @@ def test_bot_stops_when_no_wall_row_shows_twice_in_a_row(templates, monkeypatch)
     bot.walls()                       # once could be a slow menu
     with pytest.raises(BotStopped):
         bot.walls()
+
+
+def test_results_rows_are_read_top_to_bottom():
+    """Results screen digits are bigger than the scouting ones, and the troop card's "x30"
+    below them must not count."""
+    import cv2
+    from cocbot.vision import read_rows
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "results_band_1874_874.png"))
+    t = vision.Templates(Path(__file__).parent.parent / "templates")
+    assert read_rows(img, t, "scout_digit") == [1874, 874]
+    # logan's high Town Hall results: three rows, the league bonus box to the right is left out
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "results_band_195830_229495_4693.png"))
+    assert read_rows(img, t, "scout_digit") == [195830, 229495, 4693]
+
+
+def test_spells_land_well_inside_and_spread_out():
+    c = Coords()
+    cx, cy = c.centre()
+    army = Army("a", 1, "one_side", side="bottom_left", troops=[TroopDrop(7, 4, "spell")])
+    (step,) = attack.plan_attack(army, c)
+    assert len(step.drops) == 4 and all(n == 1 for _, n in step.drops)  # a spot per spell
+    a, b = c.edge("bottom_left")
+    mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    edge_to_centre = ((cx - mid[0]) ** 2 + (cy - mid[1]) ** 2) ** 0.5
+    for (x, y), _ in step.drops:   # nearer the centre than the edge
+        assert ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 < edge_to_centre * 0.6

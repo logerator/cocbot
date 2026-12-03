@@ -18,8 +18,10 @@ Point = tuple[int, int]
 ROLE_ORDER = {"tank": 0, "siege": 1, "support": 2, "main": 3, "hero": 4, "cleanup": 5,
               "spell": 6}
 SPELL_DELAY = 4.0      # s before each spell step: time for the troops to reach the base
-SPELL_DEPTH = 0.3      # first spell: 30% of the way from the edge to the centre
-SPELL_DEPTH_STEP = 0.15  # each later spell type lands a bit deeper
+# logan's first real run: spells at 0.3 landed too close to the edge and too bunched up.
+SPELL_DEPTH = 0.6      # first spell: 60% of the way from the edge to the centre
+SPELL_DEPTH_STEP = 0.1   # each later spell type lands a bit deeper
+SPELL_DEPTH_MAX = 0.85
 # side: rotate goes round the base, one edge per attack.
 ROTATION = ["bottom_left", "top_left", "top_right", "bottom_right"]
 
@@ -73,13 +75,15 @@ def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str]) -> l
     reading the base, "where the troops walk in" is the best place the bot knows."""
     steps, c = [], coords.centre()
     for k, t in enumerate(spells):
-        depth = t.depth if t.depth is not None else min(0.7, SPELL_DEPTH + SPELL_DEPTH_STEP * k)
+        depth = (t.depth if t.depth is not None
+                 else min(SPELL_DEPTH_MAX, SPELL_DEPTH + SPELL_DEPTH_STEP * k))
         pts = []
         for e in edges:
             a, b = coords.edge(e)
             a, b = _toward(a, c, depth), _toward(b, c, depth)
-            pts += points_on_edge(a, b, 1 if len(edges) > 1 else max(1, min(3, t.count)),
-                                  margin=0.3)
+            # one spot per spell, spread across the lane (one per edge for edge_spread)
+            pts += points_on_edge(a, b, 1 if len(edges) > 1 else max(1, t.count),
+                                  margin=0.1)
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=0.3,
                               pause_before=t.delay if t.delay is not None else SPELL_DELAY))
     return steps

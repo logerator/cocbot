@@ -61,7 +61,11 @@ REGIONS = {
     # Results screen "You got:" numbers -- MEASURED gold/elixir
     "result_gold":   (621, 420, 224, 47),
     "result_elixir": (621, 485, 224, 47),
-    "result_dark":   (621, 550, 224, 47),  # GUESS: next row down once dark elixir unlocks
+    "result_dark":   (621, 550, 224, 47),
+    # The "You got:" rows (gold, elixir, dark once unlocked), read top to bottom with the
+    # shipped scouting digits. Their heights change with the number of rows, and on a
+    # high Town Hall the fixed regions above read nothing at all.
+    "result_band":   (560, 370, 330, 240),  # GUESS: next row down once dark elixir unlocks
     # Home storage totals, top-right -- MEASURED gold/elixir
     "home_gold":     (1320, 22, 225, 36),
     "home_elixir":   (1320, 74, 225, 36),
