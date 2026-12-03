@@ -569,7 +569,8 @@ def test_execute_taps_a_hero_card_again_for_its_ability():
         def tap_many(self, x, y, n, gap=0.08): taps.extend([(x, y)] * n)
 
     c = Coords()
-    attack.execute(Dev(), c, [attack.DropStep(3, [((500, 500), 1)], ability_after=0.0)])
+    attack.execute(Dev(), c, [attack.DropStep(3, [((500, 500), 1)], ability_after=0.0)],
+                   tap_interval=(0, 0))
     assert taps == [c.troop_slot(3), (500, 500), c.troop_slot(3)]
 
 
@@ -722,3 +723,35 @@ def test_side_random_picks_from_all_four_edges():
     sides = {attack.side_for(army, n, rng) for n in range(40)}
     assert sides == set(attack.ROTATION)
     assert Army.from_dict({"name": "r", "strategy": "one_side", "side": "random"}).side == "random"
+
+
+def test_each_drop_tap_waits_a_random_interval(monkeypatch):
+    import random
+    gaps = []
+
+    class Dev:
+        def tap(self, x, y, wait=None): pass
+        def tap_many(self, x, y, n, gap=0.08): gaps.extend([gap] * n)
+
+    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
+    attack.execute(Dev(), Coords(), [attack.DropStep(1, [((500, 500), 4), ((600, 500), 4)])],
+                   tap_interval=(0.4, 0.8), rng=random.Random(0))
+    assert len(gaps) == 8 and all(0.4 <= g <= 0.8 for g in gaps) and len(set(gaps)) == 8
+    from cocbot import config
+    assert config.range_setting({}, "tap_interval", (0.4, 0.8), top=5) == (0.4, 0.8)
+    assert config.range_setting({"tap_interval": 0.1}, "tap_interval", (0.4, 0.8), top=5) == (0.1, 0.1)
+
+
+def test_one_side_heroes_land_apart():
+    import random
+    c = Coords()
+    army = Army("a", 1, "one_side", side="bottom_left",
+                troops=[TroopDrop(3, 1, "hero"), TroopDrop(4, 1, "hero"), TroopDrop(5, 1, "hero"),
+                        TroopDrop(6, 1, "hero")])
+    a, b = c.edge("bottom_left")
+    length = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+    spots = [s.drops[0][0] for s in attack.plan_attack(army, c, rng=random.Random(4))]
+    assert len(set(spots)) == 4
+    for p, q in zip(spots, spots[1:]):
+        gap = ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) ** 0.5 / length
+        assert 0.049 < gap < 0.101

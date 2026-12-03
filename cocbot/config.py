@@ -37,6 +37,8 @@ class Army:
     spacing: tuple[float, float] = (0.02, 0.05)
     # spells: 0 = at the edge, 1 = base centre (random in range, per spell type)
     spell_depth: tuple[float, float] = (0.60, 0.75)
+    # one_side heroes: gap between their spots, as a share of the edge (random in range)
+    hero_spacing: tuple[float, float] = (0.05, 0.10)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Army":
@@ -52,21 +54,23 @@ class Army:
             strategy=strategy,
             side=_side(d),
             troops=[_troop(d, t) for t in d.get("troops", [])],
-            spacing=_range(d, "spacing", (0.02, 0.05)),
-            spell_depth=_range(d, "spell_depth", (0.60, 0.75)),
+            spacing=range_setting(d, "spacing", (0.02, 0.05)),
+            spell_depth=range_setting(d, "spell_depth", (0.60, 0.75)),
+            hero_spacing=range_setting(d, "hero_spacing", (0.05, 0.10)),
         )
 
 
-def _range(d: dict, key: str, default: tuple[float, float]) -> tuple[float, float]:
+def range_setting(d: dict, key: str, default: tuple[float, float],
+           top: float = 1.0) -> tuple[float, float]:
     """A number (fixed) or [low, high] (a random value in between each attack)."""
     v = d.get(key)
     if v is None:
         return default
     lo, hi = (v, v) if isinstance(v, (int, float)) else v
     lo, hi = float(lo), float(hi)
-    if not (0 <= lo <= hi <= 1):
-        raise ValueError(f"Army '{d.get('name')}': {key} must be a number or [low, high] "
-                         f"between 0 and 1, low first")
+    if not (0 <= lo <= hi <= top):
+        raise ValueError(f"'{d.get('name', key)}': {key} must be a number or [low, high] "
+                         f"between 0 and {top:g}, low first")
     return lo, hi
 
 

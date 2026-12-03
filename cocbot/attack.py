@@ -6,6 +6,7 @@ lets you unit test a strategy and preview it without a device.
 """
 from __future__ import annotations
 
+import logging
 import random
 import time
 from dataclasses import dataclass
@@ -13,7 +14,10 @@ from dataclasses import dataclass
 from .config import Army, TroopDrop
 from .coords import Coords
 
+log = logging.getLogger(__name__)
 Point = tuple[int, int]
+# Default wait after each drop tap, picked at random in this range (battle.tap_interval).
+TAP_INTERVAL = (0.4, 0.8)
 # Drop order. Heroes go in behind the troops, spells last (after their own delay, once
 # the troops have walked in).
 ROLE_ORDER = {"tank": 0, "siege": 1, "support": 2, "main": 3, "hero": 4, "cleanup": 5,
@@ -172,13 +176,19 @@ def plan_one_side(army: Army, coords: Coords, side: str, rng: random.Random,
     edge = side
     a, b = coords.edge(edge)
     steps = []
+    heroes = [t for t in army.troops if t.role == "hero"]
+    # Heroes each get their own spot along the edge, a random hero_spacing apart.
+    hero_spots = iter(spaced_points(a, b, len(heroes), army.hero_spacing, rng))
     for t in _ordered(army):
         if t.role == "spell":
             continue
-        if t.role in ("siege", "hero"):
+        if t.role == "siege":
             steps.append(DropStep(t.slot, [(points_on_edge(a, b, 1)[0], t.count)],
-                                  pause_after=1.0 if t.role == "siege" else 0.3,
-                                  ability_after=hero_ability_after if t.role == "hero" else None))
+                                  pause_after=1.0))
+            continue
+        if t.role == "hero":
+            steps.append(DropStep(t.slot, [(next(hero_spots), t.count)], pause_after=0.3,
+                                  ability_after=hero_ability_after))
             continue
         if t.role == "tank":
             pts, pause = points_on_edge(a, b, 3, margin=0.35), 3.0
@@ -210,8 +220,12 @@ def plan_attack(army: Army, coords: Coords, attack_no: int = 0,
     return STRATEGIES[army.strategy](army, coords, side, rng, hero_ability_after)
 
 
-def execute(device, coords: Coords, steps: list[DropStep], stop=None) -> int:
-    """Replay a plan. Returns how many units were dropped."""
+def execute(device, coords: Coords, steps: list[DropStep], stop=None,
+            tap_interval: tuple[float, float] = TAP_INTERVAL,
+            rng: random.Random | None = None) -> int:
+    """Replay a plan. Each drop tap is followed by a wait picked at random in
+    tap_interval. Returns how many units were dropped."""
+    rng = rng or random.Random()
     dropped = 0
     for step in steps:
         if stop is not None and stop.is_set():
@@ -219,7 +233,9 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None) -> int:
         time.sleep(step.pause_before)
         device.tap(*coords.troop_slot(step.slot), wait=0.2)
         for point, n in step.drops:
-            device.tap_many(point[0], point[1], n)
+            log.debug("drop %d at %d,%d", n, point[0], point[1])
+            for _ in range(n):
+                device.tap_many(point[0], point[1], 1, gap=_pick(rng, tap_interval))
             dropped += n
         if step.ability_after is not None:
             # Tapping a deployed hero's card again fires its ability.
