@@ -148,7 +148,9 @@ class Bot:
             elif name in ("scout", "battle"):
                 self.tap_tpl("btn_end_battle", "end_battle", img, wait=1)
                 self.d.tap(*self.c.p("end_battle_confirm"), wait=2)
-            else:  # popups, train window, builder menu, unknown
+            elif name == "builder":
+                self.d.tap(*self.c.p("builder_close"), wait=1)
+            else:  # popups, train window, unknown
                 self.d.tap(*self.c.p("close_window"), wait=1)
         raise RuntimeError("Could not get back to the home screen. Check coords and templates.")
 
