@@ -159,6 +159,60 @@ def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float
     return int("".join(h[3] for h in kept)), sum(h[2] for h in kept) / len(kept)
 
 
+def read_rows(img: np.ndarray, templates: "Templates", prefix: str = "digit",
+              threshold: float = 0.75,
+              scales=(1.0, 1.25, 1.5, 1.75, 2.0, 0.8)) -> list[int]:
+    """Every number in `img`, one per text row, top to bottom.
+
+    For places where the rows move around: the results screen lists gold and elixir,
+    plus dark elixir once it's unlocked, and the rows sit at different heights then.
+    The scale whose digit matches add up to the most wins.
+    """
+    gray = _gray(img)
+    best = None
+    for s in scales:
+        g = gray if s == 1.0 else cv2.resize(gray, None, fx=1 / s, fy=1 / s,
+                                             interpolation=cv2.INTER_AREA)
+        hits = _digit_hits(g, templates, threshold, prefix)
+        # Most digit-score in total, not the best average: at a small scale the "x30" on
+        # a troop card matched cleanly on its own and won over the real numbers.
+        if hits and (best is None or sum(h[2] for h in hits) > best[0]):
+            best = (sum(h[2] for h in hits), hits)
+    if not best:
+        return []
+    hits = sorted(best[1], key=lambda h: h[1])
+    height = max(t.shape[0] for d in "0123456789" for t in templates.get(f"{prefix}_{d}"))
+    rows: list[list] = []
+    for h in hits:
+        if rows and abs(h[1] - rows[-1][-1][1]) < height * 0.6:
+            rows[-1].append(h)
+        else:
+            rows.append([h])
+    return [int("".join(h[3] for h in sorted(r, key=lambda h: h[0]))) for r in rows
+            if len(r) >= 1]
+
+
+def _digit_hits(gray: np.ndarray, templates: "Templates", threshold: float, prefix: str):
+    """Digit matches (x, y, score, digit) with overlapping weaker ones dropped."""
+    hits: list[tuple[int, int, float, str]] = []
+    widths = []
+    for d in "0123456789":
+        tpls = [_gray(t) for t in templates.get(f"{prefix}_{d}")]
+        widths += [t.shape[1] for t in tpls]
+        for x, y, s in find_all(gray, tpls, threshold, min_dist=3):
+            hits.append((x, y, s, d))
+    if not hits:
+        return []
+    widths.sort()
+    min_gap = max(4, int(widths[len(widths) // 2] * 0.6))
+    hits.sort(key=lambda h: -h[2])
+    kept: list[tuple[int, int, float, str]] = []
+    for h in hits:
+        if all(abs(h[0] - k[0]) >= min_gap or abs(h[1] - k[1]) >= min_gap * 2 for k in kept):
+            kept.append(h)
+    return kept
+
+
 def has_digit_templates(templates: "Templates", prefix: str = "digit") -> bool:
     return all(templates.has(f"{prefix}_{d}") for d in "0123456789")
 

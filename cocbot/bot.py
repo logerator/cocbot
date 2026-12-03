@@ -26,7 +26,7 @@ from . import attack, config
 from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
-from .vision import Templates, crop, find_one, read_number
+from .vision import Templates, crop, find_one, has_digit_templates, read_number, read_rows
 from .walls import WallUpgrader
 
 log = logging.getLogger(__name__)
@@ -551,6 +551,34 @@ class Bot:
         if img is not None:  # else the game already left the results; go_home sorts it out
             self.tap_tpl("btn_return_home", "return_home", img, wait=2)
 
+    def results_loot(self, img) -> Loot:
+        """Gold, elixir and dark on the results screen."""
+        if has_digit_templates(self.t, "scout_digit"):
+            rows = read_rows(crop(img, self.c.r("result_band")), self.t, "scout_digit")
+            won = Loot(*(rows + [0, 0, 0])[:3])
+            if won == Loot(0, 0, 0):
+                self._save_once(img, "results_unread")
+            return won
+        return Loot(self.number(img, "result_gold"), self.number(img, "result_elixir"),
+                    self.number(img, "result_dark"))
+
+    def _save_once(self, img, what: str) -> None:
+        """Save one screenshot of `what` per run, to send in when a read keeps failing."""
+        saved = getattr(self, "_saved", set())
+        if what in saved:
+            return
+        self._saved = saved | {what}
+        try:
+            import cv2
+            from pathlib import Path
+            out = Path(__file__).resolve().parent.parent / "screenshots"
+            out.mkdir(exist_ok=True)
+            path = out / f"{what}_{time.strftime('%Y%m%d_%H%M%S')}.png"
+            cv2.imwrite(str(path), img)
+            self.emit("log", f"Couldn't read the loot on the results screen (screenshot: {path})")
+        except Exception:
+            log.exception("Could not save a screenshot")
+
     def read_results(self, img):
         """The loot on the results screen, once it has stopped counting up.
 
@@ -564,8 +592,7 @@ class Bot:
             if name != "results":
                 continue
             img = shot
-            won = Loot(self.number(img, "result_gold"), self.number(img, "result_elixir"),
-                       self.number(img, "result_dark"))
+            won = self.results_loot(img)
             if won == last:
                 return won, img
             last = won
