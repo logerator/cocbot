@@ -30,6 +30,7 @@ import time
 from ctypes import wintypes
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 log = logging.getLogger(__name__)
@@ -189,12 +190,12 @@ class WindowDevice:
             time.sleep(0.5)
         if self.fixed_insets:
             self.insets = self.fixed_insets
-            if self.game_size and self.resolution() != self.game_size:
+            if self.game_size and self.actual_size() != self.game_size:
                 self._fit_game()
             return
         self._update_insets(use_cache=not remeasure)
         for _ in range(3):  # resizing can change the chrome, so measure again after each fit
-            if not self.game_size or self.resolution() == self.game_size:
+            if not self.game_size or self.actual_size() == self.game_size:
                 break
             self._fit_game()
             self._update_insets(use_cache=False)
@@ -267,11 +268,21 @@ class WindowDevice:
         l, t, r, b = self.insets
         return x + l, y + t, w - l - r, h - t - b
 
-    def resolution(self) -> tuple[int, int]:
+    def actual_size(self) -> tuple[int, int]:
+        """The game picture's real size on screen, in pixels."""
         _, _, w, h = self.game_rect()
         if w <= 0 or h <= 0:
             raise WindowError("Game window has no size (is it minimised?)")
         return w, h
+
+    def resolution(self) -> tuple[int, int]:
+        """The size the bot works in: always game_size (1600x900).
+
+        Screenshots are scaled to it and clicks are scaled back, so templates
+        and coordinates stay valid even when the window ends up a few pixels
+        (or a lot) off. Templates cut from --capture are always 1600x900 too.
+        """
+        return self.game_size or self.actual_size()
 
     def fit_client(self, w: int, h: int) -> None:
         """Resize the window until its client area is w x h.
@@ -292,8 +303,12 @@ class WindowDevice:
 
     # -- screen ----------------------------------------------------------------------
     def screenshot(self) -> np.ndarray:
-        """The game picture as a BGR numpy array."""
-        return self._grab(*self.game_rect())
+        """The game picture as a BGR numpy array, scaled to game_size."""
+        img = self._grab(*self.game_rect())
+        if self.game_size and (img.shape[1], img.shape[0]) != self.game_size:
+            img = cv2.resize(img, self.game_size, interpolation=cv2.INTER_AREA
+                             if img.shape[1] > self.game_size[0] else cv2.INTER_LINEAR)
+        return img
 
     def _grab(self, x: int, y: int, w: int, h: int) -> np.ndarray:
         """Copy a screen rectangle into a BGR numpy array."""
@@ -323,6 +338,8 @@ class WindowDevice:
     # -- input -------------------------------------------------------------------------
     def to_screen(self, x: float, y: float) -> tuple[int, int]:
         left, top, w, h = self.game_rect()
+        if self.game_size:  # bot coordinates are in game_size space; scale to real pixels
+            x, y = x * w / self.game_size[0], y * h / self.game_size[1]
         return client_to_screen(x, y, left, top, w, h)
 
     def _send(self, flags: int, sx: int, sy: int) -> None:

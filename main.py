@@ -65,9 +65,10 @@ def capture(remeasure: bool = False) -> None:
     path = out / f"screen_{time.strftime('%Y%m%d_%H%M%S')}.png"
     cv2.imwrite(str(path), d.screenshot())
     w, h = d.resolution()
+    aw, ah = d.actual_size()
     l, t, r, b = d.insets
-    print(f"Saved {path} (game picture {w}x{h}; cut off Play Games chrome: "
-          f"left {l}, top {t}, right {r}, bottom {b} px)")
+    print(f"Saved {path} ({w}x{h}; game picture on screen is {aw}x{ah}; cut off Play Games "
+          f"chrome: left {l}, top {t}, right {r}, bottom {b} px)")
 
 
 def headless(bot, tracker, events, cycles: int) -> None:
