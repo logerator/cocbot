@@ -39,6 +39,7 @@ SCREENS = [
     ("battle", "btn_surrender"),   # mid-battle the button reads "Surrender"
     ("battle", "btn_end_battle"),
     ("train", "train_window"),
+    ("upgrade", "upgrade_window"), # an "Upgrade X to Level N?" dialog: closed, never confirmed
     ("builder", "builder_window"),
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("multiplayer", "btn_find_match"),
@@ -312,6 +313,8 @@ class Bot:
                 self.tap_tpl("btn_return_home", "return_home", img, wait=2)
             elif name in ("scout", "battle"):
                 self.end_battle(img)
+            elif name == "upgrade":
+                self.d.tap(*self.c.p("upgrade_close"), wait=1, allow=True)
             elif name == "builder":
                 self.d.tap(*self.c.p("builder_close"), wait=1, allow=True)
             elif name == "shop":
@@ -346,7 +349,7 @@ class Bot:
             return
         self.emit("status", "Checking walls")
         n = WallUpgrader(self.d, self.c, self.t, s,
-                         note=lambda m: self.emit("log", m)).run(
+                         note=lambda m: self.emit("log", m), wait=self.wait).run(
             on_upgrade=self.tracker.record_wall, stop=self.stop)
         if n:
             self.emit("log", f"Upgraded {n} wall(s)")
