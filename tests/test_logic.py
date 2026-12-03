@@ -603,6 +603,9 @@ def test_results_rows_are_read_top_to_bottom():
     img = cv2.imread(str(Path(__file__).parent / "fixtures" / "results_band_1874_874.png"))
     t = vision.Templates(Path(__file__).parent.parent / "templates")
     assert read_rows(img, t, "scout_digit") == [1874, 874]
+    # logan's high Town Hall results: three rows, the league bonus box to the right is left out
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "results_band_195830_229495_4693.png"))
+    assert read_rows(img, t, "scout_digit") == [195830, 229495, 4693]
 
 
 def test_spells_land_well_inside_and_spread_out():
