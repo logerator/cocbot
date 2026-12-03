@@ -259,6 +259,9 @@ class SimDevice:
                 self.wrong_upgrades += 1
             elif hit == "confirm" and self.storage[self.pending] >= 300_000:
                 self.storage[self.pending] -= 300_000
+            elif hit == "confirm":  # not enough loot: the game opens the Shop
+                self.state = "shop"
+                return
             if hit in ("confirm", "upgrade_x"):
                 self.state = "home"
         elif s in ("scout", "battle"):

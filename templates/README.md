@@ -34,7 +34,7 @@ recognises, so a missing template means it stops instead of guessing.
 | `btn_surrender.png` | "Surrender" button (same spot, once troops are down) | detecting a battle in progress |
 | `btn_okay.png` | "Okay" on the "Surrender?" dialog (optional) | confirming a surrender |
 | `btn_return_home.png` | "Return Home" on the results screen | detecting results |
-| `shop_window.png` | the Shop's top tab row (the icons next to its red X) | **safety**: if the Shop ever opens, the bot closes it instead of stopping there |
+| `shop_window.png` | **shipped with the bot**: two tabs of the Shop's top tab row | **safety**: if the Shop ever opens, the bot closes it instead of stopping there |
 | `train_window.png` | title area of the Army/Train window | closing it if stuck |
 | `builder_window.png` | "Buildings & Heroes" title of the builder panel | closing it if stuck |
 | `star_earned.png` | the first filled star in the bottom-right during a battle (optional) | ending the battle at the first star (`battle.end_on_star`) |
