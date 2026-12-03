@@ -410,14 +410,13 @@ class Bot:
 
         for skip in range(int(s.get("max_skips", 60)) + 1):
             self.wait(1.5)  # let clouds clear and numbers settle
-            self.zoom_out()  # collector positions and drop edges both assume full zoom-out
+            self.zoom_out()  # the drop edges assume full zoom-out
             img = self.d.screenshot()
-            base = read_base(img, self.c, self.t, self.thr(),
-                             self.cfg["connection"].get("tesseract_cmd"))
-            v = evaluate(base, army, s)
+            base = read_base(img, self.c, self.t, self.cfg["connection"].get("tesseract_cmd"))
+            v = evaluate(base, s)
             label = f"{base.gold:,}g {base.elixir:,}e {base.dark:,}d"
             if v.attack:
-                self.emit("log", f"Attack: {label} ({v.reason})")
+                self.emit("log", f"Attack: {label}")
                 return base
             if skip == int(s.get("max_skips", 60)):
                 self.emit("log", f"Max skips reached, attacking: {label}")
@@ -456,8 +455,7 @@ class Bot:
 
     def fight(self, army: config.Army, base) -> None:
         b = self.settings()["battle"]
-        targets = [(x, y) for x, y, _ in base.full_collectors]
-        steps = attack.plan_attack(army, self.c, targets)
+        steps = attack.plan_attack(army, self.c)
         self.emit("status", f"Attacking ({army.strategy})")
         attack.execute(self.d, self.c, steps, self.stop)
 
@@ -470,7 +468,7 @@ class Bot:
         if img is None:
             raise RuntimeError("Results screen never appeared")
         won, img = self.read_results(img)
-        self.tracker.record_attack(won, Loot(0, army.cost_elixir, army.cost_dark))
+        self.tracker.record_attack(won)
         self.emit("log", f"Won {won.gold:,}g {won.elixir:,}e {won.dark:,}d")
         if img is not None:  # else the game already left the results; go_home sorts it out
             self.tap_tpl("btn_return_home", "return_home", img, wait=2)

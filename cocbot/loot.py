@@ -22,7 +22,7 @@ class Loot:
 
 
 class LootTracker:
-    """Counts loot won from attacks minus what the army cost and walls spent.
+    """Counts loot won from attacks and what walls spent.
 
     Time only counts while the bot is running, so pausing doesn't drag the
     per-hour rate down.
@@ -32,7 +32,6 @@ class LootTracker:
         self._clock = clock
         self._lock = threading.Lock()
         self.won = Loot()
-        self.spent_troops = Loot()
         self.spent_walls = Loot()
         self.attacks = 0
         self.walls_upgraded = 0
@@ -58,12 +57,11 @@ class LootTracker:
             return (self._elapsed + extra) / 3600
 
     # -- events -------------------------------------------------------------
-    def record_attack(self, won: Loot, army_cost: Loot) -> None:
+    def record_attack(self, won: Loot) -> None:
         with self._lock:
             self.won += won
-            self.spent_troops += army_cost
             self.attacks += 1
-        self._log("attack", won, army_cost)
+        self._log("attack", won, Loot())
 
     def record_wall(self, cost: Loot) -> None:
         with self._lock:
@@ -72,14 +70,14 @@ class LootTracker:
         self._log("wall", Loot(), cost)
 
     # -- read ---------------------------------------------------------------
-    def net(self) -> Loot:
-        """Loot won minus army cost (wall spending is an investment, not a loss)."""
+    def total(self) -> Loot:
+        """Loot won from attacks (wall spending is an investment, not a loss)."""
         with self._lock:
-            return self.won - self.spent_troops
+            return self.won
 
     def per_hour(self) -> Loot:
         h = self.hours()
-        n = self.net()
+        n = self.total()
         if h <= 0:
             return Loot()
         return Loot(round(n.gold / h), round(n.elixir / h), round(n.dark / h))
@@ -92,6 +90,6 @@ class LootTracker:
             w = csv.writer(f)
             if new:
                 w.writerow(["time", "event", "gold", "elixir", "dark",
-                            "cost_gold", "cost_elixir", "cost_dark"])
+                            "wall_gold", "wall_elixir", "wall_dark"])
             w.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), kind, won.gold, won.elixir,
                         won.dark, cost.gold, cost.elixir, cost.dark])

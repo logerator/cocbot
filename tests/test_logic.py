@@ -12,10 +12,7 @@ from cocbot.loot import Loot, LootTracker  # noqa: E402
 from cocbot.scout import BaseInfo, evaluate, read_base  # noqa: E402
 from cocbot.walls import resources_to_use  # noqa: E402
 
-SETTINGS = {"min_gold": 200_000, "min_elixir": 200_000, "min_dark": 1000,
-            "min_full_collectors": 3, "min_loot_to_cost": 4.0, "dark_weight": 100}
-ARMY = Army("t", 1, "collector_snipe", cost_elixir=60_000,
-            troops=[TroopDrop(0, 40, "main"), TroopDrop(1, 10, "cleanup")])
+SETTINGS = {"min_gold": 200_000, "min_elixir": 200_000, "min_dark": 1000}
 
 
 @pytest.fixture(scope="module")
@@ -29,23 +26,33 @@ def test_config_loads():
 
 
 def test_evaluate_accepts_good_base():
-    v = evaluate(BaseInfo(400_000, 400_000, 3000, [(0, 0, "g")] * 4), ARMY, SETTINGS)
-    assert v.attack and v.score > 4
+    assert evaluate(BaseInfo(400_000, 400_000, 3000), SETTINGS).attack
 
 
 @pytest.mark.parametrize("base,word", [
-    (BaseInfo(100_000, 400_000, 3000, [(0, 0, "g")] * 4), "gold"),
-    (BaseInfo(400_000, 400_000, 3000, [(0, 0, "g")] * 2), "collectors"),
+    (BaseInfo(100_000, 400_000, 3000), "gold"),
+    (BaseInfo(400_000, 100_000, 3000), "elixir"),
+    (BaseInfo(400_000, 400_000, 500), "dark"),
 ])
 def test_evaluate_rejects(base, word):
-    v = evaluate(base, ARMY, SETTINGS)
+    v = evaluate(base, SETTINGS)
     assert not v.attack and word in v.reason
 
 
-def test_evaluate_rejects_expensive_army():
-    pricey = Army("p", 1, "edge_spread", cost_elixir=500_000)
-    v = evaluate(BaseInfo(300_000, 300_000, 2000, [(0, 0, "g")] * 5), pricey, SETTINGS)
-    assert not v.attack and "loot/cost" in v.reason
+def test_old_cost_and_collector_settings_are_dropped(tmp_path):
+    import yaml
+    from cocbot.config import save
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump({
+        "scouting": {"min_gold": 1, "min_full_collectors": 3, "min_loot_to_cost": 4.0,
+                     "dark_weight": 100},
+        "armies": [{"name": "a", "strategy": "collector_snipe", "cost_elixir": 60000,
+                    "cost_dark": 0, "troops": []}]}))
+    cfg = load(p)
+    assert cfg["_armies"][0].strategy == "edge_spread"
+    save(cfg, p)
+    text = p.read_text()
+    assert "cost" not in text and "collector" not in text and "dark_weight" not in text
 
 
 def test_loot_tracker_rate_ignores_paused_time():
@@ -53,8 +60,8 @@ def test_loot_tracker_rate_ignores_paused_time():
     t = LootTracker(clock=lambda: now[0])
     t.start(); now[0] = 1800; t.pause()          # 30 min running
     now[0] = 9999                                 # paused time should not count
-    t.record_attack(Loot(500_000, 300_000, 2000), Loot(0, 100_000, 0))
-    assert t.per_hour() == Loot(1_000_000, 400_000, 4000)
+    t.record_attack(Loot(500_000, 300_000, 2000))
+    assert t.per_hour() == Loot(1_000_000, 600_000, 4000)
 
 
 def test_split_and_spread_drop_every_unit():
@@ -63,7 +70,7 @@ def test_split_and_spread_drop_every_unit():
     for strat in attack.STRATEGIES:
         army = Army("a", 1, strat, troops=[TroopDrop(0, 37, "tank"), TroopDrop(1, 53, "main"),
                                           TroopDrop(2, 11, "cleanup")])
-        steps = attack.plan_attack(army, c, [(400, 300), (1200, 600)])
+        steps = attack.plan_attack(army, c)
         assert sum(n for s in steps for _, n in s.drops) == 101
         assert steps[0].slot == 0  # tanks go first
 
@@ -71,7 +78,7 @@ def test_split_and_spread_drop_every_unit():
 def test_drop_points_avoid_troop_bar():
     c = Coords()
     army = Army("a", 1, "edge_spread", troops=[TroopDrop(0, 200, "main")])
-    for s in attack.plan_attack(army, c, []):
+    for s in attack.plan_attack(army, c):
         for (x, y), _ in s.drops:
             assert y < 785
 
@@ -86,9 +93,8 @@ def test_vision_reads_sim_bases(templates):
     d, c = sim.SimDevice(seed=7), Coords()
     d.tap(*c.p("attack_button")); d.tap(*c.p("find_match"))
     for _ in range(15):
-        info = read_base(d.screenshot(), c, templates, 0.8)
+        info = read_base(d.screenshot(), c, templates)
         assert (info.gold, info.elixir, info.dark) == (d.base.gold, d.base.elixir, d.base.dark)
-        assert info.collector_count == d.base.full_count
         d.tap(*c.p("next_base"))
 
 
@@ -398,3 +404,13 @@ def test_results_are_read_once_the_numbers_stop_counting(templates):
     bot.number = lambda img, region: next(counts) if region == "result_gold" else 0
     won, img = bot.read_results(None)
     assert won == Loot(900, 0, 0) and img is not None
+
+
+def test_walls_only_start_upgrades_they_can_pay_for(templates):
+    from cocbot.walls import WallUpgrader
+    cfg = load()
+    cfg["walls"].update(keep_gold=5_000, keep_elixir=5_000)
+    w = WallUpgrader(sim.SimDevice(seed=1), Coords(), templates, cfg)
+    assert w._affordable(10_000, Loot(15_000, 0, 0), ["gold"])
+    assert not w._affordable(10_000, Loot(14_999, 0, 0), ["gold"])
+    assert w._affordable(10_000, Loot(0, 20_000, 0), ["gold", "elixir"])

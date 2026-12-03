@@ -37,15 +37,7 @@ recognises, so a missing template means it stops instead of guessing.
 | `shop_window.png` | the Shop's top tab row (the icons next to its red X) | **safety**: if the Shop ever opens, the bot closes it instead of stopping there |
 | `train_window.png` | title area of the Army/Train window | closing it if stuck |
 | `builder_window.png` | "Buildings & Heroes" title of the builder panel | closing it if stuck |
-| `collector_gold_full.png` | a gold mine that is visibly full, while scouting | full-collector detection |
-| `collector_elixir_full.png` | a full elixir collector | full-collector detection |
-| `drill_full.png` | a full dark elixir drill | full-collector detection |
 | `star_earned.png` | the first filled star in the bottom-right during a battle (optional) | ending the battle at the first star (`battle.end_on_star`) |
-
-Collectors look different per level. Add one variant per level you see often
-(`collector_gold_full_2.png` etc). Crop the full-looking part only, so empty
-collectors don't match. Raise `match_threshold` in config.yaml if empty ones
-still get counted.
 
 ## For wall upgrades
 

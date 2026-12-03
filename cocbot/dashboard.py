@@ -89,7 +89,6 @@ class Dashboard:
         self.vars = {}
         fields = [("Min gold", "scouting", "min_gold", s), ("Min elixir", "scouting", "min_elixir", s),
                   ("Min dark", "scouting", "min_dark", s),
-                  ("Full collectors", "scouting", "min_full_collectors", s),
                   ("Keep gold", "walls", "keep_gold", w), ("Keep elixir", "walls", "keep_elixir", w)]
         for i, (label, section, key, src) in enumerate(fields):
             r, c = 1 + i // 2, (i % 2) * 2
@@ -176,13 +175,13 @@ class Dashboard:
         running = self.bot.running
         self.btn.config(text="Stop" if running else "Start", bg="#c0392b" if running else ACCENT,
                         activebackground="#c0392b" if running else ACCENT)
-        ph, net, t = self.tracker.per_hour(), self.tracker.net(), self.tracker
+        ph, won, t = self.tracker.per_hour(), self.tracker.total(), self.tracker
         for k in ("gold", "elixir", "dark"):
             self.rate[k].config(text=short(getattr(ph, k)))
         h = t.hours()
         self.summary.config(
             text=f"{t.attacks} attacks · {t.walls_upgraded} walls · {int(h)}h {int(h * 60) % 60:02d}m"
-                 f" · net {short(net.gold)} / {short(net.elixir)} / {short(net.dark)}")
+                 f" · won {short(won.gold)} / {short(won.elixir)} / {short(won.dark)}")
         self.root.after(500, self._poll)
 
     def run(self) -> None:
