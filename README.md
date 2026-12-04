@@ -29,8 +29,9 @@ What it does:
   log. Nothing on it needs clicking while the bot runs (moving the mouse stops the bot).
 - **Phone view.** The same stats, read-only, at `http://<your PC>:8765` on any phone on
   the same home network (the PC can be on Ethernet). Away from home, install Tailscale
-  (free) on the PC and the phone, sign in to the same account on both, and open
-  `http://<the PC's Tailscale address>:8765`: it stays private to your devices. The address shows at the top of the dashboard. Windows may ask once
+  (free) on the PC and the phone and sign in to the same account on both: the dashboard
+  then shows the PC's Tailscale address, which works on mobile data and stays private
+  to your devices. The address shows at the top of the dashboard. Windows may ask once
   whether Python can use the network: allow it on private networks. Set
   `dashboard: {phone_port: 0}` in config.yaml to turn it off, or another number to move it.
 - **Switches armies and strategies.** Three presets ship in
@@ -64,12 +65,14 @@ much higher than real ones.
 3. **Window:** the bot finds the window whose title contains
    `connection.window_title` ("Clash of Clans"). On start it resizes the window
    so the game picture is exactly `game_size` (1600x900). The Play Games title
-   bar, sidebar and any black bars are measured on every start. Play Games
-   changes them with the window's state. Only flat black/grey edges count,
-   and a result that isn't 16:9 is ignored in favour of the last good one
-   (`window_insets.json`). The window is only resized if the size is wrong,
-   and it's never moved. If a capture ever shows the sidebar, run
-   `python main.py --capture --remeasure` on the home screen.
+   bar, sidebar and any black bars are measured fresh every time you run
+   `python main.py` (the same as `--capture --remeasure`), so have the game on
+   the home screen when you start it. Play Games changes them with the
+   window's state. Only flat black/grey edges count. Pressing Start measures
+   again, and so does a screen the bot doesn't recognise, once, before it
+   stops; those two keep the last good result (`window_insets.json`) when the
+   new one isn't 16:9. The window is only resized if the size is wrong, and
+   it's never moved.
    If your screen is too small for 1600x900, set `game_size: [1280, 720]`
    (it has to stay 16:9).
 4. **Keep the window visible.** Screenshots are copied from the screen, so

@@ -302,6 +302,17 @@ class Bot:
         where = f" Screenshot saved to {path}." if path else ""
         return RuntimeError(f"{what} Stopped instead of tapping blindly.{where}")
 
+    def _remeasure(self) -> bool:
+        """Measure the game window again (it may have been moved, resized or redrawn)."""
+        if not hasattr(self.d, "remeasure"):
+            return False
+        try:
+            self.d.remeasure()
+            return True
+        except Exception:
+            log.exception("Could not measure the game window again")
+            return False
+
     def _run(self) -> None:
         missing = self.missing_templates()
         if missing:
@@ -311,6 +322,7 @@ class Bot:
             return
         if hasattr(self.d, "reset_failsafe"):
             self.d.reset_failsafe()  # the click on Start moved the mouse
+        self._remeasure()
         self.tracker.start()
         self._started = time.monotonic()      # stop_after counts from each Start
         self._walls_at_start = self.tracker.walls_upgraded
@@ -398,13 +410,18 @@ class Bot:
         somewhere and hoping: a blind tap once landed on the gem bar and opened
         the Shop.
         """
-        unknown = 0
+        unknown, remeasured = 0, False
         for _ in range(12):
             name, img = self.screen()
             if name == "home":
                 return
             if name == "unknown":
                 unknown += 1
+                if unknown >= 4 and not remeasured and self._remeasure():
+                    # a wrong game-picture measurement crops every screenshot: try once more
+                    self.emit("log", "Screen not recognised; measured the game window again")
+                    unknown, remeasured = 0, True
+                    continue
                 if unknown >= 4:
                     raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
                 self.wait(1.5)
@@ -415,6 +432,11 @@ class Bot:
                 # close tap hit the gem bar's + (the Shop). Treat it as unrecognised.
                 log.warning("'%s' matched only weakly; not tapping its close X", name)
                 unknown += 1
+                if unknown >= 4 and not remeasured and self._remeasure():
+                    # a wrong game-picture measurement crops every screenshot: try once more
+                    self.emit("log", "Screen not recognised; measured the game window again")
+                    unknown, remeasured = 0, True
+                    continue
                 if unknown >= 4:
                     raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
                 self.wait(1.5)

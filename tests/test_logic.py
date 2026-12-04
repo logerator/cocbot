@@ -205,6 +205,31 @@ def test_go_home_stops_on_an_unknown_screen_without_tapping(templates, tmp_path,
     assert dev.taps == 0
 
 
+def test_go_home_remeasures_the_window_once_before_stopping(templates, monkeypatch):
+    dev = sim.SimDevice(seed=1)
+    dev.state = "blank"
+    calls = []
+
+    def remeasure():  # a wrong measurement cropped the screenshots; measuring fixes them
+        calls.append(1)
+        dev.state = "home"
+    dev.remeasure = remeasure
+    bot = _bot(templates, dev)
+    monkeypatch.setattr(bot, "wait", lambda s: None)
+    bot.go_home()
+    assert calls == [1] and dev.taps == 0
+
+
+def test_phone_address_uses_tailscale_when_installed(monkeypatch):
+    from cocbot import web
+    monkeypatch.setattr(web, "tailscale_address", lambda: "100.70.28.120")
+    ip, how = web.phone_address()
+    assert ip == "100.70.28.120" and "Tailscale" in how
+    monkeypatch.setattr(web, "tailscale_address", lambda: None)
+    monkeypatch.setattr(web, "addresses", lambda: ["192.168.0.4"])
+    assert web.phone_address() == ("192.168.0.4", "same home network as this PC")
+
+
 def test_go_home_closes_the_shop(templates):
     dev = sim.SimDevice(seed=1)
     dev.state = "shop"

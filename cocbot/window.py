@@ -205,6 +205,10 @@ class WindowDevice:
             self._fit_game()
             self._update_insets(use_cache=False)
 
+    def remeasure(self) -> None:
+        """Measure the game picture again: on Start, and when a screen isn't recognised."""
+        self.connect()
+
     def _fit_game(self) -> None:
         l, t, r, b = self.insets
         self.fit_client(self.game_size[0] + l + r, self.game_size[1] + t + b)

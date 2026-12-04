@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import shutil
 import socket
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -47,10 +50,41 @@ def addresses() -> list[str]:
     return sorted(unique, key=lambda ip: not _private_lan(ip))
 
 
+TAILSCALE_EXE = r"C:\Program Files\Tailscale\tailscale.exe"
+
+
+def tailscale_address() -> str | None:
+    """This PC's Tailscale address, asked from the Tailscale app, or None without it.
+
+    VPN apps and Tailscale all use 100.64-127.x addresses, so the address alone
+    can't say which one is Tailscale's.
+    """
+    exe = shutil.which("tailscale") or (TAILSCALE_EXE if os.path.exists(TAILSCALE_EXE) else None)
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=5,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    ip = out.strip().splitlines()[0].strip() if out.strip() else ""
+    return ip if ip.count(".") == 3 else None
+
+
+def phone_address() -> tuple[str, str]:
+    """The address to show for the phone page, and how a phone reaches it."""
+    ts = tailscale_address()
+    if ts:
+        return ts, "Tailscale: works on mobile data with the Tailscale app on the phone"
+    found = addresses()
+    if found and _private_lan(found[0]):
+        return found[0], "same home network as this PC"
+    return (found[0] if found else "127.0.0.1"), "may not be reachable from a phone"
+
+
 def local_address() -> str:
     """The address to show for the phone page."""
-    found = addresses()
-    return found[0] if found else "127.0.0.1"
+    return phone_address()[0]
 
 
 def serve(snapshot, port: int, host: str = "0.0.0.0"):
