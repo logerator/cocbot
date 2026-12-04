@@ -28,6 +28,12 @@ SELECT_TIMEOUT = 5.0  # the camera glides to the wall before its label and butto
 DIALOG_TIMEOUT = 5.0  # the game can take a few seconds to open a dialog or spend loot
 PANEL_SHIFT = 435     # px the builder panel pushes the resource bars to the left
 ROW_BOTTOM = 750      # a Wall row whose word sits lower than this is cut off by the list's end
+# How far the builder list gets scrolled looking for a Wall row. The list stops moving at
+# its end, which ends the search sooner. When neither resource covers a wall, the game
+# moves the Wall row from "Suggested upgrades" down into "Other upgrades", below every
+# building and hero: 4 scrolls didn't reach it, and the bot stopped for "no walls left".
+MAX_SCROLLS = 15
+LIST_AREA = (1175, 60, 425, 740)   # the builder list, for telling whether it still scrolls
 # The price on the dialog's gold Confirm button (1600x900). The game draws it red when
 # there isn't enough loot; pressing Confirm then only opens the Shop.
 CONFIRM_PRICE_AREA = (1040, 785, 1190, 818)
@@ -116,8 +122,13 @@ class WallUpgrader:
         else:
             self.note("Walls: builder menu didn't open (or builder_window.png is missing)")
             return None
-        for _ in range(4):
-            hit, price = self._cheapest_wall_row(thr)
+        last = first = None
+        for scrolls in range(MAX_SCROLLS + 1):
+            hit, price, img = self._cheapest_wall_row(thr)
+            first = img if first is None else first
+            if not hit and last is not None and self._same_list(last, img):
+                break    # the last scroll didn't move the list: its end, all of it seen
+            last = img
             if hit:
                 if price and not self._affordable(price, before, use):
                     self.note(f"Walls: the next wall costs {price:,}, more than there is to "
@@ -134,12 +145,14 @@ class WallUpgrader:
                 if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
                     self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
                 return None
+            if scrolls == MAX_SCROLLS:
+                break
             # plain fixed scroll of the builder list, from lower to upper in the panel
             x, y = self.c.p("builder_list")
             dy = self.c.scale(0, 250)[1]
             self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
         self.no_wall_row = True
-        path = self._debug_shot("no_row")
+        path = self._debug_shot("no_row", first)   # the top of the list, as first seen
         if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
         if not quiet:
@@ -169,6 +182,17 @@ class WallUpgrader:
         ("Wall" at level 4 for 10 000, "Wall x 74" at level 2 for 1 000), and the cheap
         one is the one worth spending on."""
         img = self._settled_screenshot()
+        hit, price = self._cheapest_in(img, thr)
+        return hit, price, img
+
+    def _same_list(self, a, b) -> bool:
+        """Whether two screenshots show the builder list at the same scroll position."""
+        x, y = self.c.scale(*LIST_AREA[:2])
+        w, h = self.c.scale(*LIST_AREA[2:])
+        ca, cb = crop(a, (x, y, w, h)), crop(b, (x, y, w, h))
+        return ca.shape == cb.shape and abs(ca.astype("int16") - cb.astype("int16")).mean() < 2
+
+    def _cheapest_in(self, img, thr: float):
         # A row cut off by the bottom of the list (its "Wall" at y=782) didn't select a
         # wall when tapped. Leave such rows out: the scroll below brings them up.
         bottom = self.c.scale(0, ROW_BOTTOM)[1]
@@ -239,7 +263,7 @@ class WallUpgrader:
                 return False
             self._wait(0.4)
 
-    def _debug_shot(self, what: str):
+    def _debug_shot(self, what: str, img=None):
         """Save the screen as screenshots/walls_<what>_<time>.png for the next bug report."""
         try:
             import cv2
@@ -247,7 +271,7 @@ class WallUpgrader:
             out = Path(__file__).resolve().parent.parent / "screenshots"
             out.mkdir(exist_ok=True)
             path = out / f"walls_{what}_{time.strftime('%Y%m%d_%H%M%S')}.png"
-            cv2.imwrite(str(path), self.d.screenshot())
+            cv2.imwrite(str(path), self.d.screenshot() if img is None else img)
             return path
         except Exception:  # a failed debug screenshot must not hide the real problem
             log.exception("Could not save walls screenshot")

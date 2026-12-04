@@ -258,7 +258,8 @@ stop_after:
 `alternate` and `both` skip a resource the wall's price would push below its
 `keep_` amount. The builder menu only lists things that can still be upgraded,
 so if there's no Wall row twice in a row, every wall is maxed for this Town Hall.
-A miss right after an upgrade (the panel stays open then) gets a second look in a
+The bot scrolls the whole list for it: when neither resource covers a wall, the game
+moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel stays open then) gets a second look in a
 freshly opened panel before it counts. Each miss saves `screenshots/walls_no_row_*.png`.
 
 ## Files
