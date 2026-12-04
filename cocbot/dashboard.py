@@ -303,11 +303,13 @@ class Dashboard:
         self.bb_vars = {
             "cart_every_minutes": tk.StringVar(value=str(bb.get("cart_every_minutes", 30))),
             "wait_after_deploy": tk.StringVar(value=str(bb.get("wait_after_deploy", 200))),
+            "stall_seconds": tk.StringVar(value=str(bb.get("stall_seconds", 10))),
             "spacing_lo": tk.StringVar(value=f"{spacing[0] * 100:g}"),
             "spacing_hi": tk.StringVar(value=f"{spacing[1] * 100:g}"),
         }
         rows = [("Check Elixir Cart every (min, 0 = never)", "cart_every_minutes"),
                 ("End battle after (s)", "wait_after_deploy"),
+                ("End if damage % stalls for (s, 0 = never)", "stall_seconds"),
                 ("Drop spacing from (% of edge)", "spacing_lo"),
                 ("Drop spacing to (% of edge)", "spacing_hi")]
         for i, (label, key) in enumerate(rows):
@@ -565,7 +567,7 @@ class Dashboard:
         """Builder base tab values into cfg["builder_base"] (call under the cfg lock)."""
         bb = self.cfg.setdefault("builder_base", {})
         v = self.bb_vars
-        for key in ("cart_every_minutes", "wait_after_deploy"):
+        for key in ("cart_every_minutes", "wait_after_deploy", "stall_seconds"):
             try:
                 bb[key] = max(0, int(v[key].get().strip() or 0))
             except ValueError:

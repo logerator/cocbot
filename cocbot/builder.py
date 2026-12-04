@@ -18,17 +18,23 @@ import time
 from . import attack, config
 from .coords import BB_SLOTS
 from .loot import Loot
-from .vision import crop, find_one, find_one_scaled, has_digit_templates, read_groups, read_rows
+from .vision import crop, find_one, has_digit_templates, read_groups, read_rows
 
 # Templates builder base mode can't run without (all shipped in templates/).
 REQUIRED = ["bb_btn_attack", "bb_btn_find_now", "bb_battle",
             "bb_btn_return_home"]
 EDGES = ["top_left", "top_right", "bottom_left", "bottom_right"]
 DEPLOY_ABILITY_DELAY = 0.5  # "on deploy": tap the card again this long after the drop
-CART_THRESHOLD = 0.8       # the cart is a 3D object on varying ground: matched at 0.95+
-# The cart's size depends on the zoom: fully zoomed out it is smaller than in the
-# screenshots the templates were cut from.
-CART_SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.55, 0.5, 0.45, 1.1, 1.2)
+CART_THRESHOLD = 0.75      # the cart is a 3D object on varying ground: matched at 0.94+
+                           # on logan's screens, nothing else above 0.52
+# The cart's size depends on the zoom: the templates were cut zoomed out, and at other
+# zooms it measured 0.65-0.8 of that. Every size from 1.3 down to 0.4 is tried.
+CART_SCALES = tuple(round(1.3 - i * 0.05, 2) for i in range(19))
+REDEPLOY_SECONDS = 8       # after a stage's drop, keep dropping cards that turn up in
+                           # colour this long (the troop bar can still be sliding in)
+DAMAGE_CHANGE = 25         # pixels of the "38%" that must differ to count as a change
+DAMAGE_MIN = 30            # fewer white pixels than this: the % isn't on screen
+DAMAGE_GRACE = 10          # extra seconds allowed before a stage's first damage
 CART_ZOOM_TICKS = 15
 CART_SCROLL = ((800, 260), (800, 640))   # drag from open ground above the base, downward
 
@@ -41,6 +47,32 @@ def collect_ready(img, coords) -> bool:
     w, h = coords.scale(90, 28)
     part = img[y - h:y + h, x - w:x + w]
     return part.size > 0 and cv2.cvtColor(part, cv2.COLOR_BGR2HSV)[..., 1].mean() > 60
+
+
+def occupied_cards(img, coords) -> list[int]:
+    """Troop bar slots holding a card, in colour or grey (empty slots are dark, ~45
+    brightness)."""
+    import cv2
+    out = []
+    for i in range(BB_SLOTS):
+        x, y = coords.bb_card(i)
+        w, h = coords.scale(35, 35)
+        part = img[max(0, y - h):y + h, max(0, x - w):x + w]
+        if part.size and cv2.cvtColor(part, cv2.COLOR_BGR2HSV)[..., 2].mean() > 100:
+            out.append(i)
+    return out
+
+
+def damage_mask(img, coords):
+    """The white digits of the Overall Damage % (bottom right) as a mask, or None when
+    it isn't on screen (it shows once troops are down)."""
+    import cv2
+    part = crop(img, coords.r("bb_damage_pct"))
+    if part.size == 0:
+        return None
+    hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
+    mask = (hsv[..., 2] > 200) & (hsv[..., 1] < 50)
+    return mask if mask.sum() >= DAMAGE_MIN else None
 
 
 def available_cards(img, coords) -> list[int]:
@@ -96,17 +128,28 @@ class BuilderBase:
         if every <= 0 or (last is not None and time.monotonic() - last < every * 60):
             return
         b._cart_checked = time.monotonic()
-        hit = self.find_cart(b.d.screenshot())
+        img = b.d.screenshot()
+        hit = self.find_cart(img)
         if not hit and hasattr(b.d, "zoom_out"):
             b.emit("status", "Builder base: zooming out to find the Elixir Cart")
             b.d.zoom_out(CART_ZOOM_TICKS,
                          bool(b.cfg["connection"].get("zoom_with_ctrl", False)))
+            hit = self.find_cart(b.d.screenshot())
+        if not hit and hasattr(b.d, "swipe"):
             # Dragging the ground down scrolls the camera up, toward the cart. Nothing is
             # selected on the builder base home, so a drag only moves the camera.
-            b.d.swipe(*b.c.scale(*CART_SCROLL[0]), *b.c.scale(*CART_SCROLL[1]), wait=1.0)
-            hit = self.find_cart(b.d.screenshot())
+            b.d.swipe(*b.c.scale(*CART_SCROLL[0]), *b.c.scale(*CART_SCROLL[1]), wait=1.5)
+            for _ in range(2):   # the camera can still be gliding after the drag
+                img = b.d.screenshot()
+                hit = self.find_cart(img)
+                if hit:
+                    break
+                b.wait(1.0)
         if not hit:
-            b.emit("log", "Elixir Cart not in view; trying again later")
+            path = self.save_miss(img)
+            b.emit("log", f"Elixir Cart not in view (best match {self._cart_score:.2f}, "
+                          f"needs {CART_THRESHOLD}); trying again later"
+                   + (f". Screen saved to {path}" if path else ""))
             return
         b.emit("status", "Builder base: checking the Elixir Cart")
         from .bot import UnsafeTap
@@ -131,9 +174,39 @@ class BuilderBase:
             b.emit("log", "Elixir Cart is empty")
         b.go_home("bb_home")   # closes the window (its X, once it's surely the cart)
 
+    def cart_match(self, img) -> tuple[float, tuple[int, int] | None]:
+        """The best match of the cart pictures at every size: (score, centre)."""
+        import cv2
+        best = (0.0, None)
+        for tpl in self.bot.t.get("bb_elixir_cart", warn=False):
+            for s in CART_SCALES:
+                t = tpl if s == 1.0 else cv2.resize(
+                    tpl, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+                th, tw = t.shape[:2]
+                if th < 10 or th > img.shape[0] or tw > img.shape[1]:
+                    continue
+                _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(img, t, cv2.TM_CCOEFF_NORMED))
+                if score > best[0]:
+                    best = (float(score), (x + tw // 2, y + th // 2))
+        return best
+
     def find_cart(self, img):
-        return find_one_scaled(img, self.bot.t.get("bb_elixir_cart", warn=False),
-                               CART_THRESHOLD, scales=CART_SCALES)
+        score, hit = self.cart_match(img)
+        self._cart_score = score
+        return hit if score >= CART_THRESHOLD else None
+
+    def save_miss(self, img) -> str | None:
+        """Keep the last screen the cart wasn't found on: screenshots/cart_not_found.png."""
+        try:
+            import cv2
+            from pathlib import Path
+            out = Path(__file__).resolve().parent.parent / "screenshots"
+            out.mkdir(exist_ok=True)
+            path = out / "cart_not_found.png"
+            cv2.imwrite(str(path), img)
+            return str(path)
+        except Exception:
+            return None
 
     def cart_amount(self, img) -> int | None:
         """The elixir in the cart, from "511000 / 1600000" under Defense Rewards."""
@@ -184,13 +257,18 @@ class BuilderBase:
         """Drop every card still in colour on one random edge, a random spacing apart, the
         hero at a random spot among them. Returns (edge, the cards dropped)."""
         b = self.bot
-        s = b.settings()
-        bb, bs = s["builder_base"], s["battle"]
         cards = available_cards(img, coords)
         side = self.rng.choice(EDGES)
         if not cards:
             b.emit("log", "No troop cards left to drop")
             return side, []
+        return side, self.drop(cards, side, coords)
+
+    def drop(self, cards: list[int], side: str, coords) -> list[int]:
+        """Drop these cards on one edge, a random spacing apart, in random order."""
+        b = self.bot
+        s = b.settings()
+        bb, bs = s["builder_base"], s["battle"]
         a, z = coords.edge(side)
         gap = config.range_setting(bb, "spacing", (0.06, 0.14))
         spots = attack.spaced_points(a, z, len(cards), gap, self.rng)
@@ -205,7 +283,7 @@ class BuilderBase:
             b.d.tap(*coords.bb_card(card), wait=0.2)
             b.d.tap(*spot, wait=self.rng.uniform(*interval))
             dropped.append(card)
-        return side, dropped
+        return dropped
 
     # -- abilities ------------------------------------------------------------------------
     def plan_abilities(self, cards: list[int], abilities: dict) -> None:
@@ -247,14 +325,61 @@ class BuilderBase:
             else:
                 del self._abilities[card]
 
+    def start_stage(self, side: str, cards: list[int], stage2: bool) -> None:
+        now = time.monotonic()
+        self._stage = {"start": now, "side": side, "dropped": set(cards), "stage2": stage2,
+                       "retried": False}
+        self._mask, self._changed, self._hit = None, now, False
+
+    def redeploy(self, img, coords, s: dict) -> None:
+        """For a few seconds after a stage's drop, drop any card that comes up in colour
+        (stage 2's bar can still be filling). Then, in stage 2, tap every other card once
+        more, grey ones too, in case it can go down again (logan: everything should try)."""
+        st = self._stage
+        if st is None or self.bot.stop.is_set():
+            return
+        if time.monotonic() - st["start"] <= REDEPLOY_SECONDS:
+            cards = [c for c in available_cards(img, coords) if c not in st["dropped"]]
+            why = "Dropping cards that came up late"
+        elif st["stage2"] and not st["retried"]:
+            st["retried"] = True
+            cards = [c for c in occupied_cards(img, coords) if c not in st["dropped"]]
+            why = "Stage 2: trying the other cards again"
+        else:
+            return
+        if not cards:
+            return
+        self.bot.emit("log", f"{why}: {', '.join('hero' if c == 0 else str(c) for c in cards)}")
+        dropped = self.drop(cards, st["side"], coords)
+        st["dropped"] |= set(dropped)
+        self.plan_abilities(dropped, s.get("abilities") or {})
+
+    def stalled(self, img, coords, limit: float) -> bool:
+        """Whether the Overall Damage % has stayed the same for `limit` seconds (a little
+        longer before the stage's first damage, while the troops walk in). Unreadable
+        frames don't count toward it."""
+        now = time.monotonic()
+        mask = damage_mask(img, coords)
+        if mask is None:
+            self._changed = now
+            return False
+        if self._mask is None or mask.shape != self._mask.shape \
+                or (mask ^ self._mask).sum() > DAMAGE_CHANGE:
+            if self._mask is not None:
+                self._hit = True
+            self._mask, self._changed = mask, now
+            return False
+        return now - self._changed >= limit + (0 if self._hit else DAMAGE_GRACE)
+
     def watch(self, coords, s: dict) -> tuple[str | None, bool]:
-        """Wait for the results, firing abilities as they come due. The game ends a builder
-        base battle by itself once every troop is down, so there's no idle check. When stage
-        2 starts ("Battle starts in" again), drop what's left. Returns (why to end it, or
-        None if it ended; whether stage 2 came up)."""
+        """Wait for the results, firing abilities as they come due, and end the battle when
+        the damage % stops going up (stall_seconds). When stage 2 starts ("Battle starts
+        in" again), drop what's left. Returns (why to end it, or None if it ended; whether
+        stage 2 came up)."""
         b = self.bot
         start = time.monotonic()
         cap = s.get("wait_after_deploy", 200)
+        stall = float(s.get("stall_seconds", 10) or 0)
         stage2, starts_seen = False, 0
         while time.monotonic() - start < cap:
             name, img = b.screen()
@@ -264,16 +389,24 @@ class BuilderBase:
             # seconds after our drops, it means stage 2 is waiting for troops.
             countdown = find_one(img, b.t.get("bb_stage2", warn=False), b.thr())
             starts_seen = starts_seen + 1 if countdown else 0
+            if countdown:
+                self._changed = time.monotonic()   # between stages isn't a stall
             if not stage2 and starts_seen >= 2 and time.monotonic() - start > 4:
                 stage2 = True
                 b.emit("log", "Stage 2: dropping the cards that are left")
                 b.emit("status", "Builder base: attacking stage 2")
                 self._abilities.clear()      # stage 1's troops are gone
                 self._star = False           # stage 2 has its own stars
-                side, cards = self.deploy(img, coords)
+                b.wait(1.0)                  # let the troop bar fill
+                side, cards = self.deploy(b.d.screenshot(), coords)
+                self.start_stage(side, cards, stage2=True)
                 self.plan_abilities(cards, s.get("abilities") or {})
                 continue
+            if not countdown:            # stage 2 waiting: that's for the code above
+                self.redeploy(img, coords, s)
             self.fire_abilities(img, coords)
+            if stall and self.stalled(img, coords, stall):
+                return f"damage hasn't gone up for {stall:g}s", stage2
             b.wait(1.0)
         return f"time limit ({cap}s)", stage2
 
@@ -287,7 +420,9 @@ class BuilderBase:
         b.wait(1.0)   # let the troop bar finish sliding in
         img = b.d.screenshot()
         self._abilities, self._star, self._warned_star = {}, False, False
+        self._stage = None
         side, cards = self.deploy(img, coords)
+        self.start_stage(side, cards, stage2=False)
         self.plan_abilities(cards, s.get("abilities") or {})
         reason, stage2 = self.watch(coords, s)
         if reason:

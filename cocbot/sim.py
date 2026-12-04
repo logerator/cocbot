@@ -181,6 +181,11 @@ class SimDevice:
             self.state = "bb_home"
         self.stage2 = False          # tests: wiping stage 1 opens stage 2
         self.star_after: float | None = None  # tests: first star this many s after the drops
+        self.damage_rate: float | None = None  # tests: Overall Damage % gained per second
+        self.damage_cap = 100                 # tests: ... until it reaches this
+        self.damage_t0: float | None = None   # the battle's first drop
+        self.late_cards: dict[int, float] = {}  # tests: stage 2 card -> s until it shows
+        self.stage2_at: float | None = None
         self.cart = 400_000          # elixir in the Elixir Cart (0 = Collect is grey)
         self.cart_collected = 0      # elixir collected from it (tests)
         self.bb_battles = 0
@@ -268,12 +273,24 @@ class SimDevice:
         self.state = "results"
         self.battle_start = None
 
+    def damage(self) -> int | None:
+        if self.damage_rate is None or self.damage_t0 is None:
+            return None
+        return int(min(self.damage_cap, self.damage_rate * (time.monotonic() - self.damage_t0)))
+
     def _tick(self) -> None:
+        if self.state == "bb_battle2" and self.stage2_at is not None:
+            for card, after in self.late_cards.items():
+                if self.bb_cards.get(card) is None and time.monotonic() - self.stage2_at >= after:
+                    self.bb_cards[card] = True
         if self.state in ("battle", "bb_battle", "bb_battle2") and self.battle_start is not None:
             if time.monotonic() - self.battle_start >= self.battle_seconds:
                 if self.state == "bb_battle" and self.stage2:
                     self.state, self.battle_start = "bb_battle2", None
                     self.bb_cards.update({0: True, 7: True, 8: True})  # hero + 2 new cards
+                    for card in self.late_cards:
+                        self.bb_cards[card] = None     # still sliding in
+                    self.stage2_at = time.monotonic()
                     self.selected, self.bb_dropped = None, 0
                 else:
                     self._finish_battle()
@@ -300,6 +317,7 @@ class SimDevice:
             if hit == "bb_btn_find_now":
                 self.bb_cards = {i: True for i in range(7)}   # hero + 6 troop groups
                 self.selected, self.bb_dropped, self.battle_start = None, 0, None
+                self.damage_t0, self.stage2_at = None, None
                 self.bb_battles += 1
                 self.state = "bb_battle"
             elif hit == "bb_close":
@@ -316,6 +334,8 @@ class SimDevice:
                 self.bb_dropped += 1
                 self.bb_drops.append((x, y))
                 self.battle_start = time.monotonic()  # the stage runs on after the last drop
+                if self.damage_t0 is None:
+                    self.damage_t0 = self.battle_start
         elif s == "home":
             if hit == "btn_attack":
                 self.state = "multiplayer"
@@ -418,6 +438,11 @@ class SimDevice:
                 col = ((40, 40, 40) if state is None else (200, 80, 160) if state
                        else (130, 130, 130))      # empty slot / in colour / used (grey)
                 cv2.rectangle(img, (cx - 44, sy - 50), (cx + 44, sy + 50), col, -1)
+            pct = self.damage()
+            if pct is not None:
+                x, y, w, h = C.REGIONS["bb_damage_pct"]
+                cv2.putText(img, f"{pct}%", (x + 10, y + h - 6), FONT, 1.0, (255, 255, 255), 2,
+                            cv2.LINE_AA)
         if s in ("scout", "battle", "end_confirm") and not self.on_builder:
             if s != "end_confirm":
                 cv2.rectangle(img, (40, 90), (250, 230), (30, 30, 30), -1)

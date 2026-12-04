@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import time
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -1108,7 +1110,7 @@ def test_shipped_builder_templates_are_all_there():
 
 
 def test_started_on_the_builder_base_it_farms_the_builder_base_through_both_stages(templates):
-    dev = sim.SimDevice(seed=3, battle_seconds=0.3, start="builder")
+    dev = sim.SimDevice(seed=3, battle_seconds=1.0, start="builder")
     dev.stage2 = True
     bot = _bb_bot(templates, dev, wait_after_deploy=30)
     bot.tracker.start()
@@ -1219,7 +1221,7 @@ def test_elixir_cart_out_of_view_zooms_out_and_scrolls_up_first(templates, monke
     moves = []
     monkeypatch.setattr(dev, "swipe", lambda *a, **k: moves.append(a))
     bb = BuilderBase(bot)
-    looks = iter([None, (950, 215)])              # not in view, then found after the pan
+    looks = iter([None, None, (950, 215)])  # not in view, nor zoomed out, then after the pan
     monkeypatch.setattr(bb, "find_cart", lambda img: next(looks))
     zooms = dev.zooms
     bb.collect_cart()
@@ -1313,3 +1315,69 @@ def test_bad_ability_setting_is_refused_at_load(tmp_path):
                                  "builder_base": {"abilities": {1: {"when": "sometimes"}}}}))
     with pytest.raises(ValueError, match="sometimes"):
         load(p)
+
+
+def test_cart_found_much_smaller_and_a_miss_says_how_close_it_came(tmp_path):
+    import cv2
+    import numpy as np
+    from types import SimpleNamespace
+    from cocbot.builder import CART_THRESHOLD, BuilderBase
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
+    for f in ("bb_home_cart.png", "bb_home_full_cart.png"):
+        home = cv2.imread(str(FIXTURES / f))
+        for z in (1.0, 0.6, 0.45):
+            assert bb.find_cart(cv2.resize(home, None, fx=z, fy=z, interpolation=cv2.INTER_AREA))
+    assert bb.find_cart(np.full((900, 1600, 3), 90, np.uint8)) is None
+    assert bb._cart_score < CART_THRESHOLD
+
+
+def test_damage_percent_is_seen_on_logans_screen_and_not_on_an_empty_one():
+    import cv2
+    import numpy as np
+    from cocbot.builder import damage_mask
+    screen = np.zeros((900, 1600, 3), np.uint8)
+    assert damage_mask(screen, Coords().builder()) is None
+    screen[650:760, 1340:1600] = cv2.imread(str(FIXTURES / "bb_damage_1star_38.png"))
+    assert damage_mask(screen, Coords().builder()) is not None
+
+
+def test_builder_battle_ends_when_the_damage_stops_going_up(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=60, start="builder")
+    dev.damage_rate, dev.damage_cap = 10, 20          # 20% after 2 s, then nothing
+    bot = _bb_bot(templates, dev, stall_seconds=2, wait_after_deploy=40)
+    t0 = time.monotonic()
+    bot.cycle()
+    assert any("damage hasn't gone up" in line[1] for line in bot.tracker.feed)
+    assert time.monotonic() - t0 < 25 and dev.state == "bb_home"
+
+
+def test_builder_battle_goes_on_while_the_damage_keeps_rising(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=4, start="builder")
+    dev.damage_rate = 10
+    bot = _bb_bot(templates, dev, stall_seconds=2, wait_after_deploy=40)
+    bot.cycle()
+    assert not any("damage hasn't" in line[1] for line in bot.tracker.feed)
+
+
+def test_stage2_drops_late_cards_and_tries_every_other_card_again(templates, monkeypatch):
+    from cocbot import builder
+    from cocbot.coords import BB_SLOTS
+    monkeypatch.setattr(builder, "REDEPLOY_SECONDS", 2.5)
+    dev = sim.SimDevice(seed=3, battle_seconds=5, start="builder")
+    dev.stage2, dev.late_cards = True, {8: 1.5}       # card 8 slides in after the drop
+    bot = _bb_bot(templates, dev, wait_after_deploy=60, stall_seconds=0)
+    taps, real = [], dev.tap
+    cards = {Coords().builder().bb_card(i): i for i in range(BB_SLOTS)}
+
+    def tap(x, y, wait=None):
+        if (x, y) in cards and dev.state == "bb_battle2":
+            taps.append(cards[(x, y)])
+        real(x, y, wait)
+    dev.tap = tap
+    bot.cycle()
+    feed = [line[1] for line in bot.tracker.feed]
+    assert any("came up late: 8" in f for f in feed)
+    assert dev.bb_drops and len(dev.bb_drops) == 7 + 3   # hero + 6, then hero + 7 + late 8
+    assert any("trying the other cards again: 1, 2, 3, 4, 5, 6" in f for f in feed)
+    assert set(range(1, 7)) <= set(taps)
