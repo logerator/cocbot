@@ -128,3 +128,58 @@ def active_army(cfg: dict) -> Army:
         if a.name == name:
             return a
     return cfg["_armies"][0]
+
+
+# -- army editing (the dashboard's army maker) --------------------------------------------
+def save_army(cfg: dict, old_name: str | None, army: dict) -> Army:
+    """Add an army, or replace the one called `old_name`, in cfg (call under the cfg lock).
+
+    Keys the editor doesn't show (spacing, spell_depth, a spell's delay...) are kept from
+    the army being replaced. Raises ValueError for anything Army.from_dict refuses or a
+    name that's taken, and then leaves cfg alone."""
+    name = str(army.get("name", "")).strip()
+    if not name:
+        raise ValueError("Give the army a name")
+    if name != old_name and any(a.get("name") == name for a in cfg.get("armies", [])):
+        raise ValueError(f"There is already an army called '{name}'")
+    armies = cfg.setdefault("armies", [])
+    idx = next((i for i, a in enumerate(armies) if a.get("name") == old_name), None)
+    merged = dict(armies[idx]) if idx is not None else {"quick_train_slot": 1}
+    merged.update({k: v for k, v in army.items() if k != "troops"}, name=name)
+    if merged.get("strategy") != "one_side":
+        merged.pop("side", None)
+    old_troops = {t.get("slot"): t for t in (armies[idx].get("troops", []) if idx is not None else [])}
+    troops = []
+    for t in army.get("troops", []):
+        keep = {k: v for k, v in old_troops.get(t.get("slot"), {}).items()
+                if k in ("delay", "depth") and t.get("role") == "spell"}
+        row = {"slot": int(t["slot"]), "count": int(t["count"]), "role": t.get("role", "main")}
+        row.update(keep)
+        if t.get("name"):
+            row["name"] = str(t["name"])
+        troops.append(row)
+    if not troops:
+        raise ValueError("Add at least one troop")
+    slots = [t["slot"] for t in troops]
+    if len(set(slots)) != len(slots):
+        raise ValueError("Two troops use the same slot")
+    merged["troops"] = troops
+    parsed = Army.from_dict(merged)          # raises on a bad strategy, side or role
+    if idx is None:
+        armies.append(merged)
+    else:
+        armies[idx] = merged
+    if old_name and cfg.get("active_army") == old_name:
+        cfg["active_army"] = name
+    cfg["_armies"] = [Army.from_dict(a) for a in armies]
+    return parsed
+
+
+def delete_army(cfg: dict, name: str) -> None:
+    armies = cfg.get("armies", [])
+    if len(armies) <= 1:
+        raise ValueError("Keep at least one army")
+    cfg["armies"] = [a for a in armies if a.get("name") != name]
+    cfg["_armies"] = [Army.from_dict(a) for a in cfg["armies"]]
+    if cfg.get("active_army") == name:
+        cfg["active_army"] = cfg["armies"][0]["name"]

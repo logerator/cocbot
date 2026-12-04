@@ -18,13 +18,19 @@ What it does:
   the dashboard and go to `loot_log.csv`.
 - **Upgrades walls with excess loot.** When gold or elixir is above your keep
   threshold, it upgrades walls through the builder menu.
-- **Shows everything on one big dashboard.** Loot per hour, a loot-over-time chart, every
+- **Army maker on the dashboard.** Pick an army to edit, or press New or Copy: set its
+  name, strategy, side and troops (slot, count, role, and a name of your own), then
+  Save army. It's written to config.yaml, and the Army box in Settings picks which one
+  attacks. Spell delay/depth and spacing settings from config.yaml are kept.
+- **Shows everything on one big dashboard.** Loot per hour, every
   attack (side, loot available and won, star, how long it took), walls (done, gold vs
   elixir, walls left and an estimated finish), search stats, where the time goes, an
   auto-stop countdown, lifetime totals across runs (`stats_lifetime.json`) and a coloured
   log. Nothing on it needs clicking while the bot runs (moving the mouse stops the bot).
 - **Phone view.** The same stats, read-only, at `http://<your PC>:8765` on any phone on
-  the same Wi-Fi. The address shows at the top of the dashboard. Windows may ask once
+  the same home network (the PC can be on Ethernet). Away from home, install Tailscale
+  (free) on the PC and the phone, sign in to the same account on both, and open
+  `http://<the PC's Tailscale address>:8765`: it stays private to your devices. The address shows at the top of the dashboard. Windows may ask once
   whether Python can use the network: allow it on private networks. Set
   `dashboard: {phone_port: 0}` in config.yaml to turn it off, or another number to move it.
 - **Switches armies and strategies.** Three presets ship in
@@ -191,6 +197,17 @@ debug:
   save_results: true
 ```
 
+Debug screenshots of walls problems (`screenshots/walls_*.png`) and of an unreadable
+results screen are off by default too. Turn them on to send in a bug report:
+
+```yaml
+debug:
+  screenshots: true
+```
+
+A `stuck_*.png` is still always saved when the bot stops because it doesn't recognise
+the screen.
+
 Time only counts while the bot is running, so pausing doesn't lower the
 rate. Loot is what you won from battle results (training is free). Wall
 spending is tracked separately (measured as the storage change around each
@@ -267,9 +284,10 @@ stop_after:
 `alternate` and `both` skip a resource the wall's price would push below its
 `keep_` amount. The builder menu only lists things that can still be upgraded,
 so if there's no Wall row twice in a row, every wall is maxed for this Town Hall.
-The bot scrolls the whole list for it: when neither resource covers a wall, the game
-moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel stays open then) gets a second look in a
-freshly opened panel before it counts. Each miss saves `screenshots/walls_no_row_*.png`.
+The bot scrolls the whole list for it, first up to the top and then down to the end: the
+game reopens the list wherever it was left, and when neither resource covers a wall it
+moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel
+stays open then) gets a second look in a freshly opened panel before it counts.
 
 ## Files
 

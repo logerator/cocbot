@@ -817,8 +817,9 @@ def test_a_missing_wall_row_right_after_an_upgrade_gets_a_second_look(templates,
 
 
 def test_the_whole_builder_list_is_searched_for_the_wall_row(templates, monkeypatch):
-    """With neither resource covering a wall, the game lists it under "Other upgrades",
-    far down the list: 4 scrolls didn't reach it and the bot stopped for "no walls left"."""
+    """The game reopens the list where it was left, deep in "Other upgrades" with the Wall
+    row above (logan's walls_no_row screenshots), or lists the wall far down when neither
+    resource covers it. Either way the bot has to look up to the top and down to the end."""
     from cocbot import walls as wallsmod
     shots = []
     monkeypatch.setattr(wallsmod.WallUpgrader, "_debug_shot",
@@ -826,25 +827,38 @@ def test_the_whole_builder_list_is_searched_for_the_wall_row(templates, monkeypa
     dev, notes = sim.SimDevice(seed=1), []
     w = _walls(templates, dev, notes)
     w._wait_for_builder = lambda thr, timeout=3.0: True
-    swipes = []
-    w.d.swipe = lambda *a, **k: swipes.append(a)
     w.d.tap = lambda *a, **k: None
     w._wall_selected = lambda thr: True
-
-    def rows_at(row_after, list_end):
-        def look(thr):
-            n = min(len(swipes), list_end)          # the list stops moving at its end
-            return (((1269, 432), 1_000_000, n) if n >= row_after else (None, None, n))
-        return look
     w._same_list = lambda a, b: a == b
+    pos, swipes = [0], []
 
-    w._cheapest_wall_row = rows_at(row_after=7, list_end=20)
-    assert w._open_wall(0.8, Loot(5_000_000, 5_000_000, 0), ["gold"]) and len(swipes) == 7
+    def setup(start, row, end):
+        pos[0] = start
+        swipes.clear()
 
-    swipes.clear()
-    w._cheapest_wall_row = rows_at(row_after=99, list_end=5)   # no Wall row at all
-    assert w._open_wall(0.8, Loot(5_000_000, 5_000_000, 0), ["gold"]) is None
-    assert w.no_wall_row and len(swipes) == 6 and shots == ["no_row"]   # stopped at the end
+        def swipe(x1, y1, x2, y2, **k):      # finger up = later rows, clamped at both ends
+            swipes.append(1 if y2 < y1 else -1)
+            pos[0] = min(end, max(0, pos[0] + swipes[-1]))
+        w.d.swipe = swipe
+        w._cheapest_wall_row = lambda thr: (((1269, 432), 1_000_000, pos[0]) if pos[0] == row
+                                            else (None, None, pos[0]))
+
+    rich = Loot(5_000_000, 5_000_000, 0)
+    setup(start=8, row=0, end=12)                 # reopened deep down, the row at the top
+    assert w._open_wall(0.8, rich, ["gold"]) and swipes == [-1] * 8
+    setup(start=0, row=7, end=12)                 # opened at the top, the row far down
+    assert w._open_wall(0.8, rich, ["gold"]) and swipes == [-1] + [1] * 7
+    setup(start=3, row=99, end=5)                 # no Wall row anywhere
+    assert w._open_wall(0.8, rich, ["gold"]) is None and w.no_wall_row
+    assert swipes == [-1] * 4 + [1] * 6 and shots == ["no_row"]
+
+
+def test_debug_screenshots_are_off_unless_asked(templates, tmp_path):
+    from cocbot.walls import WallUpgrader
+    cfg = load()
+    cfg.pop("debug", None)
+    w = WallUpgrader(sim.SimDevice(seed=1), Coords(), templates, cfg)
+    assert w._debug_shot("no_row") is None
 
 
 def test_tracker_keeps_history_walls_search_and_time_stats(tmp_path):
@@ -910,3 +924,47 @@ def test_bot_snapshot_has_the_countdown(templates):
     s = bot.snapshot()
     assert s["stop"]["walls_left"] == 5 and s["stop"]["minutes"] == 30
     assert "history" in s and "lifetime" in s and s["running"] is False
+
+
+def test_phone_address_prefers_the_home_network(monkeypatch):
+    from cocbot import web
+    monkeypatch.setattr(web.socket, "getaddrinfo", lambda *a, **k: [
+        (0, 0, 0, "", ("100.110.17.59", 0)), (0, 0, 0, "", ("192.168.1.20", 0))])
+    assert web.addresses()[0] == "192.168.1.20"
+    assert not web._private_lan("100.110.17.59") and web._private_lan("10.0.0.4")
+
+
+def test_army_maker_saves_edits_and_keeps_hidden_settings():
+    cfg = load()
+    cfg["armies"] = [{"name": "Dragons", "quick_train_slot": 1, "strategy": "one_side",
+                      "side": "rotate", "spell_depth": [0.6, 0.7],
+                      "troops": [{"slot": 0, "count": 10, "role": "main"},
+                                 {"slot": 7, "count": 4, "role": "spell", "delay": 6}]}]
+    cfg["_armies"] = [Army.from_dict(a) for a in cfg["armies"]]
+    cfg["active_army"] = "Dragons"
+    from cocbot import config as c
+    c.save_army(cfg, "Dragons", {"name": "Dragons TH16", "strategy": "one_side", "side": "random",
+                                 "troops": [{"slot": 0, "count": 12, "role": "main",
+                                             "name": "dragons"},
+                                            {"slot": 7, "count": 5, "role": "spell"}]})
+    a = cfg["armies"][0]
+    assert a["name"] == "Dragons TH16" and a["side"] == "random" and a["spell_depth"] == [0.6, 0.7]
+    assert a["troops"][0] == {"slot": 0, "count": 12, "role": "main", "name": "dragons"}
+    assert a["troops"][1]["delay"] == 6                    # kept from the old spell row
+    assert cfg["active_army"] == "Dragons TH16" and cfg["_armies"][0].troops[0].count == 12
+    c.save_army(cfg, None, {"name": "Edge", "strategy": "edge_spread", "side": "random",
+                            "troops": [{"slot": 0, "count": 50, "role": "main"}]})
+    assert [x["name"] for x in cfg["armies"]] == ["Dragons TH16", "Edge"]
+    assert "side" not in cfg["armies"][1]
+    for bad in ({"name": "Edge", "strategy": "one_side", "troops": [{"slot": 0, "count": 1}]},
+                {"name": "X", "strategy": "one_side", "troops": []},
+                {"name": "X", "strategy": "one_side",
+                 "troops": [{"slot": 1, "count": 1}, {"slot": 1, "count": 2}]},
+                {"name": "", "strategy": "one_side", "troops": [{"slot": 0, "count": 1}]}):
+        with pytest.raises(ValueError):
+            c.save_army(cfg, None, bad)
+    assert len(cfg["armies"]) == 2
+    c.delete_army(cfg, "Dragons TH16")
+    assert cfg["active_army"] == "Edge" and len(cfg["_armies"]) == 1
+    with pytest.raises(ValueError):
+        c.delete_army(cfg, "Edge")

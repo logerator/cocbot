@@ -124,43 +124,55 @@ class WallUpgrader:
         else:
             self.note("Walls: builder menu didn't open (or builder_window.png is missing)")
             return None
-        last = first = None
-        for scrolls in range(MAX_SCROLLS + 1):
-            hit, price, img = self._cheapest_wall_row(thr)
-            first = img if first is None else first
-            if not hit and last is not None and self._same_list(last, img):
-                break    # the last scroll didn't move the list: its end, all of it seen
-            last = img
-            if hit:
-                self.row_price = price
-                if price and not self._affordable(price, before, use):
-                    self.note(f"Walls: the next wall costs {price:,}, more than there is to "
-                              "spend above the keep amounts")
-                    self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
+        # The game reopens the list where it was last left, often deep in "Other
+        # upgrades" with the Wall row above (logan's walls_no_row screenshots), so look
+        # all the way up to the top first, then all the way down to the end.
+        first = None
+        for direction in (-1, 1):
+            last = None
+            for scrolls in range(MAX_SCROLLS + 1):
+                hit, price, img = self._cheapest_wall_row(thr)
+                first = img if first is None else first
+                if not hit and last is not None and self._same_list(last, img):
+                    break    # the last scroll didn't move the list: that end is reached
+                last = img
+                if hit:
+                    self.row_price = price
+                    if price and not self._affordable(price, before, use):
+                        self.note(f"Walls: the next wall costs {price:,}, more than there is "
+                                  "to spend above the keep amounts")
+                        self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
+                        return None
+                    self.d.tap(*hit, wait=0.8)
+                    if self._wall_selected(thr):
+                        return True
+                    path = self._debug_shot("not_wall")
+                    self.note("Walls: tapped a Wall row but no wall got selected, so walls "
+                              f"stop here{self._shot_note(path)}")
+                    if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                        self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
                     return None
-                self.row_price = price
-                self.d.tap(*hit, wait=0.8)
-                if self._wall_selected(thr):
-                    return True
-                path = self._debug_shot("not_wall")
-                self.note("Walls: tapped a Wall row but no wall got selected, so walls stop "
-                          f"here (screenshot: {path})")
-                if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
-                    self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
-                return None
-            if scrolls == MAX_SCROLLS:
-                break
-            # plain fixed scroll of the builder list, from lower to upper in the panel
-            x, y = self.c.p("builder_list")
-            dy = self.c.scale(0, 250)[1]
-            self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
+                if scrolls == MAX_SCROLLS:
+                    break
+                self._scroll_list(direction)
         self.no_wall_row = True
         path = self._debug_shot("no_row", first)   # the top of the list, as first seen
         if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
         if not quiet:
-            self.note(f"Walls: no Wall row found in the builder menu (screenshot: {path})")
+            self.note(f"Walls: no Wall row found in the builder menu{self._shot_note(path)}")
         return None
+
+    def _scroll_list(self, direction: int) -> None:
+        """A plain fixed swipe in the builder list: direction 1 brings later rows up,
+        -1 goes back toward the top."""
+        x, y = self.c.p("builder_list")
+        dy = self.c.scale(0, 250)[1] * direction
+        self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
+
+    @staticmethod
+    def _shot_note(path) -> str:
+        return f" (screenshot: {path})" if path else ""
 
     def _wait_for_builder(self, thr: float, timeout: float = 3.0) -> bool:
         end = time.monotonic() + timeout
@@ -282,7 +294,10 @@ class WallUpgrader:
             self._wait(0.4)
 
     def _debug_shot(self, what: str, img=None):
-        """Save the screen as screenshots/walls_<what>_<time>.png for the next bug report."""
+        """Save the screen as screenshots/walls_<what>_<time>.png for the next bug report,
+        only with debug: {screenshots: true} in config.yaml."""
+        if not self.cfg.get("debug", {}).get("screenshots"):
+            return None
         try:
             import cv2
             from pathlib import Path
@@ -304,7 +319,7 @@ class WallUpgrader:
         path = self._debug_shot("shop")
         self.d.tap(*self.c.p("shop_close"), wait=1.0, allow=True)
         self.note("Walls: the game opened the Shop after Confirm (not enough loot?). Closed it "
-                  f"and stopped walls for now (screenshot: {path})")
+                  f"and stopped walls for now{self._shot_note(path)}")
         return True
 
     def _poll(self, check, timeout: float) -> bool:
@@ -447,8 +462,8 @@ class WallUpgrader:
             btn, tpl = self._find_upgrade([pay] + [r for r in use if r != pay], thr)
             if not btn:
                 path = self._debug_shot("no_upgrade")
-                self.note("Walls: a wall is selected but its Upgrade button wasn't found "
-                          f"(screenshot: {path})")
+                self.note("Walls: a wall is selected but its Upgrade button wasn't found"
+                          f"{self._shot_note(path)}")
                 break  # the wall just stays selected; go_home doesn't mind
             # Only ever confirm an upgrade whose dialog title says Wall. Anything else
             # (a mis-tapped building) gets closed. The fixed Confirm point is the gold
@@ -460,8 +475,8 @@ class WallUpgrader:
                     self.d.tap(*btn, wait=1.0)
             if not self._poll(lambda: self._says_wall(TITLE_AREA), DIALOG_TIMEOUT / 2):
                 path = self._debug_shot("not_wall_dialog")
-                self.note("Walls: no Wall upgrade dialog showed, so nothing was confirmed "
-                          f"(screenshot: {path})")
+                self.note("Walls: no Wall upgrade dialog showed, so nothing was confirmed"
+                          f"{self._shot_note(path)}")
                 if find_one_scaled(self.d.screenshot(), self.t.get("upgrade_window", warn=False),
                                    thr):
                     self._close_dialog()
@@ -495,8 +510,8 @@ class WallUpgrader:
             cost = before - after
             if not dropped or (cost.gold <= 0 and cost.elixir <= 0):
                 path = self._debug_shot("no_drop")
-                self.note("Walls: pressed Upgrade and Confirm but storage didn't drop "
-                          f"(screenshot: {path})")
+                self.note("Walls: pressed Upgrade and Confirm but storage didn't drop"
+                          f"{self._shot_note(path)}")
                 break
             done += 1
             # Paid with gold -> elixir next time (resource: alternate), and the other way round.

@@ -659,6 +659,9 @@ class Bot:
         if what in saved:
             return
         self._saved = saved | {what}
+        if not self.settings().get("debug", {}).get("screenshots"):
+            self.emit("log", "Couldn't read the loot on the results screen")
+            return
         try:
             import cv2
             from pathlib import Path
