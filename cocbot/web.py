@@ -15,16 +15,38 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 log = logging.getLogger(__name__)
 
 
-def local_address() -> str:
-    """This PC's address on the local network (no packet is sent)."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def _private_lan(ip: str) -> bool:
+    """A home-network address (192.168.x, 10.x, 172.16-31.x). 100.64-127.x is left out:
+    VPN apps use that range, and the first build showed such an address that the phone
+    couldn't reach."""
+    a, b = (int(p) for p in ip.split(".")[:2])
+    return a == 192 and b == 168 or a == 10 or a == 172 and 16 <= b <= 31
+
+
+def addresses() -> list[str]:
+    """This PC's IPv4 addresses, home-network ones first (no packet is sent)."""
+    found: list[str] = []
     try:
-        s.connect(("10.255.255.255", 1))
-        return s.getsockname()[0]
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.append(info[4][0])
     except OSError:
-        return "127.0.0.1"
+        pass
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:  # the address of the default route, which a VPN can take over
+        s.connect(("10.255.255.255", 1))
+        found.append(s.getsockname()[0])
+    except OSError:
+        pass
     finally:
         s.close()
+    unique = [ip for i, ip in enumerate(found) if ip not in found[:i] and not ip.startswith("127.")]
+    return sorted(unique, key=lambda ip: not _private_lan(ip))
+
+
+def local_address() -> str:
+    """The address to show for the phone page."""
+    found = addresses()
+    return found[0] if found else "127.0.0.1"
 
 
 def serve(snapshot, port: int, host: str = "0.0.0.0"):
