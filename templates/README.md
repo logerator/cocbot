@@ -3,7 +3,7 @@
 The bot finds buttons and buildings by matching small PNG crops ("templates")
 against the screen. These have to come from **your own screenshots**, because
 they depend on your game language, window size and graphics settings.
-None are shipped. The simulator (`python main.py --sim`) generates its own set
+Most aren't shipped (the builder base ones and a few others are; see below). The simulator (`python main.py --sim`) generates its own set
 in `sim_templates/` so you can see what they look like.
 
 ## How to make one
@@ -59,6 +59,22 @@ Tesseract. Matching is in grayscale and tries several sizes, so one set reads
 the scouting loot, the storage bars and the bigger results numbers. Tesseract
 misreads the game font often (it read 28 000 as 37 000), and wrong numbers
 break the loot-per-hour figures and the wall-upgrade check, so use digits.
+
+## Shipped: builder base
+
+Cut from logan's builder base screenshots (1600x900) on 2026-12-04. Builder base
+mode needs the first four; the bot names any that are missing once it sees the builder base.
+
+| File | What it is | Used for |
+|---|---|---|
+| `bb_btn_attack.png` | builder base "Battle" button (crossed axes) | detecting the builder base home |
+| `bb_btn_find_now.png` | "Find Now!" in the Start Attack window | starting a builder base battle |
+| `bb_battle.png` | the "Defender" label, top left | detecting a builder base battle |
+| `bb_btn_return_home.png` | "Return Home" on the builder base results | leaving the results |
+| `bb_stage2.png` | "Battle starts in:" at the top | spotting stage 2 |
+| `bb_btn_surrender.png` | "End Battle" on a builder base battle | ending at the time limit |
+| `bb_elixir_cart.png`, `bb_elixir_cart_2.png` | the Elixir Cart, empty and with its elixir bubble | opening it to collect |
+| `bb_cart_window.png` | the "Elixir Cart" window title | knowing its window is open |
 
 ## Shipped: scouting digits
 

@@ -1060,3 +1060,153 @@ def test_army_maker_saves_edits_and_keeps_hidden_settings():
     assert cfg["active_army"] == "Edge" and len(cfg["_armies"]) == 1
     with pytest.raises(ValueError):
         c.delete_army(cfg, "Edge")
+
+
+# -- builder base mode ------------------------------------------------------------------
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def _bb_bot(templates, dev=None, **bb):
+    bot = _bot(templates, dev or sim.SimDevice(seed=3, battle_seconds=0.3, start="builder"))
+    bot.cfg["builder_base"].update(bb)
+    return bot
+
+
+def _on_screen(part, y):
+    import numpy as np
+    img = np.zeros((900, 1600, 3), np.uint8)
+    img[y:y + part.shape[0], :part.shape[1]] = part
+    return img
+
+
+@pytest.mark.parametrize("stage,cards", [("stage1", [0, 1, 2, 3, 4, 5, 6]),
+                                         ("stage2", [0, 7, 8])])
+def test_builder_troop_cards_in_colour_are_found(stage, cards):
+    import cv2
+    from cocbot.builder import available_cards
+    bar = cv2.imread(str(FIXTURES / f"bb_troop_bar_{stage}.png"))   # logan's screens, y 760+
+    assert available_cards(_on_screen(bar, 760), Coords().builder()) == cards
+
+
+def test_builder_results_read_gold_and_trophies():
+    import cv2
+    import numpy as np
+    from types import SimpleNamespace
+    from cocbot.builder import BuilderBase
+    part = cv2.imread(str(FIXTURES / "bb_rewards_0g_1t.png"))      # cut at (850, 520)
+    img = np.zeros((900, 1600, 3), np.uint8)
+    img[520:520 + part.shape[0], 850:850 + part.shape[1]] = part
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
+    assert bb.results_loot(img) == Loot(0, 0, 0) and bb._trophies == 1
+
+
+def test_shipped_builder_templates_are_all_there():
+    from cocbot.builder import REQUIRED
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    assert all(real.has(t) for t in REQUIRED + ["bb_stage2", "bb_btn_surrender"])
+
+
+def test_started_on_the_builder_base_it_farms_the_builder_base_through_both_stages(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=0.3, start="builder")
+    dev.stage2 = True
+    bot = _bb_bot(templates, dev, wait_after_deploy=30)
+    bot.tracker.start()
+    bot.cycle()
+    assert dev.bb_battles == 1 and dev.state == "bb_home"
+    assert len(dev.bb_drops) == 7 + 3            # hero + 6 groups, then hero + 2 in stage 2
+    assert bot.tracker.bb_attacks == 1 and bot.tracker.bb_won.gold > 0
+    assert bot.tracker.bb_trophies > 0 and bot.tracker.attacks == 0   # village stats untouched
+    assert bot.tracker.history[-1]["base"] == "builder" and bot.tracker.history[-1]["stage2"]
+    snap = bot.snapshot()
+    assert snap["mode"] == "builder" and snap["won"]["gold"] == bot.tracker.bb_won.gold
+
+
+def test_started_in_the_village_it_never_goes_to_the_builder_base(templates):
+    dev = sim.SimDevice(seed=3)
+    bot = _bot(templates, dev)
+    bot.cycle()
+    assert dev.bb_battles == 0 and bot.tracker.attacks == 1 and bot.snapshot()["mode"] == "home"
+
+
+def test_go_home_stops_instead_of_switching_villages(templates):
+    bot = _bb_bot(templates)
+    with pytest.raises(RuntimeError, match="Start it in the village"):
+        bot.go_home()                            # village wanted, builder base showing
+
+
+def test_builder_drops_stay_on_the_grass_away_from_buttons(templates):
+    from cocbot.coords import BB_EDGES
+    dev = sim.SimDevice(seed=5, battle_seconds=0.3, start="builder")
+    bot = _bb_bot(templates, dev)
+    for _ in range(4):
+        bot.cycle()
+    assert dev.bb_battles == 4
+    for x, y in dev.bb_drops:
+        assert not (180 <= x <= 630 and 640 <= y <= 710)     # Boost Army / Boost Heroes
+        assert not (15 <= x <= 180 and 640 <= y <= 710)      # End Battle
+        assert y < 700 and not (x > 1300 and y < 240)         # troop bar, resource bars
+    lines = [e for e in BB_EDGES.values()]
+    near = lambda p, a, b: abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) \
+        / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 < 3  # noqa: E731
+    assert all(any(near(p, *l) for l in lines) for p in dev.bb_drops)
+
+
+def test_builder_time_does_not_drag_the_village_rate_down():
+    now = [0.0]
+    t = LootTracker(clock=lambda: now[0])
+    t.start()
+    t.record_attack(Loot(100_000, 0, 0))
+    now[0] = 1800
+    t.set_mode("builder")
+    t.record_builder_attack(Loot(50_000, 0, 0), trophies=10)
+    now[0] = 3600
+    assert t.per_hour().gold == 200_000          # village: 100k in half an hour
+    assert t.builder_per_hour().gold == 100_000  # builder base: 50k in half an hour
+    assert t.lifetime()["bb_trophies"] == 10
+
+
+def test_elixir_cart_is_collected_every_so_often_and_left_alone_when_empty(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=0.3, start="builder")
+    bot = _bb_bot(templates, dev, cart_every_minutes=30)
+    bot.cycle()
+    assert dev.cart_collected == 400_000 and dev.cart == 0 and dev.state == "bb_home"
+    assert bot.tracker.cart_collected == 1 and dev.bb_battles == 1
+    dev.cart = 250_000
+    bot.cycle()                                 # within 30 minutes: not opened again
+    assert dev.cart == 250_000
+    bot._cart_checked -= 31 * 60
+    dev.cart = 0
+    taps = dev.taps
+    from cocbot.builder import BuilderBase
+    BuilderBase(bot).collect_cart()             # empty: opened, Collect left alone, closed
+    assert dev.state == "bb_home" and bot.tracker.cart_collected == 1 and dev.taps == taps + 2
+
+
+def test_elixir_cart_found_on_logans_screen_and_its_grey_collect_button():
+    import cv2
+    from cocbot.builder import collect_ready
+    from cocbot.vision import find_one, find_one_scaled
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    up = Path(__file__).resolve().parent / "fixtures"
+    win = cv2.imread(str(up / "bb_cart_window_empty.jpg"))
+    assert not collect_ready(win, Coords())
+    assert find_one(win, real.get("bb_cart_window"), 0.9)
+    home = cv2.imread(str(up / "bb_home_cart.png"))
+    assert find_one_scaled(home, real.get("bb_elixir_cart"), 0.8, scales=(1.0, 0.9, 0.8))
+
+
+def test_a_full_elixir_cart_is_found_and_its_amount_read():
+    import cv2
+    from types import SimpleNamespace
+    from cocbot.builder import BuilderBase, collect_ready
+    from cocbot.vision import find_one_scaled
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    up = Path(__file__).resolve().parent / "fixtures"
+    win = cv2.imread(str(up / "bb_cart_window_511000.jpg"))
+    assert collect_ready(win, Coords())
+    bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
+    assert bb.cart_amount(win) == 511_000
+    assert bb.cart_amount(cv2.imread(str(up / "bb_cart_window_empty.jpg"))) == 0
+    home = cv2.imread(str(up / "bb_home_full_cart.png"))   # elixir bubble over the cart
+    assert find_one_scaled(home, real.get("bb_elixir_cart"), 0.8, scales=(1.0, 0.9, 0.8))

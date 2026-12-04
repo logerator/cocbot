@@ -35,16 +35,25 @@ log = logging.getLogger(__name__)
 # the scouting screen also shows "End battle", so it is checked before battle.
 SCREENS = [
     ("results", "btn_return_home"),
+    ("results", "bb_btn_return_home"),  # builder base versions, only if they look different
     ("scout", "btn_next"),
     ("battle", "btn_surrender"),   # mid-battle the button reads "Surrender"
     ("battle", "btn_end_battle"),
+    ("battle", "bb_btn_surrender"),
+    ("battle", "bb_battle"),           # builder base: the "Defender" label, every stage
     ("train", "train_window"),
     ("upgrade", "upgrade_window"), # an "Upgrade X to Level N?" dialog: closed, never confirmed
     ("builder", "builder_window"),
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("multiplayer", "btn_find_match"),
+    ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
+    ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
+    ("bb_home", "bb_btn_attack"),     # builder base, checked before the village
     ("home", "btn_attack"),
 ]
+# Templates only builder base mode uses: not warned about, or listed in stuck reports, when
+# they are missing.
+OPTIONAL_PREFIXES = ("bb_",)
 
 
 # Templates the bot can't navigate without. Start refuses to run if any is missing.
@@ -63,7 +72,7 @@ NO_TAP_ZONES = [
 
 # Windows closed by a fixed X that sits in (or near) a no-tap zone. Their close tap
 # needs a strong, repeated match first; see Bot.confirmed.
-CLOSE_WITH_X = ("train", "upgrade", "builder", "shop")
+CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match", "bb_cart")
 CONFIRM_THRESHOLD = 0.9
 
 
@@ -190,7 +199,15 @@ class Bot:
         if mins > 0 and self.running:
             left_min = max(0.0, mins - (time.monotonic() - self._started) / 60)
         snap["running"] = self.running
-        snap["army"] = config.active_army(self.settings()).name
+        s = self.settings()
+        snap["mode"] = snap.get("mode", "home")   # the village the bot last found itself in
+        snap["army"] = config.active_army(s).name
+        snap["village"] = {"per_hour": snap["per_hour"], "won": snap["won"]}
+        if snap["mode"] == "builder":
+            # The rates on both dashboards follow the mode being farmed.
+            snap["army"] = "Builder base"
+            snap["per_hour"], snap["won"] = snap["builder"]["per_hour"], snap["builder"]["won"]
+            snap["attacks"] = snap["builder"]["attacks"]
         snap["stop"] = {"minutes": mins, "minutes_left": left_min,
                         "walls": int(stop.get("walls") or 0), "walls_left": self.walls_left()}
         return snap
@@ -210,7 +227,8 @@ class Bot:
     def screen(self) -> tuple[str, object]:
         img = self.d.screenshot()
         for name, tpl in SCREENS:
-            if find_one(img, self.t.get(tpl), self.thr()):
+            if find_one(img, self.t.get(tpl, warn=not tpl.startswith(OPTIONAL_PREFIXES)),
+                        self.thr()):
                 log.debug("screen: %s", name)
                 return name, img
         log.debug("screen: unknown")
@@ -224,7 +242,7 @@ class Bot:
         mid-battle). Requiring two consecutive frames refused a builder panel that
         matched at 1.00 four times over.
         """
-        tpl = self.t.get(dict(SCREENS)[name], warn=False)
+        tpl = self.t.get(next(t for n, t in SCREENS if n == name), warn=False)
         frames = ([img] if img is not None else [])
         strong = 0
         for i in range(4):
@@ -291,6 +309,8 @@ class Bot:
         import cv2
         out = []
         for _, name in SCREENS + [("", "btn_okay")]:
+            if name.startswith(OPTIONAL_PREFIXES) and not self.t.has(name):
+                continue
             best = 0.0
             for t in self.t.get(name, warn=False):
                 if t.shape[0] <= img.shape[0] and t.shape[1] <= img.shape[1]:
@@ -370,6 +390,7 @@ class Bot:
 
         def press_end(shot) -> None:
             hit = (find_one(shot, self.t.get("btn_surrender", warn=False), self.thr())
+                   or find_one(shot, self.t.get("bb_btn_surrender", warn=False), self.thr())
                    or find_one(shot, self.t.get("btn_end_battle"), self.thr()))
             self.d.tap(*(hit or self.c.p("end_battle")), wait=1.2)
 
@@ -420,35 +441,29 @@ class Bot:
                         bool(self.cfg["connection"].get("zoom_with_ctrl", False)))
 
     # -- the cycle -----------------------------------------------------------------
-    def go_home(self) -> None:
-        """Get back to the village, acting only on screens the bot recognises.
+    def go_home(self, target: str | tuple = "home") -> str:
+        """Get back to the village (target "home"), the builder base ("bb_home") or either
+        (a tuple of both), acting only on screens the bot recognises. Returns where it is.
 
         An unrecognised screen gets a few seconds to change (loading, clouds,
         animations). If it stays unrecognised the bot stops rather than tapping
         somewhere and hoping: a blind tap once landed on the gem bar and opened
-        the Shop.
+        the Shop. It never travels between the two villages: logan starts it in the
+        one to farm.
         """
+        targets = (target,) if isinstance(target, str) else tuple(target)
         unknown, remeasured = 0, False
-        for _ in range(12):
+        for _ in range(20):
             name, img = self.screen()
-            if name == "home":
-                return
-            if name == "unknown":
-                unknown += 1
-                if unknown >= 4 and not remeasured and self._remeasure():
-                    # a wrong game-picture measurement crops every screenshot: try once more
-                    self.emit("log", "Screen not recognised; measured the game window again")
-                    unknown, remeasured = 0, True
-                    continue
-                if unknown >= 4:
-                    raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
-                self.wait(1.5)
-                continue
-            if name in CLOSE_WITH_X and not self.confirmed(name, img):
+            if name in targets:
+                return name
+            weak = name in CLOSE_WITH_X and not self.confirmed(name, img)
+            if weak:
                 # These closes tap inside the no-tap zone by the gem bar, so a weak match
                 # isn't enough: a dialog's brown title bar once passed for My Army and the
                 # close tap hit the gem bar's + (the Shop). Treat it as unrecognised.
                 log.warning("'%s' matched only weakly; not tapping its close X", name)
+            if name == "unknown" or weak:
                 unknown += 1
                 if unknown >= 4 and not remeasured and self._remeasure():
                     # a wrong game-picture measurement crops every screenshot: try once more
@@ -461,7 +476,11 @@ class Bot:
                 continue
             unknown = 0
             if name == "results":
-                self.tap_tpl("btn_return_home", "return_home", img, wait=2)
+                hit = find_one(img, self.t.get("bb_btn_return_home", warn=False), self.thr())
+                if hit:
+                    self.d.tap(*hit, wait=2)
+                else:
+                    self.tap_tpl("btn_return_home", "return_home", img, wait=2)
             elif name in ("scout", "battle"):
                 self.end_battle(img)
             elif name == "upgrade":
@@ -475,6 +494,14 @@ class Bot:
                 self.d.tap(*self.c.p("close_window"), wait=1, allow=True)
             elif name == "multiplayer":
                 self.d.tap(*self.c.p("multiplayer_close"), wait=1)
+            elif name == "bb_match":
+                self.d.tap(*self.c.p("bb_match_close"), wait=1, allow=True)
+            elif name == "bb_cart":
+                self.d.tap(*self.c.p("bb_cart_close"), wait=1, allow=True)
+            elif name in ("home", "bb_home"):  # the other village: never switched by the bot
+                raise self.stuck("The bot is in the " + ("village" if name == "home" else
+                                 "builder base") + " but needed the other one. Start it in "
+                                 "the village you want to farm.", img)
         raise self.stuck("Couldn't get back to the home screen.")
 
     def train(self, army: config.Army) -> None:
@@ -710,7 +737,7 @@ class Bot:
         except Exception:
             log.exception("Could not save a screenshot")
 
-    def read_results(self, img):
+    def read_results(self, img, loot=None):
         """The loot on the results screen, once it has stopped counting up.
 
         One read a second in sometimes caught the count-up mid-way (or a frame
@@ -723,7 +750,7 @@ class Bot:
             if name != "results":
                 continue
             img = shot
-            won = self.results_loot(img)
+            won = (loot or self.results_loot)(img)
             if won == last:
                 if self.settings().get("debug", {}).get("save_results"):
                     self._keep_results_shot(img, won)
@@ -747,7 +774,14 @@ class Bot:
         self.tracker.phase("other")
         self.check_stop_after()
         self.check_uncovered()
-        self.go_home()
+        # Farm whichever village the game is showing: start the bot in the builder base to
+        # farm it, in the village for the village.
+        where = self.go_home(("home", "bb_home"))
+        self.tracker.set_mode("builder" if where == "bb_home" else "home")
+        if where == "bb_home":
+            from .builder import BuilderBase
+            BuilderBase(self).cycle()
+            return
         army = config.active_army(self.settings())
         self.train(army)
         self.walls()

@@ -310,11 +310,53 @@ game reopens the list wherever it was left, and when neither resource covers a w
 moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel
 stays open then) gets a second look in a freshly opened panel before it counts.
 
+## Builder base mode
+
+Start the bot on the **builder base** and it farms the builder base; start it in the
+village and it farms the village. It never takes the boat between them: it looks at
+which village is on screen at the start of each cycle. Try it without the game with
+`python main.py --sim --builder`.
+
+Each builder base attack:
+
+1. **Battle** (crossed axes) -> **Find Now!** in the Start Attack window.
+2. Drops **every troop card in colour** in the troop bar, so the army is whatever you
+   set in the game: no army preset needed. All cards go on one random edge, each a random
+   `spacing` apart, with the hero at a random spot among them. The hero's card is tapped
+   again every few seconds for its ability.
+3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
+   are left (the hero and the new cards; used ones are grey).
+4. Waits for the results (the game ends the battle once every troop is down), reads
+   the **gold and trophies**, and presses Return Home.
+
+Every `cart_every_minutes` (default 30) it also opens the **Elixir Cart** before an
+attack and presses Collect when the button is green. The cart fills with defense
+rewards (elixir for your village, up to 1.6M; the lower other players score on your
+builder base, the more), so collecting it feeds the village walls. A grey Collect button
+means it's empty and nothing is tapped. The elixir collected is read off the window and shown on the dashboard. If the cart is off screen it's skipped until
+next time.
+
+There is no scouting and no walls on the builder base. Builder base gold is counted
+apart from the village's: on the builder base the dashboard shows BB gold per hour,
+trophies and attacks per hour, and the per-hour rates only count time spent in that mode.
+
+```yaml
+builder_base:
+  spacing: [0.06, 0.14]    # gap between drop spots, as a share of the edge (random)
+  wait_after_deploy: 200   # end the battle after this long at the latest
+  max_seconds: 240         # wait this long at most for the results screen
+  cart_every_minutes: 30   # open the Elixir Cart this often (0 = never)
+```
+
+The builder base templates (`bb_*.png`) ship in `templates/`, cut from screenshots at
+1600x900.
+
 ## Files
 
 ```
 main.py              entry point and CLI flags
 config.yaml          settings and army presets
+cocbot/builder.py    builder base mode: Find Now, drop every card, stage 2, results
 cocbot/window.py     Google Play Games window capture and mouse input
 cocbot/winmath.py    window coordinate maths
 cocbot/sim.py        simulator and its templates

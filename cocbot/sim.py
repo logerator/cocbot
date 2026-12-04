@@ -52,12 +52,30 @@ BUTTONS = {
     "btn_return_home":   ("return_home", (280, 70), (60, 170, 60), "RETURN HOME"),
     "shop_window":       ((800, 170), (360, 60), (40, 120, 200), "SHOP"),
     "shop_x":            ("shop_close", (60, 60), (40, 40, 210), "X"),
+    # builder base
+    "bb_btn_attack":     ("bb_attack_button", (150, 70), (200, 90, 40), "BB GO"),
+    "bb_btn_find_now":   ("bb_find_now", (240, 80), (0, 170, 120), "FIND NOW"),
+    "bb_close":          ("bb_match_close", (60, 60), (40, 40, 210), "X"),
+    "bb_stage2":         ((800, 30), (220, 40), (40, 40, 40), "STARTS IN"),
+    "bb_battle":         ((110, 25), (170, 36), (30, 60, 90), "DEFENDER"),
+    "bb_btn_surrender":  ("bb_end_battle", (150, 46), (50, 50, 200), "END BB"),
+    "bb_btn_return_home": ("return_home", (200, 70), (60, 200, 90), "BB HOME"),
+    "bb_elixir_cart":    ((950, 215), (70, 66), (40, 90, 140), "CART"),
+    "bb_cart_window":    ((800, 96), (245, 43), (90, 90, 90), "ELIXIR CART"),
+    "bb_cart_collect":   ("bb_cart_collect", (190, 64), (60, 190, 60), "COLLECT"),
+    "bb_cart_x":         ("bb_cart_close", (56, 56), (40, 40, 210), "X"),
 }
 for i, pt in C.QUICK_TRAIN_SLOTS.items():
     BUTTONS[f"train_{i}"] = (pt, (200, 70), (60, 150, 200), f"TRAIN {i}")
 
 SCREEN_BUTTONS = {
     "home": ["btn_attack", "army", "builder"],
+    "bb_home": ["bb_btn_attack", "bb_elixir_cart"],
+    "bb_cart": ["bb_cart_window", "bb_cart_collect", "bb_cart_x"],
+    "bb_match": ["bb_btn_find_now", "bb_close"],
+    "bb_battle": ["bb_battle"],       # + bb_stage2 before the stage's first drop, then
+    "bb_battle2": ["bb_battle"],      #   bb_btn_surrender (see SimDevice._buttons)
+    "bb_results": ["bb_btn_return_home"],
     "multiplayer": ["btn_find_match", "close"],
     "train": ["train_window", "quick_tab", "train_1", "train_2", "train_3", "close"],
     "builder": ["builder_window", "builder_wall_entry", "builder_close"],
@@ -134,7 +152,8 @@ class SimBase:
 class SimDevice:
     """Fake device running a tiny farming game state machine."""
 
-    def __init__(self, seed: int | None = None, battle_seconds: float = 3.0):
+    def __init__(self, seed: int | None = None, battle_seconds: float = 3.0,
+                 start: str = "home"):
         self.rng = random.Random(seed)
         self.battle_seconds = battle_seconds
         self.lock = threading.Lock()
@@ -154,6 +173,18 @@ class SimDevice:
         self.wrong_upgrades = 0      # confirmed upgrades of something that isn't a wall
         self.missed: dict[str, int] = {}  # tests: button -> how many taps on it get ignored
         self.red_price = True        # the game draws an unaffordable Confirm price red
+        # builder base
+        self.bb_storage = {"gold": 1_000_000, "elixir": 1_000_000}
+        self.on_builder = start == "builder"  # on the builder base (start="builder")
+        if self.on_builder:
+            self.state = "bb_home"
+        self.stage2 = False          # tests: wiping stage 1 opens stage 2
+        self.cart = 400_000          # elixir in the Elixir Cart (0 = Collect is grey)
+        self.cart_collected = 0      # elixir collected from it (tests)
+        self.bb_battles = 0
+        self.bb_cards: dict[int, bool] = {}  # troop bar card -> still droppable
+        self.bb_dropped = 0          # cards dropped in this stage
+        self.bb_drops: list[tuple[int, int]] = []  # every builder base drop spot (tests)
 
     # -- device interface ---------------------------------------------------------
     def connect(self) -> None:
@@ -183,8 +214,16 @@ class SimDevice:
         self.zooms += 1  # the sim has a single fixed zoom
 
     # -- game logic -------------------------------------------------------------------
+    def _buttons(self) -> list[str]:
+        names = list(SCREEN_BUTTONS.get(self.state, []))
+        if self.state == "results" and self.on_builder:
+            names = SCREEN_BUTTONS["bb_results"]
+        if self.state in ("bb_battle", "bb_battle2"):
+            names.append("bb_btn_surrender" if self.bb_dropped else "bb_stage2")
+        return names
+
     def _hit(self, x: int, y: int) -> str | None:
-        for name in SCREEN_BUTTONS.get(self.state, []):
+        for name in self._buttons():
             bx, by, bw, bh = _rect(name)
             if bx <= x <= bx + bw and by <= y <= by + bh:
                 return name
@@ -197,6 +236,13 @@ class SimDevice:
                 return i
         return None
 
+    def _bb_card_at(self, x: int, y: int) -> int | None:
+        for i in range(C.BB_SLOTS):
+            cx = C.BB_HERO_X if i == 0 else C.BB_TROOP_X0 + (i - 1) * C.BB_TROOP_STEP
+            if abs(x - cx) <= 45 and abs(y - C.TROOP_BAR_Y) <= 50:
+                return i
+        return None
+
     def _new_base(self) -> None:
         self.base = SimBase.random(self.rng)
         self.bases_seen += 1
@@ -204,6 +250,12 @@ class SimDevice:
         self.selected = None
 
     def _finish_battle(self) -> None:
+        if self.on_builder:
+            self.result = {"gold": int(self.rng.uniform(20_000, 90_000)), "elixir": 0,
+                           "dark": 0, "trophies": self.rng.randint(1, 30)}
+            self.state = "results"
+            self.battle_start = None
+            return
         b = self.base
         frac = min(1.0, self.deployed / 40) * 0.7
         self.result = {"gold": int(b.gold * frac), "elixir": int(b.elixir * frac),
@@ -212,9 +264,14 @@ class SimDevice:
         self.battle_start = None
 
     def _tick(self) -> None:
-        if self.state == "battle" and self.battle_start is not None:
+        if self.state in ("battle", "bb_battle", "bb_battle2") and self.battle_start is not None:
             if time.monotonic() - self.battle_start >= self.battle_seconds:
-                self._finish_battle()
+                if self.state == "bb_battle" and self.stage2:
+                    self.state, self.battle_start = "bb_battle2", None
+                    self.bb_cards.update({0: True, 7: True, 8: True})  # hero + 2 new cards
+                    self.selected, self.bb_dropped = None, 0
+                else:
+                    self._finish_battle()
 
     def _on_tap(self, x: int, y: int) -> None:
         self.taps += 1
@@ -223,7 +280,38 @@ class SimDevice:
             self.missed[hit] -= 1
             return
         s = self.state
-        if s == "home":
+        if s == "bb_home":
+            if hit == "bb_btn_attack":
+                self.state = "bb_match"
+            elif hit == "bb_elixir_cart":
+                self.state = "bb_cart"
+        elif s == "bb_cart":
+            if hit == "bb_cart_collect" and self.cart:
+                self.cart_collected += self.cart
+                self.cart = 0
+            elif hit == "bb_cart_x":
+                self.state = "bb_home"
+        elif s == "bb_match":
+            if hit == "bb_btn_find_now":
+                self.bb_cards = {i: True for i in range(7)}   # hero + 6 troop groups
+                self.selected, self.bb_dropped, self.battle_start = None, 0, None
+                self.bb_battles += 1
+                self.state = "bb_battle"
+            elif hit == "bb_close":
+                self.state = "bb_home"
+        elif s in ("bb_battle", "bb_battle2"):
+            if hit == "bb_btn_surrender":
+                self.state = "end_confirm"
+                return
+            card = self._bb_card_at(x, y)
+            if card is not None:
+                self.selected = card
+            elif hit is None and y < 760 and self.bb_cards.get(self.selected):
+                self.bb_cards[self.selected] = False
+                self.bb_dropped += 1
+                self.bb_drops.append((x, y))
+                self.battle_start = time.monotonic()  # the stage runs on after the last drop
+        elif s == "home":
             if hit == "btn_attack":
                 self.state = "multiplayer"
             elif hit == "army":
@@ -293,6 +381,10 @@ class SimDevice:
         elif s == "shop":
             if hit == "shop_x":
                 self.state = "home"
+        elif s == "results" and self.on_builder:
+            if hit == "bb_btn_return_home":
+                self.bb_storage["gold"] += self.result["gold"]
+                self.state = "bb_home"
         elif s == "results":
             if hit == "btn_return_home":
                 for k in self.storage:
@@ -310,7 +402,18 @@ class SimDevice:
             _draw_number(img, "home_dark", self.storage["dark"])
         if s in ("multiplayer", "train", "builder"):
             img[:] = (90, 70, 50)
-        if s in ("scout", "battle", "end_confirm"):
+        if s in ("bb_home",):
+            img[:] = (60, 110, 120)
+        if s in ("bb_battle", "bb_battle2"):
+            img[:] = (60, 110, 120)
+            for i in range(C.BB_SLOTS):
+                cx = int(C.BB_HERO_X if i == 0 else C.BB_TROOP_X0 + (i - 1) * C.BB_TROOP_STEP)
+                sy = C.TROOP_BAR_Y
+                state = self.bb_cards.get(i)
+                col = ((40, 40, 40) if state is None else (200, 80, 160) if state
+                       else (130, 130, 130))      # empty slot / in colour / used (grey)
+                cv2.rectangle(img, (cx - 44, sy - 50), (cx + 44, sy + 50), col, -1)
+        if s in ("scout", "battle", "end_confirm") and not self.on_builder:
             if s != "end_confirm":
                 cv2.rectangle(img, (40, 90), (250, 230), (30, 30, 30), -1)
                 _draw_number(img, "scout_gold", self.base.gold)
@@ -325,11 +428,19 @@ class SimDevice:
         if s == "results":
             img[:] = (60, 50, 40)
             cv2.putText(img, "VICTORY", (690, 260), FONT, 1.6, (255, 255, 255), 3)
-            _draw_number(img, "result_gold", self.result["gold"])
-            _draw_number(img, "result_elixir", self.result["elixir"])
-            _draw_number(img, "result_dark", self.result["dark"])
-        for name in SCREEN_BUTTONS.get(s, []):
+            if self.on_builder:
+                _draw_number(img, "bb_result_gold", self.result["gold"])
+                _draw_number(img, "bb_result_trophies", self.result["trophies"])
+            else:
+                _draw_number(img, "result_gold", self.result["gold"])
+                _draw_number(img, "result_elixir", self.result["elixir"])
+                _draw_number(img, "result_dark", self.result["dark"])
+        for name in self._buttons():
             _draw_button(img, name)
+        if s == "bb_cart" and not self.cart:   # an empty cart's Collect button is grey
+            x, y, w, h = _rect("bb_cart_collect")
+            g = cv2.cvtColor(img[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+            img[y:y + h, x:x + w] = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
         if s == "wall_selected":     # "Wall (Level N)" label over the selected wall
             _paste(img, _wall_word(1.8), (500, 650))
         if s == "wall_confirm":      # "Upgrade Wall to Level N?" title
@@ -347,7 +458,9 @@ def make_templates(folder: str | Path) -> Path:
     pad = 2
     for name in BUTTONS:
         if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall",
-                                "shop_window", "upgrade_window")):
+                                "shop_window", "upgrade_window", "bb_btn_", "bb_stage", "bb_battle",
+                                "bb_elixir_cart", "bb_cart_window",
+                                )):
             continue
         img = np.full((H, W, 3), MAP_BG, np.uint8)
         _draw_button(img, name)

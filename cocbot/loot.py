@@ -11,7 +11,8 @@ from pathlib import Path
 
 PHASES = ("searching", "attacking", "walls", "other")
 LIFETIME_KEYS = ("attacks", "walls", "gold", "elixir", "dark", "wall_gold", "wall_elixir",
-                 "hours", "skipped")
+                 "hours", "skipped", "bb_attacks", "bb_gold", "bb_trophies", "bb_hours", "cart_elixir")
+MODES = ("home", "builder")
 
 
 @dataclass
@@ -57,6 +58,15 @@ class LootTracker:
         self.search_seconds = 0.0
         self.phase_seconds = dict.fromkeys(PHASES, 0.0)
         self._phase, self._phase_since = "other", None
+        # Builder base loot is its own currency, so it gets its own totals and its own
+        # time: the per-hour rates only count time spent in that mode.
+        self.bb_won = Loot()
+        self.bb_attacks = 0
+        self.bb_trophies = 0
+        self.cart_collected = 0   # Elixir Cart collections this session
+        self.cart_elixir = 0      # village elixir they brought in (when the amount was read)
+        self.mode_seconds = dict.fromkeys(MODES, 0.0)
+        self._mode, self._mode_since = "home", None
         self.walls_seen: int | None = None   # walls left at the last count the game showed
         self.wall_price: int | None = None   # price of the last Wall row read
         self.feed: deque = deque(maxlen=200)  # (time, text, level) log lines for the dashboards
@@ -71,6 +81,7 @@ class LootTracker:
             if self._running_since is None:
                 self._running_since = self._clock()
                 self._phase_since = self._running_since
+                self._mode_since = self._running_since
 
     def pause(self) -> None:
         with self._lock:
@@ -80,6 +91,8 @@ class LootTracker:
                 self._running_since = None
                 self._close_phase(now)
                 self._phase_since = None
+                self._close_mode(now)
+                self._mode_since = None
         self.save_lifetime()
 
     def phase(self, name: str) -> None:
@@ -91,6 +104,25 @@ class LootTracker:
                 self._close_phase(now)
                 self._phase_since = now
             self._phase = name if name in PHASES else "other"
+
+    def set_mode(self, name: str) -> None:
+        """Which base the bot is farming (home or builder), for the per-hour rates."""
+        with self._lock:
+            now = self._clock()
+            if self._mode_since is not None:
+                self._close_mode(now)
+                self._mode_since = now
+            self._mode = name if name in MODES else "home"
+
+    def _close_mode(self, now: float) -> None:
+        if self._mode_since is not None:
+            self.mode_seconds[self._mode] += now - self._mode_since
+
+    def _mode_hours(self, name: str) -> float:
+        secs = self.mode_seconds[name]
+        if self._mode_since is not None and self._mode == name:
+            secs += self._clock() - self._mode_since
+        return secs / 3600
 
     def _close_phase(self, now: float) -> None:
         if self._phase_since is not None:
@@ -114,12 +146,43 @@ class LootTracker:
             self.history.append({
                 "time": time.strftime("%H:%M", time.localtime(self._wall_clock())),
                 "side": side, "available": asdict(available) if available else None,
-                "won": asdict(won), "star": star,
+                "won": asdict(won), "star": star, "base": "home",
                 "seconds": round(seconds) if seconds is not None else None, "skips": skips})
             self.history = self.history[-200:]
             self.timeline.append((self._hours_locked(), self.won))
         self._log("attack", won, Loot())
         self.save_lifetime()
+
+    def record_builder_attack(self, won: Loot, side: str = "", seconds: float | None = None,
+                              stage2: bool | None = None, trophies: int = 0) -> None:
+        """A builder base battle: its gold counts apart from the village's."""
+        with self._lock:
+            self.bb_won += won
+            self.bb_attacks += 1
+            self.bb_trophies += trophies
+            self.history.append({
+                "time": time.strftime("%H:%M", time.localtime(self._wall_clock())),
+                "side": "BB " + side, "available": None,
+                "won": asdict(won), "star": None, "base": "builder", "stage2": stage2,
+                "trophies": trophies,
+                "seconds": round(seconds) if seconds is not None else None, "skips": None})
+            self.history = self.history[-200:]
+        self._log("builder_attack", won, Loot())
+        self.save_lifetime()
+
+    def record_cart(self, elixir: int = 0) -> None:
+        with self._lock:
+            self.cart_collected += 1
+            self.cart_elixir += elixir
+        self._log("elixir_cart", Loot(0, elixir, 0), Loot())
+        self.save_lifetime()
+
+    def builder_per_hour(self) -> Loot:
+        with self._lock:
+            h, n = self._mode_hours("builder"), self.bb_won
+        if h <= 0:
+            return Loot()
+        return Loot(round(n.gold / h), round(n.elixir / h), 0)
 
     def record_wall(self, cost: Loot) -> None:
         with self._lock:
@@ -163,7 +226,9 @@ class LootTracker:
             return self.won
 
     def per_hour(self) -> Loot:
-        h = self.hours()
+        """Village loot per hour of village time (builder base time is left out)."""
+        with self._lock:
+            h = self._hours_locked() - self._mode_hours("builder")
         n = self.total()
         if h <= 0:
             return Loot()
@@ -204,7 +269,12 @@ class LootTracker:
                        wall_gold=b["wall_gold"] + self.spent_walls.gold,
                        wall_elixir=b["wall_elixir"] + self.spent_walls.elixir,
                        hours=round(b["hours"] + self._hours_locked(), 3),
-                       skipped=b["skipped"] + self.skipped)
+                       skipped=b["skipped"] + self.skipped,
+                       bb_attacks=b["bb_attacks"] + self.bb_attacks,
+                       bb_gold=b["bb_gold"] + self.bb_won.gold,
+                       bb_trophies=b["bb_trophies"] + self.bb_trophies,
+                       cart_elixir=b["cart_elixir"] + self.cart_elixir,
+                       bb_hours=round(b["bb_hours"] + self._mode_hours("builder"), 3))
             return out
 
     def save_lifetime(self) -> None:
@@ -219,6 +289,7 @@ class LootTracker:
     def snapshot(self) -> dict:
         ph, total, hours = self.per_hour(), self.total(), self.hours()
         life = self.lifetime()
+        bb_ph = self.builder_per_hour()
         with self._lock:
             phases = dict(self.phase_seconds)
             if self._phase_since is not None:
@@ -242,6 +313,12 @@ class LootTracker:
                                            if self.searches else None),
                            "avg_skips": self.skipped / self.searches if self.searches else None},
                 "phases": phases,
+                "mode": self._mode,
+                "builder": {"attacks": self.bb_attacks, "won": asdict(self.bb_won),
+                            "trophies": self.bb_trophies, "carts": self.cart_collected,
+                            "cart_elixir": self.cart_elixir,
+                            "per_hour": asdict(bb_ph),
+                            "hours": self._mode_hours("builder")},
                 "lifetime": life,
                 "log": list(self.feed)[-60:],
             }

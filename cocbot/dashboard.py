@@ -120,11 +120,12 @@ class Dashboard:
         # per-hour rates and session totals
         rates = tk.Frame(r, bg=PANEL, padx=12, pady=10)
         rates.grid(row=1, column=0, sticky="nsew", padx=6, pady=6)
-        self.rate, self.won = {}, {}
+        self.rate, self.won, self.rate_name = {}, {}, {}
         for col, key in enumerate(("gold", "elixir", "dark")):
             cell = tk.Frame(rates, bg=PANEL)
             cell.grid(row=0, column=col, padx=(4, 28), sticky="w")
-            self._label(cell, f"{key.title()} / hr", 10, MUTED).pack(anchor="w")
+            self.rate_name[key] = self._label(cell, f"{key.title()} / hr", 10, MUTED)
+            self.rate_name[key].pack(anchor="w")
             self.rate[key] = self._label(cell, "0", 26, COLOURS[key], bold=True)
             self.rate[key].pack(anchor="w")
             self.won[key] = self._label(cell, "won 0", 10, MUTED)
@@ -484,9 +485,22 @@ class Dashboard:
             bits.append(f"{stop['walls_left']} walls to the limit")
         self.sub.config(text="   ·   ".join(bits))
 
+        bb = s.get("mode") == "builder"   # per_hour/won are the builder base's then
         for k in ("gold", "elixir", "dark"):
+            self.rate_name[k].config(text=("BB " if bb else "") + f"{k.title()} / hr")
             self.rate[k].config(text=short(s["per_hour"][k]))
             self.won[k].config(text=f"won {short(s['won'][k])}")
+        if bb:  # gold only on the builder base: trophies and the attack rate instead
+            q, h = s["builder"], s["builder"]["hours"]
+            self.rate_name["elixir"].config(text="Trophies")
+            self.rate["elixir"].config(text=f"{q['trophies']:+d}")
+            self.won["elixir"].config(text="this session")
+            self.rate_name["dark"].config(text="Attacks / hr")
+            self.rate["dark"].config(text=f"{q['attacks'] / h:.0f}" if h > 0.01 else "-")
+            self.won["dark"].config(text=f"{q['attacks']} attacks"
+                                    + (f" · cart {short(q['cart_elixir'])} e"
+                                       if q.get("cart_elixir") else
+                                       f" · cart ×{q['carts']}" if q.get("carts") else ""))
         self.summary.config(text=f"{s['attacks']} attacks · {s['walls']['done']} walls · "
                                  f"running {dur(s['hours'] * 3600)}")
 

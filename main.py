@@ -2,6 +2,7 @@
 
   python main.py              dashboard, driving the game in Google Play Games
   python main.py --sim        dashboard, connected to the built-in simulator
+  python main.py --sim --builder   the simulator, started on the builder base
   python main.py --capture    save one screenshot of the game window to screenshots/
   python main.py --sim --headless 5   run 5 cycles without a window, print stats
 """
@@ -25,7 +26,7 @@ def build(args):
     cfg = config.load()
     if args.sim:
         from cocbot.sim import SimDevice, make_templates
-        device = SimDevice(seed=args.seed)
+        device = SimDevice(seed=args.seed, start="builder" if args.builder else "home")
         tpl_dir = make_templates(ROOT / "sim_templates")
         # the sim's battles last seconds, not minutes
         cfg["battle"].update(wait_after_deploy=6, max_seconds=20, train_wait=0)
@@ -91,11 +92,17 @@ def headless(bot, tracker, events, cycles: int) -> None:
     print(f"\n{tracker.attacks} attacks, {tracker.walls_upgraded} walls upgraded")
     print(f"loot won: {won.gold:,} gold, {won.elixir:,} elixir, {won.dark:,} dark")
     print(f"per hour: {ph.gold:,} gold, {ph.elixir:,} elixir, {ph.dark:,} dark")
+    if tracker.bb_attacks:
+        bb = tracker.builder_per_hour()
+        print(f"builder base: {tracker.bb_attacks} attacks, {tracker.bb_won.gold:,} gold, "
+              f"{tracker.bb_trophies} trophies ({bb.gold:,} gold per hour)")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--sim", action="store_true", help="use the built-in simulator")
+    ap.add_argument("--builder", action="store_true",
+                    help="with --sim: start the simulator on the builder base")
     ap.add_argument("--seed", type=int, default=None, help="simulator random seed")
     ap.add_argument("--capture", action="store_true", help="save a screenshot of the game window")
     ap.add_argument("--remeasure", action="store_true",

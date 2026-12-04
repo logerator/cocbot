@@ -34,6 +34,13 @@ POINTS = {
     # Only used with battle.quick_train: true (older game versions that queue training)
     "army_button":          (90, 700),    # GUESS
     "quick_train_tab":      (1060, 90),   # GUESS
+    # Builder base, MEASURED from logan's screenshots on 2026-12-04.
+    "bb_attack_button":     (88, 805),    # MEASURED builder base "Battle" (crossed axes)
+    "bb_find_now":          (1192, 592),  # MEASURED "Find Now!" in the Start Attack window
+    "bb_match_close":       (1365, 165),  # MEASURED red X of the Start Attack window
+    "bb_end_battle":        (96, 673),    # MEASURED "End Battle" (stage 2, after deploying)
+    "bb_cart_collect":      (1180, 762),  # MEASURED "Collect" in the Elixir Cart window
+    "bb_cart_close":        (1343, 90),   # MEASURED red X of the Elixir Cart window
 }
 
 # Quick-train saved army slots ("Train" buttons for Army 1/2/3) -- GUESS, quick_train only
@@ -76,6 +83,11 @@ REGIONS = {
     "wall_row_price": (170, 8, 135, 28),
     # MEASURED on logan's "Wall x 281" row: the count after "x", same relative offsets
     "wall_row_count": (32, -14, 90, 30),
+    # Builder base results "Rewards:" rows -- MEASURED (gold, then trophies; no elixir)
+    "bb_result_gold":     (880, 540, 160, 42),
+    "bb_result_trophies": (880, 597, 160, 42),
+    # Elixir Cart window: "511000 / 1600000" under Defense Rewards -- MEASURED
+    "bb_cart_amount":     (640, 742, 260, 38),
 }
 
 # Deployment lines just inside the grass diamond at default zoom, kept clear of the loot
@@ -88,12 +100,32 @@ EDGES = {
 }
 
 
+# Builder base drop lines, just outside the red no-deploy line around the stage 1 base and
+# clear of the Boost buttons, End Battle, the timer and the troop bar -- MEASURED from
+# logan's stage 1 screenshot (default zoom; the builder base is not zoomed out).
+BB_EDGES = {
+    "top_left":     ((120, 370), (640, 60)),
+    "top_right":    ((960, 60), (1480, 370)),
+    "bottom_left":  ((110, 480), (350, 615)),
+    "bottom_right": ((1480, 480), (1180, 660)),
+}
+
+# Builder base troop bar -- MEASURED: the hero card (Battle Machine/Copter) first, then
+# one card per troop group; stage 2 adds its cards after them.
+BB_HERO_X = 268
+BB_TROOP_X0 = 388
+BB_TROOP_STEP = 105.6
+BB_SLOTS = 10
+
+
 class Coords:
     """Scaled lookup of the tables above, with config overrides."""
 
-    def __init__(self, width: int = BASE_W, height: int = BASE_H, overrides: dict | None = None):
+    def __init__(self, width: int = BASE_W, height: int = BASE_H, overrides: dict | None = None,
+                 edges: dict | None = None):
         self.sx = width / BASE_W
         self.sy = height / BASE_H
+        self.edges = dict(edges or EDGES)
         self.points = dict(POINTS)
         self.regions = dict(REGIONS)
         for k, v in (overrides or {}).items():
@@ -101,6 +133,12 @@ class Coords:
                 self.points[k] = tuple(v)
             elif k in self.regions:
                 self.regions[k] = tuple(v)
+
+    def builder(self) -> "Coords":
+        """The same lookup with the builder base's drop lines."""
+        c = Coords(1, 1, edges=BB_EDGES)
+        c.sx, c.sy, c.points, c.regions = self.sx, self.sy, self.points, self.regions
+        return c
 
     def p(self, name: str) -> tuple[int, int]:
         x, y = self.points[name]
@@ -116,14 +154,19 @@ class Coords:
     def quick_train(self, slot: int) -> tuple[int, int]:
         return self.scale(*QUICK_TRAIN_SLOTS[slot])
 
+    def bb_card(self, index: int) -> tuple[int, int]:
+        """Builder base troop bar card: 0 = the hero, 1.. = troop groups."""
+        x = BB_HERO_X if index == 0 else BB_TROOP_X0 + (index - 1) * BB_TROOP_STEP
+        return self.scale(x, TROOP_BAR_Y)
+
     def troop_slot(self, index: int) -> tuple[int, int]:
         return self.scale(TROOP_BAR_X0 + index * TROOP_BAR_STEP, TROOP_BAR_Y)
 
     def centre(self) -> tuple[int, int]:
         """Middle of the base when zoomed out: the average of the deploy edges' ends."""
-        pts = [p for e in EDGES.values() for p in e]
+        pts = [p for e in self.edges.values() for p in e]
         return self.scale(sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
 
     def edge(self, name: str) -> tuple[tuple[int, int], tuple[int, int]]:
-        a, b = EDGES[name]
+        a, b = self.edges[name]
         return self.scale(*a), self.scale(*b)
