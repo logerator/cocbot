@@ -1324,7 +1324,7 @@ def test_cart_found_much_smaller_and_a_miss_says_how_close_it_came(tmp_path):
     from cocbot.builder import CART_THRESHOLD, BuilderBase
     real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
     bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
-    for f in ("bb_home_cart.png", "bb_home_full_cart.png"):
+    for f in ("bb_home_cart.png", "bb_home_full_cart.png", "bb_home_cart_fuller.png"):
         home = cv2.imread(str(FIXTURES / f))
         for z in (1.0, 0.6, 0.45):
             assert bb.find_cart(cv2.resize(home, None, fx=z, fy=z, interpolation=cv2.INTER_AREA))
@@ -1379,5 +1379,12 @@ def test_stage2_drops_late_cards_and_tries_every_other_card_again(templates, mon
     feed = [line[1] for line in bot.tracker.feed]
     assert any("came up late: 8" in f for f in feed)
     assert dev.bb_drops and len(dev.bb_drops) == 7 + 3   # hero + 6, then hero + 7 + late 8
-    assert any("trying the other cards again: 1, 2, 3, 4, 5, 6" in f for f in feed)
+    assert any("trying the other cards too: 1, 2, 3, 4, 5, 6" in f for f in feed)
     assert set(range(1, 7)) <= set(taps)
+
+
+def test_grey_used_cards_count_as_occupied_and_empty_slots_do_not():
+    import cv2
+    from cocbot.builder import occupied_cards
+    bar = cv2.imread(str(FIXTURES / "bb_troop_bar_stage2.png"))
+    assert occupied_cards(_on_screen(bar, 760), Coords().builder()) == list(range(9))

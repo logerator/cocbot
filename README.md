@@ -325,9 +325,9 @@ Each builder base attack:
    `spacing` apart, with the hero at a random spot among them. Each card's ability fires
    when you set it (see below).
 3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
-   are left (the hero and the new cards; used ones are grey). For 8 s after each stage's
-   drop it keeps dropping any card that comes up in colour late, and in stage 2 it then
-   taps every other card once more, grey ones too, in case it can go down again.
+   are left (the hero and the new cards), then taps every other card too, grey ones
+   included, in case the game lets it go down again. For 8 s after each stage's drop it
+   keeps dropping any card that comes up in colour late.
 4. Ends the battle once the **Overall Damage %** hasn't gone up for `stall_seconds`
    (default 10; 10 s more before the stage's first damage, while troops walk in; never
    while "Battle starts in" shows). Otherwise it waits for the results (the game ends
