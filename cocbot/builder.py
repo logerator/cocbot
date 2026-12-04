@@ -108,6 +108,7 @@ class BuilderBase:
                                + ", ".join(f"{m}.png" for m in missing)
                                + ". See templates/README.md.")
         self.collect_cart()       # the bot's cycle has already brought it to bb_home
+        b.builder_walls()
         img = self.find_match()
         self.fight(img)
 

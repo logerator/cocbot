@@ -35,6 +35,9 @@ POINTS = {
     "army_button":          (90, 700),    # GUESS
     "quick_train_tab":      (1060, 90),   # GUESS
     # Builder base, MEASURED from logan's screenshots on 2026-12-04.
+    "bb_builder_button":    (1483, 712),  # MEASURED builder base builders "1/3": opens Buildings & Heroes
+    "bb_upgrade_close":     (1254, 122),  # MEASURED red X of the builder base upgrade dialog
+    "bb_upgrade_confirm":   (807, 735),   # MEASURED its one Confirm button (with the price)
     "bb_attack_button":     (88, 805),    # MEASURED builder base "Battle" (crossed axes)
     "bb_find_now":          (1192, 592),  # MEASURED "Find Now!" in the Start Attack window
     "bb_match_close":       (1365, 165),  # MEASURED red X of the Start Attack window

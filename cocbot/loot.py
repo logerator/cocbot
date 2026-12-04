@@ -62,6 +62,8 @@ class LootTracker:
         # time: the per-hour rates only count time spent in that mode.
         self.bb_won = Loot()
         self.bb_attacks = 0
+        self.bb_walls = 0              # builder base walls upgraded
+        self.bb_walls_spent = Loot()   # builder base gold/elixir they took
         self.bb_trophies = 0
         self.cart_collected = 0   # Elixir Cart collections this session
         self.cart_elixir = 0      # village elixir they brought in (when the amount was read)
@@ -197,6 +199,12 @@ class LootTracker:
         self._log("wall", Loot(), cost)
         self.save_lifetime()
 
+    def record_bb_wall(self, cost: Loot) -> None:
+        """A builder base wall (paid with builder base loot: kept apart from the village's)."""
+        with self._lock:
+            self.bb_walls += 1
+            self.bb_walls_spent += cost
+
     def record_search(self, skipped: int, seconds: float) -> None:
         with self._lock:
             self.searches += 1
@@ -319,6 +327,8 @@ class LootTracker:
                             "won": asdict(Loot(self.bb_won.gold, self.cart_elixir, 0)),
                             "trophies": self.bb_trophies, "carts": self.cart_collected,
                             "cart_elixir": self.cart_elixir,
+                            "walls": self.bb_walls,
+                            "walls_spent": asdict(self.bb_walls_spent),
                             "per_hour": asdict(bb_ph),
                             "hours": self._mode_hours("builder")},
                 "lifetime": life,

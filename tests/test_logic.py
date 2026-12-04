@@ -1388,3 +1388,81 @@ def test_grey_used_cards_count_as_occupied_and_empty_slots_do_not():
     from cocbot.builder import occupied_cards
     bar = cv2.imread(str(FIXTURES / "bb_troop_bar_stage2.png"))
     assert occupied_cards(_on_screen(bar, 760), Coords().builder()) == list(range(9))
+
+
+class _BBWallScreens:
+    """Logan's builder base wall screens (2026-12-04), switched by where the bot taps."""
+
+    def __init__(self, red=False):
+        import cv2
+        f = FIXTURES
+        self.shots = {k: cv2.imread(str(f / f"bb_walls_{k}.jpg"))
+                      for k in ("home", "list", "selected", "dialog", "dialog_red")}
+        self.state, self.red, self.taps, self.confirmed = "home", red, [], 0
+
+    def screenshot(self):
+        if self.state == "dialog" and self.red:
+            return self.shots["dialog_red"]
+        return self.shots[self.state]
+
+    def swipe(self, *a, **k):
+        pass
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((x, y))
+        s = self.state
+        if s == "home" and abs(x - 1483) < 40 and abs(y - 712) < 40:
+            self.state = "list"
+        elif s in ("list", "selected") and x > 1180 and 500 < y < 640:
+            self.state = "selected"
+        elif s in ("list", "selected") and abs(x - 1577) < 30 and y < 60:
+            self.state = "home"
+        elif s == "selected" and 650 < x < 900 and 690 < y < 790:
+            self.state = "dialog"
+        elif s == "dialog" and abs(x - 1254) < 40 and abs(y - 122) < 40:
+            self.state = "selected"
+        elif s == "dialog" and 690 < x < 935 and 690 < y < 790 and not self.red:
+            self.confirmed += 1
+            self.state = "list"
+
+
+def _bb_wall_run(red=False):
+    from cocbot import config
+    from cocbot.walls import BUILDER_UI, WallUpgrader
+    dev = _BBWallScreens(red)
+    cfg = load()
+    walls = dict(config.BUILDER_DEFAULTS["walls"], max_per_cycle=1)
+    up = WallUpgrader(dev, Coords(), vision.Templates(ROOT_TEMPLATES), cfg,
+                      wait=lambda s: None, ui=BUILDER_UI, walls_cfg=walls)
+    have = [Loot(3_393_314, 5_128_603, 0)]
+    up._storage = lambda: have[0] if not dev.confirmed else Loot(3_393_314, 4_728_603, 0)
+    got = []
+    n = up.run(on_upgrade=got.append)
+    return n, dev, up, got
+
+
+ROOT_TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
+
+
+def test_builder_base_wall_is_upgraded_through_its_own_menu():
+    n, dev, up, got = _bb_wall_run()
+    assert n == 1 and dev.confirmed == 1 and got[0].elixir == 400_000
+    assert up.row_price == 400_000                       # the cheaper of the two Wall rows
+    assert dev.state == "home"                           # the panel closed again
+
+
+def test_builder_base_wall_with_a_red_price_is_not_confirmed():
+    n, dev, _, _ = _bb_wall_run(red=True)
+    assert n == 0 and dev.confirmed == 0 and dev.state != "dialog"
+
+
+def test_builder_base_wall_screens_are_recognised():
+    import cv2
+    from cocbot.bot import SCREENS
+    t = vision.Templates(ROOT_TEMPLATES)
+    names = {}
+    for k in ("list", "dialog", "dialog_red"):
+        img = cv2.imread(str(FIXTURES / f"bb_walls_{k}.jpg"))
+        names[k] = next((n for n, tpl in SCREENS
+                         if vision.find_one(img, t.get(tpl, warn=False), 0.8)), "unknown")
+    assert names == {"list": "bb_builder", "dialog": "bb_upgrade", "dialog_red": "bb_upgrade"}

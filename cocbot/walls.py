@@ -40,6 +40,30 @@ LIST_AREA = (1175, 60, 425, 740)   # the builder list, for telling whether it st
 CONFIRM_PRICE_AREA = (1040, 785, 1190, 818)
 RED_PRICE_SHARE = 0.1  # measured: red price ~0.24 of the area, white price 0
 
+# What differs between the village's builder menu and the builder base's: the same game UI,
+# but the builder base's templates ship in templates/ (cut from logan's screenshots,
+# 2026-12-04), its builders button sits elsewhere, and its upgrade dialog is smaller: the
+# title is "Upgrade to level 7?" with the word "Wall" over the wall's picture instead, and
+# a single Confirm button that carries the price.
+VILLAGE_UI = {
+    "builder_window": "builder_window", "wall_entry": "builder_wall_entry",
+    "upgrade_window": "upgrade_window", "btn_confirm": "btn_confirm", "dialog_word": None,
+    "builder_button": "builder_button", "upgrade_close": "upgrade_close",
+    "upgrade_confirm": "upgrade_confirm",
+    "title_area": TITLE_AREA, "price_area": CONFIRM_PRICE_AREA, "row_digits": ("digit",),
+}
+BUILDER_UI = {
+    "builder_window": "bb_builder_window", "wall_entry": "bb_wall_entry",
+    "upgrade_window": "bb_upgrade_window", "btn_confirm": "bb_btn_confirm",
+    "dialog_word": "bb_dialog_wall",
+    "builder_button": "bb_builder_button", "upgrade_close": "bb_upgrade_close",
+    "upgrade_confirm": "bb_upgrade_confirm",
+    "title_area": (300, 90, 1000, 150),     # the title and the "Wall" under it -- MEASURED
+    "price_area": (690, 712, 860, 755),     # "400 000" on the Confirm button -- MEASURED
+    # the row prices read right with the shipped scouting digits (600 000, 400 000)
+    "row_digits": ("digit", "scout_digit"),
+}
+
 
 def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
     """Which resources are above their keep-threshold and allowed by config."""
@@ -55,7 +79,10 @@ def resources_to_use(gold: int, elixir: int, w: dict) -> list[str]:
 
 class WallUpgrader:
     def __init__(self, device, coords: Coords, templates: Templates, cfg: dict, note=None,
-                 wait=None, next_resource: str = "gold"):
+                 wait=None, next_resource: str = "gold", ui: dict | None = None,
+                 walls_cfg: dict | None = None):
+        self.ui = ui or VILLAGE_UI
+        self.w = walls_cfg if walls_cfg is not None else cfg["walls"]
         self.next_resource = next_resource  # resource: alternate. The bot keeps it between passes
         self.no_wall_row = False  # the builder menu opened but had no Wall row at all
         self.row_price = None     # price on the Wall row just tapped (None = unreadable)
@@ -83,7 +110,7 @@ class WallUpgrader:
         img = self.d.screenshot()
         thr = self.cfg["scouting"].get("match_threshold", 0.8)
         dx = -self.c.scale(PANEL_SHIFT, 0)[0] if find_one(
-            img, self.t.get("builder_window", warn=False), thr) else 0
+            img, self.t.get(self.ui["builder_window"], warn=False), thr) else 0
         tess = self.cfg["connection"].get("tesseract_cmd")
 
         def n(region: str) -> int:
@@ -116,9 +143,9 @@ class WallUpgrader:
         for _ in range(2):
             # Already open (a close tap the game ignored): tapping the builder button now
             # would land on a row inside the panel.
-            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+            if find_one(self.d.screenshot(), self.t.get(self.ui["builder_window"]), thr):
                 break
-            self.d.tap(*self.c.p("builder_button"), wait=0.8)
+            self.d.tap(*self.c.p(self.ui["builder_button"]), wait=0.8)
             if self._wait_for_builder(thr):
                 break
         else:
@@ -149,7 +176,7 @@ class WallUpgrader:
                     path = self._debug_shot("not_wall")
                     self.note("Walls: tapped a Wall row but no wall got selected, so walls "
                               f"stop here{self._shot_note(path)}")
-                    if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+                    if find_one(self.d.screenshot(), self.t.get(self.ui["builder_window"]), thr):
                         self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
                     return None
                 if scrolls == MAX_SCROLLS:
@@ -157,7 +184,7 @@ class WallUpgrader:
                 self._scroll_list(direction)
         self.no_wall_row = True
         path = self._debug_shot("no_row", first)   # the top of the list, as first seen
-        if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+        if find_one(self.d.screenshot(), self.t.get(self.ui["builder_window"]), thr):
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
         if not quiet:
             self.note(f"Walls: no Wall row found in the builder menu{self._shot_note(path)}")
@@ -177,7 +204,7 @@ class WallUpgrader:
     def _wait_for_builder(self, thr: float, timeout: float = 3.0) -> bool:
         end = time.monotonic() + timeout
         while True:
-            if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+            if find_one(self.d.screenshot(), self.t.get(self.ui["builder_window"]), thr):
                 return True
             if time.monotonic() >= end:
                 return False
@@ -189,7 +216,7 @@ class WallUpgrader:
         Pressing Upgrade without enough loot makes the game offer to buy the rest with
         gems, so the bot doesn't even start an upgrade it can't pay for.
         """
-        w = self.cfg["walls"]
+        w = self.w
         return any(getattr(have, r) - price >= w.get(f"keep_{r}", 0) for r in use)
 
     def _cheapest_wall_row(self, thr: float):
@@ -211,7 +238,7 @@ class WallUpgrader:
         # A row cut off by the bottom of the list (its "Wall" at y=782) didn't select a
         # wall when tapped. Leave such rows out: the scroll below brings them up.
         bottom = self.c.scale(0, ROW_BOTTOM)[1]
-        hits = [h for h in find_all(img, self.t.get("builder_wall_entry"), thr) if h[1] <= bottom]
+        hits = [h for h in find_all(img, self.t.get(self.ui["wall_entry"]), thr) if h[1] <= bottom]
         if not hits:
             return None, None
         self.walls_count = self._wall_count(img, hits)
@@ -221,7 +248,8 @@ class WallUpgrader:
         for x, y, _ in hits:
             dx, dy = self.c.scale(ox, oy)
             pw, ph = self.c.scale(w, h)
-            price = read_number(img, (x + dx, y + dy, pw, ph), tess, self.t)
+            price = read_number(img, (x + dx, y + dy, pw, ph), tess, self.t,
+                                prefixes=self.ui.get("row_digits", ("digit",)))
             priced.append((price if price else float("inf"), y, (x, y)))
         priced.sort()
         if priced[0][0] == float("inf"):
@@ -268,10 +296,14 @@ class WallUpgrader:
         x, y = self.c.scale(area[0], area[1])
         w, h = self.c.scale(area[2], area[3])
         part = crop(img, (x, y, w, h))
+        word = self.ui.get("dialog_word")
+        word = self.t.get(word, warn=False) if word else None
+        if word and find_one_scaled(part, word, WALL_WORD_THRESHOLD, scales=LABEL_SCALES):
+            return True
         label = self.t.get("wall_label", warn=False)
         if label and find_one_scaled(part, label, WALL_WORD_THRESHOLD, scales=LABEL_SCALES):
             return True
-        return find_one_scaled(part, self.t.get("builder_wall_entry"),
+        return find_one_scaled(part, self.t.get(self.ui["wall_entry"]),
                                WALL_WORD_THRESHOLD, scales=WALL_WORD_SCALES) is not None
 
     def _wall_selected(self, thr: float) -> bool:
@@ -336,8 +368,8 @@ class WallUpgrader:
         """Whether storage went down. Only judged once the dialog is gone: it covers the
         resource bars, and reading them through it gives junk numbers."""
         thr = self.cfg["scouting"].get("match_threshold", 0.8)
-        if find_one_scaled(self.d.screenshot(), self.t.get("upgrade_window", warn=False), thr) \
-                or self._says_wall(TITLE_AREA):
+        if find_one_scaled(self.d.screenshot(), self.t.get(self.ui["upgrade_window"], warn=False), thr) \
+                or self._says_wall(self.ui["title_area"]):
             return False
         now = self._storage()
         return now.gold < before.gold or now.elixir < before.elixir
@@ -346,7 +378,7 @@ class WallUpgrader:
         """Close the builder panel (only when it's verifiably open: its X sits on the
         gold bar once it's gone)."""
         for _ in range(2):
-            if not find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
+            if not find_one(self.d.screenshot(), self.t.get(self.ui["builder_window"]), thr):
                 return
             self.d.tap(*self.c.p("builder_close"), wait=1.0, allow=True)
 
@@ -357,8 +389,8 @@ class WallUpgrader:
         hits = 0
         for i in range(2):
             im = img if (i == 0 and img is not None) else self.d.screenshot()
-            x0, y0 = self.c.scale(*CONFIRM_PRICE_AREA[:2])
-            x1, y1 = self.c.scale(*CONFIRM_PRICE_AREA[2:])
+            x0, y0 = self.c.scale(*self.ui["price_area"][:2])
+            x1, y1 = self.c.scale(*self.ui["price_area"][2:])
             roi = im[y0:y1, x0:x1].astype(np.int16)
             b, g, r = roi[..., 0], roi[..., 1], roi[..., 2]
             red = ((r > 190) & (r - g > 60) & (r - b > 60)).mean()
@@ -367,12 +399,12 @@ class WallUpgrader:
         return hits == 2
 
     def _close_dialog(self) -> None:
-        self.d.tap(*self.c.p("upgrade_close"), wait=1.0, allow=True)
+        self.d.tap(*self.c.p(self.ui["upgrade_close"]), wait=1.0, allow=True)
 
     def _pick(self, use: list[str], have: Loot) -> str | None:
         """Which resource to pay with: the one whose turn it is (resource: alternate), else
         gold first, skipping one the row's price would take below its keep amount."""
-        w = self.cfg["walls"]
+        w = self.w
         order = ["gold", "elixir"]
         if w.get("resource") == "alternate" and self.next_resource == "elixir":
             order.reverse()
@@ -430,7 +462,7 @@ class WallUpgrader:
 
     def run(self, on_upgrade=None, stop=None) -> int:
         """Upgrade walls until storages drop to the keep thresholds. Returns count."""
-        w = self.cfg["walls"]
+        w = self.w
         thr = self.cfg["scouting"].get("match_threshold", 0.8)
         done = 0
         while done < w.get("max_per_cycle", 5):
@@ -469,19 +501,19 @@ class WallUpgrader:
             # (a mis-tapped building) gets closed. The fixed Confirm point is the gold
             # one; the Hammer (magic item) Confirm next to it is never tapped.
             self.d.tap(*btn, wait=1.0)
-            if not self._poll(lambda: self._says_wall(TITLE_AREA), DIALOG_TIMEOUT / 2):
+            if not self._poll(lambda: self._says_wall(self.ui["title_area"]), DIALOG_TIMEOUT / 2):
                 if tpl and find_one_scaled(self.d.screenshot(), tpl, thr, scales=BUTTON_SCALES):
                     log.info("Walls: no dialog yet and Upgrade is still there, tapping it again")
                     self.d.tap(*btn, wait=1.0)
-            if not self._poll(lambda: self._says_wall(TITLE_AREA), DIALOG_TIMEOUT / 2):
+            if not self._poll(lambda: self._says_wall(self.ui["title_area"]), DIALOG_TIMEOUT / 2):
                 path = self._debug_shot("not_wall_dialog")
                 self.note("Walls: no Wall upgrade dialog showed, so nothing was confirmed"
                           f"{self._shot_note(path)}")
-                if find_one_scaled(self.d.screenshot(), self.t.get("upgrade_window", warn=False),
+                if find_one_scaled(self.d.screenshot(), self.t.get(self.ui["upgrade_window"], warn=False),
                                    thr):
                     self._close_dialog()
                 break
-            dialog = self.t.get("upgrade_window", warn=False)
+            dialog = self.t.get(self.ui["upgrade_window"], warn=False)
             self._wait(0.5)  # a Confirm tap while the dialog is still popping in gets ignored
             if self._price_is_red():
                 # Not enough loot for this wall: Confirm would only open the Shop.
@@ -492,8 +524,8 @@ class WallUpgrader:
             after, dropped = before, False
             for attempt in range(2):
                 confirm = find_one_scaled(self.d.screenshot(),
-                                          self.t.get("btn_confirm", warn=False), thr)
-                self.d.tap(*(confirm or self.c.p("upgrade_confirm")), wait=1.0)
+                                          self.t.get(self.ui["btn_confirm"], warn=False), thr)
+                self.d.tap(*(confirm or self.c.p(self.ui["upgrade_confirm"])), wait=1.0)
                 if self._close_shop(thr):
                     return done
                 # Wait for the loot to come off (a lagging game takes a few seconds).
@@ -504,7 +536,7 @@ class WallUpgrader:
                 # Still the same Wall dialog: that tap was missed, so press Confirm once more.
                 if not (attempt == 0 and dialog
                         and find_one_scaled(self.d.screenshot(), dialog, thr)
-                        and self._says_wall(TITLE_AREA)):
+                        and self._says_wall(self.ui["title_area"])):
                     break
                 log.info("Walls: the upgrade dialog is still open, pressing Confirm again")
             cost = before - after

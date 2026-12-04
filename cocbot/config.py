@@ -25,6 +25,10 @@ BUILDER_DEFAULTS = {
     "max_seconds": 240,        # wait this long at most for the results screen
     # End the battle once the Overall Damage % hasn't gone up for this long. 0 = never.
     "stall_seconds": 10,
+    # Builder base walls, upgraded with builder base gold/elixir above the keep amounts,
+    # between attacks (like the village's walls block).
+    "walls": {"enabled": True, "resource": "both", "keep_gold": 1_000_000,
+              "keep_elixir": 1_000_000, "max_per_cycle": 5},
     # Open the Elixir Cart (defense rewards, paid into the village's elixir) this often and
     # press Collect when it has something. 0 = never.
     "cart_every_minutes": 30,
@@ -133,6 +137,8 @@ def load(path: Path = CONFIG_PATH) -> dict:
     bb = cfg.setdefault("builder_base", {})
     for k, v in BUILDER_DEFAULTS.items():
         bb.setdefault(k, copy.deepcopy(v))
+    for k, v in BUILDER_DEFAULTS["walls"].items():
+        bb["walls"].setdefault(k, v)
     for card in list(bb["abilities"] or {}):
         ability_for(bb["abilities"], card)   # refuse a bad "when" at load, not mid-battle
     _drop_old_keys(cfg)
