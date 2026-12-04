@@ -166,6 +166,21 @@ class Bot:
             self.tracker.note(now, text, level)
         log.info(text)
 
+    def finish(self, why: str) -> None:
+        """Stop by itself (a stop_after limit, walls done): log why, and alert the phone."""
+        self.emit("log", why)
+        self._stop_reason = why
+        raise BotStopped()
+
+    def alert(self, title: str, why: str) -> None:
+        """Phone alert (notify.ntfy_topic) with the run's totals."""
+        from . import notify
+        s = self.tracker.snapshot()
+        won = s["won"]
+        totals = (f"{s['attacks']} attacks, {won['gold']:,} gold, {won['elixir']:,} elixir, "
+                  f"{s['walls']['done']} walls in {int(s['hours'] * 60)} min")
+        notify.send(self.settings(), title, f"{why}\n{totals}")
+
     def snapshot(self) -> dict:
         """Everything the dashboards show: the tracker's stats plus the auto-stop countdown."""
         snap = self.tracker.snapshot()
@@ -327,17 +342,20 @@ class Bot:
         self._started = time.monotonic()      # stop_after counts from each Start
         self._walls_at_start = self.tracker.walls_upgraded
         self.emit("status", "Running")
+        self._stop_reason = None
         try:
             while not self.stop.is_set():
                 self.cycle()
         except BotStopped:
-            pass
+            if self._stop_reason:  # stopped by itself; a Stop press (PC or phone) needs no alert
+                self.alert("cocbot is done", self._stop_reason)
         except Exception as e:  # surface any failure in the dashboard instead of dying silently
             if type(e).__name__ == "UserInterrupt":  # the mouse-move emergency brake
                 self.emit("log", str(e))
             else:
                 log.exception("Bot stopped on an error")
                 self.emit("log", f"Error: {e}")
+                self.alert("cocbot stopped: needs a look", str(e))
         finally:
             self.tracker.pause()
             self.emit("status", "Stopped")
@@ -488,11 +506,9 @@ class Bot:
         Checked between steps, so an attack that's under way finishes first."""
         mins = float(self.settings().get("stop_after", {}).get("minutes") or 0)
         if self.walls_left() == 0:
-            self.emit("log", "Reached the wall upgrade limit (stop_after: walls), so the bot stops.")
-            raise BotStopped()
+            self.finish("Reached the wall upgrade limit (stop_after: walls), so the bot stops.")
         if mins > 0 and time.monotonic() - self._started >= mins * 60:
-            self.emit("log", f"Ran for {mins:g} minutes (stop_after: minutes), so the bot stops.")
-            raise BotStopped()
+            self.finish(f"Ran for {mins:g} minutes (stop_after: minutes), so the bot stops.")
 
     def walls(self) -> None:
         s = self.settings()
@@ -515,9 +531,8 @@ class Bot:
         if self._no_wall_rows >= 2 and s["walls"].get("stop_when_done", True):
             # The builder menu only lists what can still be upgraded: no Wall row twice in a
             # row means every wall is maxed for this Town Hall, so there's nothing to farm for.
-            self.emit("log", "No walls left to upgrade (no Wall row in the builder menu "
-                             "twice in a row), so the bot stops.")
-            raise BotStopped()
+            self.finish("No walls left to upgrade (no Wall row in the builder menu "
+                        "twice in a row), so the bot stops.")
         self.check_stop_after()
 
     def _open_scouting(self):

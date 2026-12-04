@@ -27,13 +27,31 @@ What it does:
   elixir, walls left and an estimated finish), search stats, where the time goes, an
   auto-stop countdown, lifetime totals across runs (`stats_lifetime.json`) and a coloured
   log. Nothing on it needs clicking while the bot runs (moving the mouse stops the bot).
-- **Phone view.** The same stats, read-only, at `http://<your PC>:8765` on any phone on
+- **Phone view.** The same stats at `http://<your PC>:8765` on any phone on
   the same home network (the PC can be on Ethernet). Away from home, install Tailscale
   (free) on the PC and the phone and sign in to the same account on both: the dashboard
   then shows the PC's Tailscale address, which works on mobile data and stays private
   to your devices. The address shows at the top of the dashboard. Windows may ask once
   whether Python can use the network: allow it on private networks. Set
   `dashboard: {phone_port: 0}` in config.yaml to turn it off, or another number to move it.
+  Over Tailscale the page also has a **Start/Stop** button (it works like the PC's button).
+  Only your Tailscale devices and the PC itself get it: other devices on the home Wi-Fi
+  see the stats only, and no website can press it for you. `dashboard: {phone_controls:
+  false}` removes it.
+- **Done alert on your phone.** When the bot stops by itself (a stop_after limit, no walls
+  left) or gets stuck, it sends a notification through [ntfy](https://ntfy.sh), a free
+  app with no account needed. Pressing Stop yourself sends nothing. To set it up:
+  1. Install the **ntfy** app on the phone (App Store / Google Play).
+  2. In the app, tap **+** and subscribe to a topic name that's hard to guess, such as
+     `cocbot-7f3k9q2x`. Anyone who knows the name can read the alerts, so don't use
+     plain `cocbot`.
+  3. Add the same name to config.yaml and restart the bot:
+     ```yaml
+     notify:
+       ntfy_topic: cocbot-7f3k9q2x
+     ```
+  The alert says why it stopped plus the run's attacks, loot and walls. With no topic set,
+  nothing is sent.
 - **Switches armies and strategies.** Three presets ship in
   `config.yaml` (two edge spreads and a one-side push). You can add your own.
 
