@@ -109,6 +109,7 @@ def cart_bar_amount(img, coords) -> int | None:
 # the top, Boost Army / Boost Heroes, End Battle and the troop bar -- MEASURED.
 BB_NO_DROP = [(0, 0, 1600, 95), (180, 640, 450, 75), (15, 640, 170, 75), (0, 725, 1600, 175)]
 RED_MARGIN = 18      # px a drop goes past the red no-deploy line
+LAND_STEPS = (50, -60, 100, -120)   # px out (+) / in (-) a card that didn't land goes again
 
 
 def red_line_mask(img, coords):
@@ -159,18 +160,18 @@ def red_line_hull(mask):
     return cv2.convexHull(np.column_stack([xs, ys]).astype(np.int32))
 
 
-def clear_of_red(spot, hull, margin: int):
-    """Move `spot` straight out from the middle of the red line until it is `margin` px
-    outside it. Unchanged when it already is."""
+def clear_of_red(spot, hull, margin: int, centre):
+    """Move `spot` straight out from the map's middle until it is `margin` px outside the
+    red line. Unchanged when it already is. (From the map's middle, not the line's: walls
+    can pass for bits of the line, and a lopsided outline would send spots sideways.)"""
     import cv2
     import math
-    m = cv2.moments(hull)
-    cx, cy = m["m10"] / m["m00"], m["m01"] / m["m00"]
+    if cv2.pointPolygonTest(hull, (float(spot[0]), float(spot[1])), True) <= -margin:
+        return spot
+    cx, cy = centre
     dx, dy = spot[0] - cx, spot[1] - cy
     dist = math.hypot(dx, dy)
     if dist < 1:
-        return spot
-    if cv2.pointPolygonTest(hull, (float(spot[0]), float(spot[1])), True) <= -margin:
         return spot
     ux, uy = dx / dist, dy / dist
     t = dist
@@ -182,39 +183,54 @@ def clear_of_red(spot, hull, margin: int):
     return spot
 
 
-def hug_red(spot, hull, margin: int):
-    """The point `margin` px outside the red line on the ray from its middle through
-    `spot`: as close to the base as a drop may go, on that side."""
+def hug_red(spot, hull, margin: int, centre):
+    """`spot` moved toward the map's middle until it is just `margin` px outside the red
+    line: as close to the base as a drop may go, on that side."""
     import cv2
-    m = cv2.moments(hull)
-    cx, cy = m["m10"] / m["m00"], m["m01"] / m["m00"]
-    dx, dy = spot[0] - cx, spot[1] - cy
-    dist = (dx * dx + dy * dy) ** 0.5
+    import math
+    spot = clear_of_red(spot, hull, margin, centre)
+    cx, cy = centre
+    dx, dy = cx - spot[0], cy - spot[1]
+    dist = math.hypot(dx, dy)
     if dist < 1:
         return spot
     ux, uy = dx / dist, dy / dist
-    t = 0.0
-    while t < 3000:
-        p = (cx + ux * t, cy + uy * t)
-        if cv2.pointPolygonTest(hull, p, True) <= -margin:
-            return round(p[0]), round(p[1])
+    best, t = spot, 0.0
+    while t < dist:
         t += 2
-    return spot
+        p = (spot[0] + ux * t, spot[1] + uy * t)
+        if cv2.pointPolygonTest(hull, p, True) > -margin:
+            break
+        best = (round(p[0]), round(p[1]))
+    return best
 
 
 def available_cards(img, coords) -> list[int]:
-    """Troop bar cards that can still be dropped: in colour. Used cards turn grey and
-    empty slots are dark (measured: colour ~80+ saturation, grey 0, empty ~45 brightness)."""
+    """Troop bar cards that can still be dropped. MEASURED on logan's screens: a troop card
+    not yet dropped has a bright purple strip along its top (HSV ~141,190,224); a used one
+    is grey there, a troop still alive from stage 1 dark blue with a health bar, an empty
+    slot dark. (The card's brightness alone misled: on a darker map an unused card was
+    93, under the old cut of 100.) The hero card has no strip: in colour = not dropped."""
     import cv2
     out = []
     for i in range(BB_SLOTS):
         x, y = coords.bb_card(i)
-        w, h = coords.scale(35, 35)
-        part = img[max(0, y - h):y + h, max(0, x - w):x + w]
+        if i == 0:
+            w, h = coords.scale(35, 35)
+            part = img[max(0, y - h):y + h, max(0, x - w):x + w]
+            if part.size == 0:
+                continue
+            hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
+            if hsv[..., 1].mean() > 40 and hsv[..., 2].mean() > 100:
+                out.append(i)
+            continue
+        x0, y0 = coords.scale(5, 60)
+        x1, y1 = coords.scale(38, 46)
+        part = img[max(0, y - y0):max(0, y - y1), x + x0:x + x1]
         if part.size == 0:
             continue
-        hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
-        if hsv[..., 1].mean() > 40 and hsv[..., 2].mean() > 100:
+        hh, ss, vv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV).reshape(-1, 3).mean(0)
+        if 125 < hh < 160 and ss > 120 and vv > 170:
             out.append(i)
     return out
 
@@ -464,13 +480,13 @@ class BuilderBase:
             a, z = coords.edge(side)
             spots = attack.spaced_points(a, z, n, gap, self.rng) or [((a[0] + z[0]) // 2,
                                                                      (a[1] + z[1]) // 2)]
-            moved = [clear_of_red(p, hull, margin) for p in spots]
+            moved = [clear_of_red(p, hull, margin, coords.centre()) for p in spots]
             if all(safe_drop_spot(p, coords) for p in moved):
                 return side, moved
         return sides[0], None
 
     def drop(self, cards: list[int], side: str, coords, inward: float = 0.0,
-             spots=None) -> list[int]:
+             spots=None, check: bool = True) -> list[int]:
         """Drop these cards on one edge, a random spacing apart, in random order (or on the
         given spots). `inward` moves the edge that share of the way toward the middle."""
         b = self.bot
@@ -481,7 +497,7 @@ class BuilderBase:
             while len(spots) < len(cards):
                 spots.append(self.rng.choice(spots))
             self.rng.shuffle(spots)
-            return self._tap_drops(cards, self._placed(cards, spots, coords), coords, bs)
+            return self._land(cards, self._placed(cards, spots, coords), coords, bs, check)
         a, z = coords.edge(side)
         if inward:
             ends = [p for e in EDGES for p in coords.edge(e)]
@@ -494,7 +510,41 @@ class BuilderBase:
         while len(spots) < len(cards):   # more cards than fit: double up at random spots
             spots.append(self.rng.choice(spots))
         self.rng.shuffle(spots)
-        return self._tap_drops(cards, spots, coords, bs)
+        return self._land(cards, spots, coords, bs, check)
+
+    def _land(self, cards, spots, coords, bs, check: bool = True) -> list[int]:
+        """Drop each card on its spot, then look: a troop card still showing its purple
+        strip didn't land (on some maps an edge spot falls inside the base's no-deploy
+        zone, or off the grass). Those go again, further out and then further in from
+        their spot. The hero goes again only twice (out, in): its card stays in colour once it's
+        down (tapping it fires the ability), so it can't tell a miss from a landing."""
+        b = self.bot
+        dropped = self._tap_drops(cards, spots, coords, bs)
+        where = dict(zip(cards, spots))
+        cx, cy = coords.centre()
+        for step in LAND_STEPS if check else ():
+            if b.stop.is_set() or not hasattr(b.d, "screenshot"):
+                break
+            b.wait(0.4)
+            left = set(available_cards(b.d.screenshot(), coords))
+            missed = [c for c in dropped if c in left and (c or step in LAND_STEPS[:2])]
+            if not missed:
+                break
+            again, spots2 = [], []
+            for c in missed:
+                x, y = where[c]
+                d = max(1.0, ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5)
+                px, py = coords.scale(step, step)
+                p = (round(x + (x - cx) / d * px), round(y + (y - cy) / d * py))
+                if safe_drop_spot(p, coords):
+                    again.append(c)
+                    spots2.append(p)
+            if not again:
+                continue
+            b.emit("log", f"Card {', '.join(map(str, again))} didn't land; dropping again "
+                          f"{abs(step)}px further {'out' if step > 0 else 'in'}")
+            self._tap_drops(again, spots2, coords, bs)
+        return dropped
 
     def _placed(self, cards, spots, coords) -> list:
         """Each card's spot: on the edge line, or, for cards set to "red line" in
@@ -507,7 +557,8 @@ class BuilderBase:
         out = []
         for card, spot in zip(cards, spots):
             if config.placement_for(placement, card) == "red_line":
-                near = hug_red(spot, hull, getattr(self, "_margin", RED_MARGIN))
+                near = hug_red(spot, hull, getattr(self, "_margin", RED_MARGIN),
+                               coords.centre())
                 spot = near if safe_drop_spot(near, coords) else spot
             out.append(spot)
         return out
@@ -583,14 +634,15 @@ class BuilderBase:
         card tried; the game may refuse used ones, which costs nothing)."""
         st = self._stage
         cards = [c for c in occupied_cards(img, coords) if c not in st["dropped"]]
-        self._drop_more(cards, "Stage 2: trying the other cards too", coords, s)
+        self._drop_more(cards, "Stage 2: trying the other cards too", coords, s, check=False)
 
-    def _drop_more(self, cards: list[int], why: str, coords, s: dict) -> None:
+    def _drop_more(self, cards: list[int], why: str, coords, s: dict,
+                   check: bool = True) -> None:
         if not cards or self.bot.stop.is_set():
             return
         st = self._stage
         self.bot.emit("log", f"{why}: {', '.join('hero' if c == 0 else str(c) for c in cards)}")
-        dropped = self.drop(cards, st["side"], coords)
+        dropped = self.drop(cards, st["side"], coords, check=check)
         st["dropped"] |= set(dropped)
         self.plan_abilities(dropped, s.get("abilities") or {})
 

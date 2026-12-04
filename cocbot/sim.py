@@ -439,7 +439,7 @@ class SimDevice:
                 state = self.bb_cards.get(i)
                 col = ((40, 40, 40) if state is None else (200, 80, 160) if state
                        else (130, 130, 130))      # empty slot / in colour / used (grey)
-                cv2.rectangle(img, (cx - 44, sy - 50), (cx + 44, sy + 50), col, -1)
+                cv2.rectangle(img, (cx - 44, sy - 65), (cx + 44, sy + 50), col, -1)
             pct = self.damage()
             if pct is not None:
                 x, y, w, h = C.REGIONS["bb_damage_pct"]

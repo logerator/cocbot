@@ -325,10 +325,12 @@ Each builder base attack:
    set in the game: no army preset needed. All cards go on one random edge, each a random
    `spacing` apart, with the hero at a random spot among them. Where the red no-deploy line
    around the base is on screen, each drop goes just outside it (a base near one map edge
-   leaves that edge inside the line; then it picks an edge with room). If the "Battle
-   starts in" countdown is still up afterwards (no troop landed), it drops what's still in
-   colour again on another edge, further past the red line, and if they still don't land it
-   saves the screen to `screenshots/bb_drop_missed.png`. Each card's ability fires
+   leaves that edge inside the line; then it picks an edge with room). After the drop it
+   checks the troop bar: a card still showing its purple top strip didn't land, so it drops
+   it again 50 px further out, then 60 px in, 100 px out and 120 px in (the hero only the
+   first two times, since its card stays in colour once it's down). If the "Battle starts
+   in" countdown is still up after that (no troop landed), it tries another edge, and if
+   they still don't land it saves the screen to `screenshots/bb_drop_missed.png`. Each card's ability fires
    when you set it (see below).
 3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
    are left (the hero and the new cards), then taps every other card too, grey ones

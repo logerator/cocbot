@@ -1573,3 +1573,15 @@ def test_builder_cards_set_to_red_line_drop_just_outside_it(templates):
     assert config.placement_for({}, 5) == "edge"
     with pytest.raises(ValueError):
         config.placement_for({1: "middle"}, 1)
+
+
+def test_builder_cards_not_yet_dropped_are_read_by_their_purple_strip():
+    """logan's screens: a green map whose troop bar is darker (unused cards ~93 bright, under
+    the old cut of 100), the stage 1 bar before the drop, and stage 2 with survivors."""
+    import cv2
+    from cocbot.builder import available_cards
+    c = Coords().builder()
+    read = lambda name: available_cards(cv2.imread(str(FIXTURES / name)), c)
+    assert read("bb_battle_cards_2356_left.jpg") == [0, 2, 3, 5, 6]
+    assert read("bb_zoomed_out_stage1.jpg") == [0, 1, 2, 3, 4, 5, 6]
+    assert read("bb_zoomed_out_stage2.jpg") == [7, 8]     # survivors and used cards: no
