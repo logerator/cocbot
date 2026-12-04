@@ -51,6 +51,9 @@ VILLAGE_UI = {
     "builder_button": "builder_button", "upgrade_close": "upgrade_close",
     "upgrade_confirm": "upgrade_confirm",
     "title_area": TITLE_AREA, "price_area": CONFIRM_PRICE_AREA, "row_digits": ("digit",),
+    # Row names start at this x (1600x900). "Wall" only counts there: in the middle of a
+    # name it matched the "Wa" of "Grand Warden" (a tap into the gem bar's no-tap zone).
+    "name_left": 1248,
 }
 BUILDER_UI = {
     "builder_window": "bb_builder_window", "wall_entry": "bb_wall_entry",
@@ -238,7 +241,13 @@ class WallUpgrader:
         # A row cut off by the bottom of the list (its "Wall" at y=782) didn't select a
         # wall when tapped. Leave such rows out: the scroll below brings them up.
         bottom = self.c.scale(0, ROW_BOTTOM)[1]
-        hits = [h for h in find_all(img, self.t.get(self.ui["wall_entry"]), thr) if h[1] <= bottom]
+        tpls = self.t.get(self.ui["wall_entry"])
+        hits = [h for h in find_all(img, tpls, thr) if h[1] <= bottom]
+        if self.ui.get("name_left") and tpls:
+            # the word's left edge must be at the start of the row's name
+            half = max(t.shape[1] for t in tpls) / 2
+            limit = self.c.scale(self.ui["name_left"] + 30, 0)[0]
+            hits = [h for h in hits if h[0] - half <= limit]
         if not hits:
             return None, None
         self.walls_count = self._wall_count(img, hits)

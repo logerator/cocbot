@@ -567,7 +567,11 @@ class Bot:
         self.emit("status", "Checking walls")
         w = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
                          wait=self.wait, next_resource=self._wall_next)
-        n = w.run(on_upgrade=self.tracker.record_wall, stop=self.stop)
+        try:
+            n = w.run(on_upgrade=self.tracker.record_wall, stop=self.stop)
+        except UnsafeTap as e:  # the tap was refused, so nothing was pressed: skip this pass
+            self.emit("log", f"Walls: skipped this pass. {e}")
+            n = 0
         self._wall_next = w.next_resource
         self.tracker.record_walls_seen(getattr(w, "walls_count", None), getattr(w, "row_price", None))
         if n:
@@ -595,7 +599,11 @@ class Bot:
         up = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
                           wait=self.wait, next_resource=getattr(self, "_bb_wall_next", "gold"),
                           ui=BUILDER_UI, walls_cfg=w)
-        n = up.run(on_upgrade=self.tracker.record_bb_wall, stop=self.stop)
+        try:
+            n = up.run(on_upgrade=self.tracker.record_bb_wall, stop=self.stop)
+        except UnsafeTap as e:  # the tap was refused, so nothing was pressed: skip this pass
+            self.emit("log", f"Builder base walls: skipped this pass. {e}")
+            n = 0
         self._bb_wall_next = up.next_resource
         if n:
             self.emit("log", f"Upgraded {n} builder base wall(s)")
