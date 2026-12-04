@@ -26,7 +26,7 @@ from . import attack, config
 from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
-from .vision import Templates, crop, find_one, has_digit_templates, read_number, read_rows
+from .vision import Templates, crop, find_all, find_one, has_digit_templates, read_number, read_rows
 from .walls import WallUpgrader
 
 log = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ SCREENS = [
     ("battle", "btn_end_battle"),
     ("battle", "bb_btn_surrender"),
     ("battle", "bb_battle"),           # builder base: the "Defender" label, every stage
+    ("ranked_confirm", "confirm_attack"),  # "Confirm Attack": a Ranked Battle. Always Cancel
     ("train", "train_window"),
     ("upgrade", "upgrade_window"), # an "Upgrade X to Level N?" dialog: closed, never confirmed
     ("builder", "builder_window"),
@@ -478,6 +479,18 @@ class Bot:
                     raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
                 self.wait(1.5)
                 continue
+            if name == "ranked_confirm":
+                cancel = find_one(img, self.t.get("btn_cancel"), CONFIRM_THRESHOLD)
+                if not cancel:  # never guess near an Attack! button
+                    unknown += 1
+                    if unknown >= 4:
+                        raise self.stuck("A Confirm Attack dialog is open but its Cancel button "
+                                         "wasn't found.", img)
+                    self.wait(1.0)
+                    continue
+                self.d.tap(*cancel, wait=1)  # the army window behind is closed next time round
+                unknown = 0
+                continue
             unknown = 0
             if name == "results":
                 hit = find_one(img, self.t.get("bb_btn_return_home", warn=False), self.thr())
@@ -588,6 +601,18 @@ class Bot:
             self.emit("log", f"Upgraded {n} builder base wall(s)")
         self.go_home("bb_home")
 
+    def tap_find_match(self, img) -> None:
+        """Press Find a Match on the regular Battle card, the left one.
+
+        The Multiplayer screen has a second Find a Match on the Ranked Battle card
+        to its right, which uses up one of the limited ranked attacks. Only matches in
+        the left quarter of the screen count.
+        """
+        left = [h for h in find_all(img, self.t.get("btn_find_match"), self.thr())
+                if h[0] < img.shape[1] * 0.25]
+        hit = min(left, key=lambda h: h[0])[:2] if left else self.c.p("find_match")
+        self.d.tap(*hit, wait=1.5)
+
     def _open_scouting(self):
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
         if the game ended up back on the village (a press it ignored)."""
@@ -599,13 +624,17 @@ class Bot:
                 break
         if img is None:
             raise self.stuck("Pressed Battle but the Multiplayer screen didn't show.")
-        self.tap_tpl("btn_find_match", "find_match", img, wait=1.5)
+        self.tap_find_match(img)
         end = time.monotonic() + 25
         seen = {"home": 0, "multiplayer": 0}
         while time.monotonic() < end:
             name, shot = self.screen()
             if name == "scout":
                 return shot
+            if name == "ranked_confirm":  # that was the Ranked Battle card: never use one
+                self.emit("log", "A Ranked Battle attack asked to be confirmed; pressed Cancel")
+                self.go_home()
+                return None
             if name == "train":  # current versions show My Army first: press its "Attack!"
                 self.tap_tpl("btn_army_attack", "attack_confirm", shot, wait=1.5)
             # Count only steady reads: a single frame of either has turned out to be a
@@ -614,7 +643,7 @@ class Bot:
                 seen[k] = seen[k] + 1 if name == k else 0
             if seen["multiplayer"] >= 2:  # Find a Match didn't register
                 log.info("Still on Multiplayer, pressing Find a Match again")
-                self.tap_tpl("btn_find_match", "find_match", shot, wait=1.5)
+                self.tap_find_match(shot)
                 seen["multiplayer"] = 0
             if seen["home"] >= 3:
                 log.info("Back on the village instead of scouting; pressing Battle again")

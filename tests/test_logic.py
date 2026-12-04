@@ -1559,3 +1559,69 @@ def test_builder_map_edge_spots_start_out_past_the_red_line_and_red_line_ones_hu
             assert -RED_MARGIN - 4 <= dist(q) <= -RED_MARGIN
     stage2 = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage2.jpg"))
     assert red_line_hull(red_line_mask(stage2, c)) is None
+
+
+def _paste(img, tpl, x, y):
+    h, w = tpl.shape[:2]
+    img[y:y + h, x:x + w] = tpl
+    return (x + w // 2, y + h // 2)
+
+
+def test_find_match_presses_the_regular_battle_card_not_ranked(templates):
+    import numpy as np
+
+    class Dev:
+        taps = []
+
+        def resolution(self):
+            return 1600, 900
+
+        def tap(self, x, y, wait=None):
+            self.taps.append((x, y))
+    bot = _bot(templates, Dev())
+    btn = templates.get("btn_find_match")[0]
+    img = np.full((900, 1600, 3), 40, np.uint8)
+    battle = _paste(img, btn, 60, 600)
+    _paste(img, btn, 440, 600)                    # Ranked Battle's Find a Match, to the right
+    bot.tap_find_match(img)
+    assert Dev.taps == [battle]
+    blank = np.full((900, 1600, 3), 40, np.uint8)
+    _paste(blank, btn, 440, 600)                  # only the ranked one found: use the measured spot
+    bot.tap_find_match(blank)
+    assert Dev.taps[-1] == bot.c.p("find_match")
+
+
+def test_confirm_attack_dialog_is_cancelled_never_attacked(templates, tmp_path):
+    import shutil
+    import cv2
+    import numpy as np
+    from pathlib import Path
+    for f in Path(templates.folder).glob("*.png"):
+        shutil.copy(f, tmp_path)
+    shipped = Path(__file__).resolve().parent.parent / "templates"
+    for n in ("confirm_attack", "btn_cancel"):
+        shutil.copy(shipped / f"{n}.png", tmp_path)
+    tpl = vision.Templates(tmp_path)
+    confirm = np.full((900, 1600, 3), 60, np.uint8)
+    _paste(confirm, cv2.imread(str(shipped / "confirm_attack.png")), 640, 250)
+    cancel = _paste(confirm, cv2.imread(str(shipped / "btn_cancel.png")), 605, 552)
+    home = np.full((900, 1600, 3), 60, np.uint8)
+    _paste(home, tpl.get("btn_attack")[0], 40, 760)
+
+    class Dev:
+        taps, state = [], "confirm"
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return (confirm if self.state == "confirm" else home).copy()
+
+        def tap(self, x, y, wait=None):
+            self.taps.append((x, y))
+            if (x, y) == cancel:
+                self.state = "home"
+    dev = Dev()
+    bot = _bot(tpl, dev)
+    bot.go_home()
+    assert dev.taps == [cancel]
