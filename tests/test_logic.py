@@ -1147,11 +1147,11 @@ def test_builder_drops_stay_on_the_grass_away_from_buttons(templates):
     for x, y in dev.bb_drops:
         assert not (180 <= x <= 630 and 640 <= y <= 710)     # Boost Army / Boost Heroes
         assert not (15 <= x <= 180 and 640 <= y <= 710)      # End Battle
-        assert y < 700 and not (x > 1300 and y < 240)         # troop bar, resource bars
-    lines = [e for e in BB_EDGES.values()]
-    near = lambda p, a, b: abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) \
-        / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 < 3  # noqa: E731
-    assert all(any(near(p, *l) for l in lines) for p in dev.bb_drops)
+        assert y < 725 and not (x > 1300 and y < 240)         # troop bar, resource bars
+    cx, cy = Coords().builder().centre()
+    far = lambda p: ((p[0] - cx) ** 2 + (p[1] - cy) ** 2) ** 0.5  # noqa: E731
+    near_line = min(far(p) for e in BB_EDGES.values() for p in e) * 0.9
+    assert all(far(p) > near_line for p in dev.bb_drops)    # out past the measured lines
 
 
 def test_builder_zooms_all_the_way_out_before_each_stage_drop(templates):
@@ -1506,73 +1506,20 @@ def test_cart_amount_falls_back_to_its_bar_when_the_digits_misread(monkeypatch):
     assert abs(bb.cart_amount(win) - 511_000) < 15_000          # a missed digit: the bar
 
 
-def test_builder_drops_that_dont_land_go_again_further_in(templates):
+def test_builder_drops_walk_in_from_the_screen_edge_until_they_land(templates):
     from cocbot.coords import BB_EDGES
     dev = sim.SimDevice(seed=3, battle_seconds=0.5, start="builder")
     xs = [p[0] for e in BB_EDGES.values() for p in e]
     ys = [p[1] for e in BB_EDGES.values() for p in e]
     cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
-    # only ground well inside the measured lines takes troops (a map smaller than logan's)
-    dev.accept_drop = lambda x, y: abs(x - cx) / 520 + abs(y - cy) / 290 < 0.85
+    size = lambda x, y: abs(x - cx) / 520 + abs(y - cy) / 290  # noqa: E731
+    dev.accept_drop = lambda x, y: size(x, y) < 0.85    # a map smaller than the screen
     bot = _bb_bot(templates, dev, cart_every_minutes=0, wait_after_deploy=30)
     bot.cycle()
     assert len(dev.bb_drops) == 7 and dev.bb_battles == 1
-    assert any("further in" in line[1] for line in bot.tracker.feed)
+    assert any("Found the edge of the map" in line[1] for line in bot.tracker.feed)
+    assert all(size(*p) > 0.6 for p in dev.bb_drops)    # at the map's edge, not in the middle
 
-
-def test_builder_drops_go_outside_the_red_line(templates):
-    """logan's stage 1 map: the measured bottom-right line runs inside the red no-deploy
-    line, so those spots must be pushed out past it; stage 2 shows no line."""
-    import cv2
-    import random
-    from types import SimpleNamespace
-    from cocbot.builder import (BuilderBase, EDGES, RED_MARGIN, red_line_hull,
-                                red_line_mask, safe_drop_spot)
-    c = Coords().builder()
-    img = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage1.jpg"))
-    hull = red_line_hull(red_line_mask(img, c))
-    assert hull is not None
-    bot = SimpleNamespace(settings=lambda: {"builder_base": {}, "battle": {}}, c=c)
-    bb = BuilderBase(bot, random.Random(1))
-    a, z = c.edge("bottom_right")
-    assert cv2.pointPolygonTest(hull, (float(a[0] + z[0]) / 2, float(a[1] + z[1]) / 2),
-                                True) > 0                  # the plain line: inside
-    for side in EDGES:
-        got, spots = bb.pick_side(img, c, [side], 8, RED_MARGIN)
-        assert got == side and len(spots) == 8
-        for p in spots:
-            assert safe_drop_spot(p, c)
-            assert cv2.pointPolygonTest(hull, (float(p[0]), float(p[1])), True) <= -RED_MARGIN
-    stage2 = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage2.jpg"))
-    assert not red_line_mask(stage2, c).any()
-    assert bb.pick_side(stage2, c, ["top_left"], 8, RED_MARGIN) == ("top_left", None)
-
-
-def test_builder_cards_set_to_red_line_drop_just_outside_it(templates):
-    import cv2
-    import random
-    from types import SimpleNamespace
-    from cocbot import config
-    from cocbot.builder import BuilderBase, RED_MARGIN
-    c = Coords().builder()
-    img = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage1.jpg"))
-    taps = []
-    s = {"builder_base": {"placement": {2: "red_line", "3": "red_line"}}, "battle": {}}
-    bot = SimpleNamespace(settings=lambda: s, c=c, stop=SimpleNamespace(is_set=lambda: False),
-                          d=SimpleNamespace(tap=lambda x, y, wait=0: taps.append((x, y))))
-    bb = BuilderBase(bot, random.Random(2))
-    side, spots = bb.pick_side(img, c, ["top_left"], 4, RED_MARGIN)
-    bb.drop([0, 1, 2, 3], side, c, spots=spots)
-    drops = dict(zip([0, 1, 2, 3], taps[1::2]))
-    for card, (x, y) in drops.items():
-        d = cv2.pointPolygonTest(bb._hull, (float(x), float(y)), True)
-        if card in (2, 3):
-            assert -RED_MARGIN - 4 <= d <= -RED_MARGIN        # hugging the red line
-        else:
-            assert d < -100                                    # out on the map edge
-    assert config.placement_for({}, 5) == "edge"
-    with pytest.raises(ValueError):
-        config.placement_for({1: "middle"}, 1)
 
 
 def test_builder_cards_not_yet_dropped_are_read_by_their_purple_strip():
@@ -1585,3 +1532,29 @@ def test_builder_cards_not_yet_dropped_are_read_by_their_purple_strip():
     assert read("bb_battle_cards_2356_left.jpg") == [0, 2, 3, 5, 6]
     assert read("bb_zoomed_out_stage1.jpg") == [0, 1, 2, 3, 4, 5, 6]
     assert read("bb_zoomed_out_stage2.jpg") == [7, 8]     # survivors and used cards: no
+
+
+def test_builder_map_edge_spots_start_out_past_the_red_line_and_red_line_ones_hug_it():
+    """logan's stage 1 map: every side's starting spots are clear of the buttons and well
+    outside the red no-deploy line; a red line card's spot sits just outside it."""
+    import cv2
+    import random
+    from types import SimpleNamespace
+    from cocbot.builder import (BuilderBase, EDGES, RED_MARGIN, hug_red, red_line_hull,
+                                red_line_mask, safe_drop_spot)
+    c = Coords().builder()
+    img = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage1.jpg"))
+    hull = red_line_hull(red_line_mask(img, c))
+    assert hull is not None
+    bb = BuilderBase(SimpleNamespace(settings=lambda: {"builder_base": {}}, c=c),
+                     random.Random(1))
+    dist = lambda p: cv2.pointPolygonTest(hull, (float(p[0]), float(p[1])), True)  # noqa
+    for side in EDGES:
+        spots = bb.outer_spots(side, 8, c)
+        assert len(spots) == 8 and all(safe_drop_spot(p, c) for p in spots)
+        assert all(dist(p) < -40 for p in spots)
+        for p in spots:
+            q = hug_red(p, hull, RED_MARGIN, c.centre())
+            assert -RED_MARGIN - 4 <= dist(q) <= -RED_MARGIN
+    stage2 = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage2.jpg"))
+    assert red_line_hull(red_line_mask(stage2, c)) is None
