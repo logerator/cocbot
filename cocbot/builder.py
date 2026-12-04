@@ -182,6 +182,26 @@ def clear_of_red(spot, hull, margin: int):
     return spot
 
 
+def hug_red(spot, hull, margin: int):
+    """The point `margin` px outside the red line on the ray from its middle through
+    `spot`: as close to the base as a drop may go, on that side."""
+    import cv2
+    m = cv2.moments(hull)
+    cx, cy = m["m10"] / m["m00"], m["m01"] / m["m00"]
+    dx, dy = spot[0] - cx, spot[1] - cy
+    dist = (dx * dx + dy * dy) ** 0.5
+    if dist < 1:
+        return spot
+    ux, uy = dx / dist, dy / dist
+    t = 0.0
+    while t < 3000:
+        p = (cx + ux * t, cy + uy * t)
+        if cv2.pointPolygonTest(hull, p, True) <= -margin:
+            return round(p[0]), round(p[1])
+        t += 2
+    return spot
+
+
 def available_cards(img, coords) -> list[int]:
     """Troop bar cards that can still be dropped: in colour. Used cards turn grey and
     empty slots are dark (measured: colour ~80+ saturation, grey 0, empty ~45 brightness)."""
@@ -436,6 +456,7 @@ class BuilderBase:
         that there's no room left there: on logan's stage 1 map the bottom-right line ran
         inside the red line). Returns (side, spots); spots None = the plain line."""
         hull = red_line_hull(red_line_mask(img, coords)) if img is not None else None
+        self._hull, self._margin = hull, margin
         if hull is None:
             return sides[0], None
         gap = config.range_setting(self.bot.settings()["builder_base"], "spacing", (0.06, 0.14))
@@ -460,7 +481,7 @@ class BuilderBase:
             while len(spots) < len(cards):
                 spots.append(self.rng.choice(spots))
             self.rng.shuffle(spots)
-            return self._tap_drops(cards, spots, coords, bs)
+            return self._tap_drops(cards, self._placed(cards, spots, coords), coords, bs)
         a, z = coords.edge(side)
         if inward:
             ends = [p for e in EDGES for p in coords.edge(e)]
@@ -474,6 +495,22 @@ class BuilderBase:
             spots.append(self.rng.choice(spots))
         self.rng.shuffle(spots)
         return self._tap_drops(cards, spots, coords, bs)
+
+    def _placed(self, cards, spots, coords) -> list:
+        """Each card's spot: on the edge line, or, for cards set to "red line" in
+        builder_base.placement, moved in to just outside the red no-deploy line (when it
+        is on screen and the spot there is clear of the buttons)."""
+        hull = getattr(self, "_hull", None)
+        if hull is None:
+            return spots
+        placement = self.bot.settings()["builder_base"].get("placement") or {}
+        out = []
+        for card, spot in zip(cards, spots):
+            if config.placement_for(placement, card) == "red_line":
+                near = hug_red(spot, hull, getattr(self, "_margin", RED_MARGIN))
+                spot = near if safe_drop_spot(near, coords) else spot
+            out.append(spot)
+        return out
 
     def _tap_drops(self, cards, spots, coords, bs) -> list[int]:
         b = self.bot

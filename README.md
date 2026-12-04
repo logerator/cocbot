@@ -368,6 +368,11 @@ card (0 = the hero, then the troop cards left to right), when to tap its card ag
 fire its ability: Never, On deploy, After N s, Every N s, or At first star (when the
 first gold star lights up in the Overall Damage panel, bottom right). By default the hero fires every 6 s and the rest never.
 
+**Drop spot** (the last box on each card's row, or `builder_base.placement`): **Map edge**
+drops the card at the edge of the map (good for Night Witches); **Red line** drops it just
+outside the red no-deploy line around the base (good for Baby Dragons). Every card starts
+on Map edge. When the red line isn't on screen, every card uses the map edge.
+
 ```yaml
 builder_base:
   spacing: [0.06, 0.14]    # gap between drop spots, as a share of the edge (random)
@@ -381,6 +386,8 @@ builder_base:
     0: {when: every, seconds: 6}
     1: {when: deploy}
     2: {when: after, seconds: 5}
+  placement:               # card: edge | red_line (cards not listed: edge)
+    3: red_line
 ```
 
 The builder base templates (`bb_*.png`) ship in `templates/`, cut from screenshots at

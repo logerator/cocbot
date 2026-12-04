@@ -36,7 +36,11 @@ BUILDER_DEFAULTS = {
     # by card position: 0 = the hero card, 1.. = troop cards left to right. Each is
     # {when: never | deploy | after | every | star, seconds: N}. Cards not listed: never.
     "abilities": {0: {"when": "every", "seconds": 6}},
+    # Where each card drops, by card position: edge (the map edge, fully zoomed out) or
+    # red_line (just outside the red no-deploy line, when it shows). Cards not listed: edge.
+    "placement": {},
 }
+PLACEMENT = {"edge": "Map edge", "red_line": "Red line"}
 ABILITY_WHEN = {"never": "Never", "deploy": "On deploy", "after": "After N s",
                 "every": "Every N s", "star": "At first star"}
 
@@ -141,6 +145,8 @@ def load(path: Path = CONFIG_PATH) -> dict:
         bb["walls"].setdefault(k, v)
     for card in list(bb["abilities"] or {}):
         ability_for(bb["abilities"], card)   # refuse a bad "when" at load, not mid-battle
+    for card in list(bb["placement"] or {}):
+        placement_for(bb["placement"], card)
     _drop_old_keys(cfg)
     cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
     if not cfg["_armies"]:
@@ -163,6 +169,15 @@ def ability_for(abilities: dict, card: int) -> tuple[str, float]:
                          f"Use one of {list(ABILITY_WHEN)}")
     secs = float(a.get("seconds", 0) or 0) if isinstance(a, dict) else 0.0
     return when, max(0.0, secs)
+
+
+def placement_for(placement: dict, card: int) -> str:
+    """edge | red_line for a builder base card; keys may be ints or strings (YAML)."""
+    where = str((placement or {}).get(card, (placement or {}).get(str(card))) or "edge")
+    if where not in PLACEMENT:
+        raise ValueError(f"builder_base.placement card {card}: unknown '{where}'. "
+                         f"Use one of {list(PLACEMENT)}")
+    return where
 
 
 def active_army(cfg: dict) -> Army:
