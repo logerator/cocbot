@@ -109,14 +109,15 @@ EDGES = {
 }
 
 
-# Builder base drop lines, just outside the red no-deploy line around the stage 1 base and
+# Builder base drop lines with the camera zoomed all the way out (the bot zooms out before
+# each stage's drop): near the outer edge of the map, outside the red no-deploy line, and
 # clear of the Boost buttons, End Battle, the timer and the troop bar -- MEASURED from
-# logan's stage 1 screenshot (default zoom; the builder base is not zoomed out).
+# logan's zoomed-out stage 1 and stage 2 screenshots (2026-12-04), inside both maps.
 BB_EDGES = {
-    "top_left":     ((120, 370), (640, 60)),
-    "top_right":    ((960, 60), (1480, 370)),
-    "bottom_left":  ((110, 480), (350, 615)),
-    "bottom_right": ((1480, 480), (1180, 660)),
+    "top_left":     ((330, 345), (700, 130)),
+    "top_right":    ((920, 130), (1270, 330)),
+    "bottom_left":  ((330, 420), (760, 650)),
+    "bottom_right": ((1270, 420), (900, 640)),
 }
 
 # Builder base troop bar -- MEASURED: the hero card (Battle Machine/Copter) first, then

@@ -1154,6 +1154,15 @@ def test_builder_drops_stay_on_the_grass_away_from_buttons(templates):
     assert all(any(near(p, *l) for l in lines) for p in dev.bb_drops)
 
 
+def test_builder_zooms_all_the_way_out_before_each_stage_drop(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=1.0, start="builder")
+    dev.stage2 = True
+    bot = _bb_bot(templates, dev, wait_after_deploy=30, cart_every_minutes=0)
+    zooms = dev.zooms
+    bot.cycle()
+    assert dev.zooms - zooms == 2                 # stage 1 and stage 2
+
+
 def test_builder_time_does_not_drag_the_village_rate_down():
     now = [0.0]
     t = LootTracker(clock=lambda: now[0])

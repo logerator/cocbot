@@ -36,6 +36,7 @@ DAMAGE_CHANGE = 25         # pixels of the "38%" that must differ to count as a 
 DAMAGE_MIN = 30            # fewer white pixels than this: the % isn't on screen
 DAMAGE_GRACE = 10          # extra seconds allowed before a stage's first damage
 CART_ZOOM_TICKS = 15
+BATTLE_ZOOM_TICKS = 15     # mouse wheel notches before each stage's drop: all the way out
 CART_SCROLL = ((800, 260), (800, 640))   # drag from open ground above the base, downward
 
 
@@ -291,6 +292,14 @@ class BuilderBase:
         raise b.stuck("Couldn't start a builder base battle.")
 
     # -- battle -------------------------------------------------------------------------
+    def zoom_out(self) -> None:
+        """Zoom all the way out so the drops land at the real edge of the map (logan,
+        2026-12-04); BB_EDGES are measured at that zoom."""
+        b = self.bot
+        if hasattr(b.d, "zoom_out"):
+            b.d.zoom_out(BATTLE_ZOOM_TICKS,
+                         bool(b.cfg["connection"].get("zoom_with_ctrl", False)))
+
     def deploy(self, img, coords) -> tuple[str, list[int]]:
         """Drop every card still in colour on one random edge, a random spacing apart, the
         hero at a random spot among them. Returns (edge, the cards dropped)."""
@@ -437,6 +446,7 @@ class BuilderBase:
                 self._abilities.clear()      # stage 1's troops are gone
                 self._star = False           # stage 2 has its own stars
                 b.wait(1.0)                  # let the troop bar fill
+                self.zoom_out()              # stage 2's camera starts zoomed in again
                 side, cards = self.deploy(b.d.screenshot(), coords)
                 self.start_stage(side, cards, stage2=True)
                 self.plan_abilities(cards, s.get("abilities") or {})
@@ -458,6 +468,7 @@ class BuilderBase:
         coords = b.c.builder()
         b.emit("status", "Builder base: attacking")
         b.wait(1.0)   # let the troop bar finish sliding in
+        self.zoom_out()
         img = b.d.screenshot()
         self._abilities, self._star, self._warned_star = {}, False, False
         self._stage = None
