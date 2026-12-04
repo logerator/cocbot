@@ -320,17 +320,17 @@ which village is on screen at the start of each cycle. Try it without the game w
 Each builder base attack:
 
 1. **Battle** (crossed axes) -> **Find Now!** in the Start Attack window.
-2. Zooms all the way out (before each stage's drop), so the troops land at the real edge
-   of the map, then drops **every troop card in colour** in the troop bar, so the army is whatever you
-   set in the game: no army preset needed. All cards go on one random edge, each a random
-   `spacing` apart, with the hero at a random spot among them. Where the red no-deploy line
-   around the base is on screen, each drop goes just outside it (a base near one map edge
-   leaves that edge inside the line; then it picks an edge with room). After the drop it
-   checks the troop bar: a card still showing its purple top strip didn't land, so it drops
-   it again 50 px further out, then 60 px in, 100 px out and 120 px in (the hero only the
-   first two times, since its card stays in colour once it's down). If the "Battle starts
-   in" countdown is still up after that (no troop landed), it tries another edge, and if
-   they still don't land it saves the screen to `screenshots/bb_drop_missed.png`. Each card's ability fires
+2. Zooms all the way out (before each stage's drop), then drops **every troop card in
+   colour** in the troop bar, so the army is whatever you set in the game: no army preset
+   needed. All cards go on one random side, each a random `spacing` apart. The camera sits
+   differently on each map, so the edge of the deployable ground moves around the screen:
+   the first troop starts near the screen's edge and walks in 35 px at a time until the
+   troop bar shows it landed, and the others go at that distance (starting 50 px further
+   out, and going again a bit further in if they don't land). The hero goes last, onto a
+   spot a troop landed on. Cards set to **Red line** go just outside the red no-deploy line
+   instead. If the "Battle starts in" countdown is still up after all that (nothing landed),
+   it tries another side, and if they still don't land it saves the screen to
+   `screenshots/bb_drop_missed.png`. Each card's ability fires
    when you set it (see below).
 3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
    are left (the hero and the new cards), then taps every other card too, grey ones

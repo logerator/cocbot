@@ -36,7 +36,6 @@ DAMAGE_CHANGE = 25         # pixels of the "38%" that must differ to count as a 
 DAMAGE_MIN = 30            # fewer white pixels than this: the % isn't on screen
 DAMAGE_GRACE = 10          # extra seconds allowed before a stage's first damage
 CART_ZOOM_TICKS = 15
-RETRY_MARGINS = (35, 60)    # px past the red line for retries of drops that didn't land
 BATTLE_ZOOM_TICKS = 15     # mouse wheel notches before each stage's drop: all the way out
 CART_SCROLL = ((800, 260), (800, 640))   # drag from open ground above the base, downward
 
@@ -107,9 +106,20 @@ def cart_bar_amount(img, coords) -> int | None:
 
 # Builder base battle screen areas no drop may land in (1600x900): the labels and timer at
 # the top, Boost Army / Boost Heroes, End Battle and the troop bar -- MEASURED.
-BB_NO_DROP = [(0, 0, 1600, 95), (180, 640, 450, 75), (15, 640, 170, 75), (0, 725, 1600, 175)]
+BB_NO_DROP = [(0, 0, 1600, 95), (180, 640, 450, 75), (15, 640, 170, 75), (0, 725, 1600, 175),
+              (1370, 650, 230, 75),
+              (1290, 0, 310, 250), (1460, 385, 140, 140)]   # + the bot's no-tap zones
 RED_MARGIN = 18      # px a drop goes past the red no-deploy line
-LAND_STEPS = (50, -60, 100, -120)   # px out (+) / in (-) a card that didn't land goes again
+# The camera sits differently on each map once zoomed out (logan's maps put the edge of the
+# deployable ground anywhere from the measured lines to near the screen's edge), so drops
+# start on the measured lines pushed this far out from the middle, and the first troop
+# walks in PROBE_STEP px at a time until it lands. The rest go at that distance.
+EDGE_OUT = 1.7
+PROBE_STEP = 35
+PROBE_TRIES = 14
+FOLLOW_OUT = 50      # px further out than the first troop's landing spot the others start
+LAND_STEPS = (-35, -70, -110, -160, -220)   # px in a card that didn't land goes again
+LAND_WAIT = 0.4      # s for a card that landed to turn grey
 
 
 def red_line_mask(img, coords):
@@ -420,12 +430,13 @@ class BuilderBase:
 
     def make_sure_it_started(self, coords, side: str, cards: list[int], s: dict) -> list[int]:
         """After a stage's drop the "Battle starts in" countdown goes away once a troop is
-        down. Still there: the drops missed the deployable ground (logan saw stage 1 drops
-        not land on some maps), so whatever is still in colour goes again, further in."""
+        down. Still there: nothing landed on that side, so whatever is still in colour goes
+        again on another side. Still nothing: the screen is saved for logan to send."""
         b = self.bot
         dropped = list(cards)
-        img = None
-        for attempt, margin in enumerate(RETRY_MARGINS):
+        others = [e for e in EDGES if e != side]
+        self.rng.shuffle(others)
+        for other in others[:2]:
             b.wait(0.6)
             img = b.d.screenshot()
             if not find_one(img, b.t.get("bb_stage2", warn=False), b.thr()) or b.stop.is_set():
@@ -433,17 +444,8 @@ class BuilderBase:
             again = available_cards(img, coords)
             if not again:
                 return dropped
-            others = [e for e in EDGES if e != side]
-            self.rng.shuffle(others)
-            side, spots = self.pick_side(img, coords, others + [side], len(again), margin)
-            if spots is None:      # no red line to go by: the plain line, a bit further in
-                b.emit("log", f"No troop landed; dropping again on the {side.replace('_', ' ')} "
-                              "side, further in")
-                got = self.drop(again, side, coords, inward=0.15 * (attempt + 1))
-            else:
-                b.emit("log", f"No troop landed; dropping again on the {side.replace('_', ' ')} "
-                              f"side, {margin}px past the red line")
-                got = self.drop(again, side, coords, spots=spots)
+            b.emit("log", f"No troop landed; dropping again on the {other.replace('_', ' ')} side")
+            got = self.drop(again, other, coords)
             dropped += [c for c in got if c not in dropped]
         b.wait(0.6)
         img = b.d.screenshot()
@@ -458,110 +460,158 @@ class BuilderBase:
         hero at a random spot among them. Returns (edge, the cards dropped)."""
         b = self.bot
         cards = available_cards(img, coords)
-        sides = list(EDGES)
-        self.rng.shuffle(sides)
+        side = self.rng.choice(list(EDGES))
         if not cards:
             b.emit("log", "No troop cards left to drop")
-            return sides[0], []
-        side, spots = self.pick_side(img, coords, sides, len(cards), RED_MARGIN)
-        return side, self.drop(cards, side, coords, spots=spots)
+            return side, []
+        self.see_red_line(img, coords)
+        return side, self.drop(cards, side, coords)
 
-    def pick_side(self, img, coords, sides, n: int, margin: int):
-        """The first of `sides` whose drop spots, once moved past the red no-deploy line,
-        all stay clear of the buttons and bars (a base can sit so close to one map edge
-        that there's no room left there: on logan's stage 1 map the bottom-right line ran
-        inside the red line). Returns (side, spots); spots None = the plain line."""
-        hull = red_line_hull(red_line_mask(img, coords)) if img is not None else None
-        self._hull, self._margin = hull, margin
-        if hull is None:
-            return sides[0], None
-        gap = config.range_setting(self.bot.settings()["builder_base"], "spacing", (0.06, 0.14))
-        for side in sides:
-            a, z = coords.edge(side)
-            spots = attack.spaced_points(a, z, n, gap, self.rng) or [((a[0] + z[0]) // 2,
-                                                                     (a[1] + z[1]) // 2)]
-            moved = [clear_of_red(p, hull, margin, coords.centre()) for p in spots]
-            if all(safe_drop_spot(p, coords) for p in moved):
-                return side, moved
-        return sides[0], None
+    def see_red_line(self, img, coords) -> None:
+        """Note the red no-deploy line's outline (only on screen before a stage's first
+        drop) for cards set to drop by it."""
+        self._hull = red_line_hull(red_line_mask(img, coords)) if img is not None else None
 
-    def drop(self, cards: list[int], side: str, coords, inward: float = 0.0,
-             spots=None, check: bool = True) -> list[int]:
-        """Drop these cards on one edge, a random spacing apart, in random order (or on the
-        given spots). `inward` moves the edge that share of the way toward the middle."""
-        b = self.bot
-        s = b.settings()
-        bb, bs = s["builder_base"], s["battle"]
-        if spots:
-            spots = list(spots)
-            while len(spots) < len(cards):
-                spots.append(self.rng.choice(spots))
-            self.rng.shuffle(spots)
-            return self._land(cards, self._placed(cards, spots, coords), coords, bs, check)
+    def outer_spots(self, side: str, n: int, coords) -> list:
+        """`n` spots a random spacing apart along the side's measured line pushed out
+        EDGE_OUT times from the middle, each pulled back in until clear of the screen's
+        edges and buttons."""
+        cx, cy = coords.centre()
         a, z = coords.edge(side)
-        if inward:
-            ends = [p for e in EDGES for p in coords.edge(e)]
-            cx = sum(p[0] for p in ends) / len(ends)
-            cy = sum(p[1] for p in ends) / len(ends)
-            a, z = ((round(p[0] + (cx - p[0]) * inward), round(p[1] + (cy - p[1]) * inward))
-                    for p in (a, z))
-        gap = config.range_setting(bb, "spacing", (0.06, 0.14))
-        spots = attack.spaced_points(a, z, len(cards), gap, self.rng)
-        while len(spots) < len(cards):   # more cards than fit: double up at random spots
+        a, z = ((round(cx + (p[0] - cx) * EDGE_OUT), round(cy + (p[1] - cy) * EDGE_OUT))
+                for p in (a, z))
+        gap = config.range_setting(self.bot.settings()["builder_base"], "spacing", (0.06, 0.14))
+        spots = attack.spaced_points(a, z, n, gap, self.rng) or [((a[0] + z[0]) // 2,
+                                                                 (a[1] + z[1]) // 2)]
+        while len(spots) < n:   # more cards than fit: double up at random spots
             spots.append(self.rng.choice(spots))
         self.rng.shuffle(spots)
-        return self._land(cards, spots, coords, bs, check)
+        out = []
+        for p in spots:
+            f = 1.0
+            q = p
+            while not safe_drop_spot(q, coords) and f > 0.2:
+                f -= 0.02
+                q = (round(cx + (p[0] - cx) * f), round(cy + (p[1] - cy) * f))
+            out.append(q)
+        return out
 
-    def _land(self, cards, spots, coords, bs, check: bool = True) -> list[int]:
-        """Drop each card on its spot, then look: a troop card still showing its purple
-        strip didn't land (on some maps an edge spot falls inside the base's no-deploy
-        zone, or off the grass). Those go again, further out and then further in from
-        their spot. The hero goes again only twice (out, in): its card stays in colour once it's
-        down (tapping it fires the ability), so it can't tell a miss from a landing."""
+    def drop(self, cards: list[int], side: str, coords, check: bool = True) -> list[int]:
+        """Drop these cards on one side, a random spacing apart, in random order.
+
+        Map edge cards: the first troop starts near the screen's edge and walks in until it
+        lands (the troop bar shows it grey); the others then go at that same distance from
+        the middle, and any that don't land go again a little further in. Red line cards go
+        just outside the red line when it was on screen. The hero goes last, onto a spot a
+        troop landed on (its card stays in colour once it's down, so it can't be checked).
+        `check` False (stage 2's taps on grey cards): one quick tap each, no checking."""
         b = self.bot
-        dropped = self._tap_drops(cards, spots, coords, bs)
-        where = dict(zip(cards, spots))
+        bs = b.settings()["battle"]
+        spots = dict(zip(cards, self.outer_spots(side, len(cards), coords)))
+        if not check or not hasattr(b.d, "screenshot"):
+            return self._tap_drops(cards, [spots[c] for c in cards], coords, bs)
         cx, cy = coords.centre()
-        for step in LAND_STEPS if check else ():
-            if b.stop.is_set() or not hasattr(b.d, "screenshot"):
+        placement = b.settings()["builder_base"].get("placement") or {}
+        hull = getattr(self, "_hull", None)
+        near_red = {c for c in cards
+                    if hull is not None and config.placement_for(placement, c) == "red_line"}
+        for c in list(near_red):
+            q = hug_red(spots[c], hull, RED_MARGIN, (cx, cy))
+            if safe_drop_spot(q, coords):
+                spots[c] = q
+            else:
+                near_red.discard(c)
+        troops = [c for c in cards if c]
+        landed: dict[int, tuple] = {}
+        probe = next((c for c in troops if c not in near_red), None)
+        f = None
+        if probe is not None:
+            f, at = self._walk_in(probe, spots[probe], coords, bs)
+            if at is not None:
+                landed[probe] = at
+        rest = [c for c in troops if c not in landed]
+        if f is not None:
+            for c in rest:
+                if c not in near_red:
+                    p = spots[c]     # the probe's distance, FOLLOW_OUT px further out:
+                    d = max(1.0, ((p[0] - cx) ** 2 + (p[1] - cy) ** 2) ** 0.5)   # the edge
+                    g = min(1.0, f + FOLLOW_OUT / d)   # needn't be the same distance all along
+                    q = (round(cx + (p[0] - cx) * g), round(cy + (p[1] - cy) * g))
+                    spots[c] = q if safe_drop_spot(q, coords) else \
+                        (round(cx + (p[0] - cx) * f), round(cy + (p[1] - cy) * f))
+        if rest and (f is not None or probe is None):
+            landed.update(self._land(rest, spots, coords, bs))
+        if 0 in cards and not b.stop.is_set():
+            if 0 in near_red:
+                at = spots[0]
+            elif landed:
+                at = self.rng.choice(list(landed.values()))
+            elif f is not None:
+                at = (round(cx + (spots[0][0] - cx) * f), round(cy + (spots[0][1] - cy) * f))
+            else:
+                at = spots[0]
+            self._tap_drops([0], [at], coords, bs)
+        return list(cards)
+
+    def _walk_in(self, card: int, spot, coords, bs):
+        """Drop `card` at `spot`, then PROBE_STEP px further in each time until the troop
+        bar shows it landed. Returns (that spot's distance from the middle as a share of
+        `spot`'s, the spot) or (None, None) when it never landed."""
+        b = self.bot
+        cx, cy = coords.centre()
+        dist = max(1.0, ((spot[0] - cx) ** 2 + (spot[1] - cy) ** 2) ** 0.5)
+        for k in range(PROBE_TRIES):
+            if b.stop.is_set():
                 break
-            b.wait(0.4)
+            f = 1.0 - k * PROBE_STEP / dist
+            if f < 0.15:
+                break
+            p = (round(cx + (spot[0] - cx) * f), round(cy + (spot[1] - cy) * f))
+            if not safe_drop_spot(p, coords):
+                continue
+            self._tap_drops([card], [p], coords, bs)
+            b.wait(LAND_WAIT)
+            if card not in available_cards(b.d.screenshot(), coords):
+                if k:
+                    b.emit("log", f"Found the edge of the map {k * PROBE_STEP}px in")
+                return f, p
+        return None, None
+
+    def _land(self, cards, spots: dict, coords, bs) -> dict:
+        """Drop each card on its spot, then look: a card still showing its purple strip
+        didn't land, so it goes again LAND_STEPS px in or out from its spot. Returns
+        {card: where it landed} for the ones seen to land."""
+        b = self.bot
+        self._tap_drops(cards, [spots[c] for c in cards], coords, bs)
+        cx, cy = coords.centre()
+        at = {c: spots[c] for c in cards}
+        landed = {}
+        for step in (0,) + LAND_STEPS:
+            if b.stop.is_set():
+                break
+            b.wait(LAND_WAIT)
             left = set(available_cards(b.d.screenshot(), coords))
-            missed = [c for c in dropped if c in left and (c or step in LAND_STEPS[:2])]
-            if not missed:
+            for c in cards:
+                if c not in left and c not in landed:
+                    landed[c] = at[c]
+            missed = [c for c in cards if c not in landed]
+            if not missed or step == LAND_STEPS[-1]:
                 break
-            again, spots2 = [], []
+            nxt = LAND_STEPS[LAND_STEPS.index(step) + 1] if step else LAND_STEPS[0]
+            again = []
             for c in missed:
-                x, y = where[c]
+                x, y = spots[c]
                 d = max(1.0, ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5)
-                px, py = coords.scale(step, step)
+                px, py = coords.scale(nxt, nxt)
                 p = (round(x + (x - cx) / d * px), round(y + (y - cy) / d * py))
                 if safe_drop_spot(p, coords):
+                    at[c] = p
                     again.append(c)
-                    spots2.append(p)
-            if not again:
-                continue
-            b.emit("log", f"Card {', '.join(map(str, again))} didn't land; dropping again "
-                          f"{abs(step)}px further {'out' if step > 0 else 'in'}")
-            self._tap_drops(again, spots2, coords, bs)
-        return dropped
-
-    def _placed(self, cards, spots, coords) -> list:
-        """Each card's spot: on the edge line, or, for cards set to "red line" in
-        builder_base.placement, moved in to just outside the red no-deploy line (when it
-        is on screen and the spot there is clear of the buttons)."""
-        hull = getattr(self, "_hull", None)
-        if hull is None:
-            return spots
-        placement = self.bot.settings()["builder_base"].get("placement") or {}
-        out = []
-        for card, spot in zip(cards, spots):
-            if config.placement_for(placement, card) == "red_line":
-                near = hug_red(spot, hull, getattr(self, "_margin", RED_MARGIN),
-                               coords.centre())
-                spot = near if safe_drop_spot(near, coords) else spot
-            out.append(spot)
-        return out
+            if again:
+                b.emit("log", f"Card {', '.join(map(str, again))} didn't land; dropping again "
+                              f"{abs(nxt)}px further {'out' if nxt > 0 else 'in'}")
+                self._tap_drops(again, [at[c] for c in again], coords, bs)
+        return landed
 
     def _tap_drops(self, cards, spots, coords, bs) -> list[int]:
         b = self.bot
