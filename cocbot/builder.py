@@ -232,7 +232,7 @@ class BuilderBase:
                     self._warned_star = True
                     b.emit("log", "An ability is set to fire at the first star, but "
                                   "templates/bb_star.png is missing, so it won't fire")
-            elif find_one(img, b.t.get("bb_star"), b.thr()):
+            elif find_one(crop(img, coords.r("bb_damage")), b.t.get("bb_star"), b.thr()):
                 self._star = True
                 b.emit("log", "First star: firing the abilities set for it")
                 for a in self._abilities.values():

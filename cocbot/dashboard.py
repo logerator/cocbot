@@ -292,7 +292,7 @@ class Dashboard:
             e.bind("<Return>", lambda ev: self.apply())
             self.ab_vars[i] = (wv, sv)
         self._label(box, "The seconds box is for \"After N s\" and \"Every N s\". \"At first "
-                         "star\" needs templates/bb_star.png.", 9, MUTED).pack(anchor="w",
+                         "star\" fires when the first star lights up.", 9, MUTED).pack(anchor="w",
                                                                                 pady=(6, 0))
 
     def _build_bb_settings(self, box) -> None:

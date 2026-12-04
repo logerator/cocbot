@@ -1238,11 +1238,11 @@ def test_cart_elixir_is_the_builder_base_elixir_rate():
     assert t.snapshot()["builder"]["won"]["elixir"] == 511_000
 
 
-def _ability_taps(templates, abilities, battle_seconds=0.3, stage2=False):
+def _ability_taps(templates, abilities, battle_seconds=0.3, stage2=False, star_after=None):
     """Run one builder base battle in the sim; return the card taps made after the drops."""
     from cocbot.coords import BB_SLOTS
     dev = sim.SimDevice(seed=3, battle_seconds=battle_seconds, start="builder")
-    dev.stage2 = stage2
+    dev.stage2, dev.star_after = stage2, star_after
     bot = _bb_bot(templates, dev, cart_every_minutes=0, abilities=abilities)
     taps, real = [], dev.tap
     cards = {Coords().builder().bb_card(i): i for i in range(BB_SLOTS)}
@@ -1269,8 +1269,39 @@ def test_builder_ability_every_n_seconds_repeats(templates):
     assert taps.count(0) >= 2 and set(taps) == {0}
 
 
-def test_star_ability_without_its_template_says_so_and_does_not_fire(templates):
-    taps, bot = _ability_taps(templates, {1: {"when": "star"}}, battle_seconds=1.5)
+def test_star_ability_waits_for_the_first_star_then_fires_once(templates):
+    taps, bot = _ability_taps(templates, {1: {"when": "star"}}, battle_seconds=2.5,
+                              star_after=1.0)
+    assert taps.count(1) == 1
+    assert any("First star" in line[1] for line in bot.tracker.feed)
+
+
+def test_star_ability_does_not_fire_without_a_star(templates):
+    taps, _ = _ability_taps(templates, {1: {"when": "star"}}, battle_seconds=1.5)
+    assert 1 not in taps
+
+
+def test_bb_star_template_finds_the_gold_star_not_the_empty_ones():
+    import cv2
+    from cocbot.coords import Coords
+    from cocbot.vision import crop, find_one
+    import numpy as np
+    star = vision.Templates(FIXTURES.parent.parent / "templates").get("bb_star")
+    panel = cv2.imread(str(FIXTURES / "bb_damage_1star_38.png"))
+    x, y, w, h = Coords().r("bb_damage")
+    screen = np.zeros((900, 1600, 3), np.uint8)
+    screen[y:y + h, x:x + w] = panel
+    assert find_one(crop(screen, (x, y, w, h)), star, 0.8)
+    screen[698:730, 1384:1418] = screen[698:730, 1420:1454]   # gold star -> empty slot
+    assert not find_one(crop(screen, (x, y, w, h)), star, 0.8)
+
+
+def test_star_ability_without_its_template_says_so_and_does_not_fire(templates, tmp_path):
+    import shutil
+    folder = shutil.copytree(templates.folder, tmp_path / "tpl")
+    (folder / "bb_star.png").unlink()
+    taps, bot = _ability_taps(vision.Templates(folder), {1: {"when": "star"}},
+                              battle_seconds=1.5, star_after=0.2)
     assert 1 not in taps
     assert any("bb_star.png" in line[1] for line in bot.tracker.feed)
 

@@ -346,8 +346,8 @@ stats and settings; while the bot runs, the tab follows the village it's farming
 
 **Troop abilities** (Builder base tab, or `builder_base.abilities`): for each troop bar
 card (0 = the hero, then the troop cards left to right), when to tap its card again to
-fire its ability: Never, On deploy, After N s, Every N s, or At first star (needs
-`templates/bb_star.png`). By default the hero fires every 6 s and the rest never.
+fire its ability: Never, On deploy, After N s, Every N s, or At first star (when the
+first gold star lights up in the Overall Damage panel, bottom right). By default the hero fires every 6 s and the rest never.
 
 ```yaml
 builder_base:
