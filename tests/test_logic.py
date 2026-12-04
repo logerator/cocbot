@@ -928,10 +928,21 @@ def test_bot_snapshot_has_the_countdown(templates):
 
 def test_phone_address_prefers_the_home_network(monkeypatch):
     from cocbot import web
+    monkeypatch.setattr(web.socket, "gethostbyname_ex", lambda h: (h, [], []))
     monkeypatch.setattr(web.socket, "getaddrinfo", lambda *a, **k: [
         (0, 0, 0, "", ("100.110.17.59", 0)), (0, 0, 0, "", ("192.168.1.20", 0))])
     assert web.addresses()[0] == "192.168.1.20"
     assert not web._private_lan("100.110.17.59") and web._private_lan("10.0.0.4")
+
+
+def test_phone_address_finds_the_ethernet_adapter(monkeypatch):
+    """Windows can leave the Ethernet address out of getaddrinfo; gethostbyname_ex has it."""
+    from cocbot import web
+    monkeypatch.setattr(web.socket, "gethostbyname_ex",
+                        lambda h: (h, [], ["100.110.17.59", "192.168.0.42"]))
+    monkeypatch.setattr(web.socket, "getaddrinfo", lambda *a, **k: [
+        (0, 0, 0, "", ("100.110.17.59", 0))])
+    assert web.local_address() == "192.168.0.42"
 
 
 def test_army_maker_saves_edits_and_keeps_hidden_settings():

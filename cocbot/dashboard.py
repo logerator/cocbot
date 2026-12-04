@@ -130,12 +130,15 @@ class Dashboard:
         self.summary = self._label(rates, "", 10, MUTED)
         self.summary.grid(row=1, column=0, columnspan=3, sticky="w", padx=4, pady=(8, 0))
 
-        tm = self._panel(r, "Time", row=1, column=1)
+        tm = self._panel(r, "Time & searching", row=1, column=1)
         self.tbar = tk.Canvas(tm, height=12, bg=BG, highlightthickness=0)
         self.tbar.pack(fill="x", pady=(0, 6))
         self.time_rows = self._rows(tm, list(PHASE_COLOURS))
         for k, c in PHASE_COLOURS.items():
             self.time_rows[k].config(fg=c)
+        # Searching shares this panel so the bottom row isn't cut off on a 1080p screen.
+        tk.Frame(tm, bg=BG, height=1).pack(fill="x", pady=4)
+        self.search_rows = self._rows(tm, ["Bases skipped", "Avg search", "Avg skips"])
 
         life = self._panel(r, "Lifetime (all runs)", row=1, column=2)
         self.life = self._rows(life, ["Since", "Attacks", "Walls", "Gold", "Elixir", "Dark",
@@ -171,14 +174,9 @@ class Dashboard:
             self.hist.tag_configure(key, foreground=COLOURS[key])
         self.hist.pack(fill="both", expand=True)
 
-        mid = tk.Frame(r, bg=BG)
-        mid.grid(row=3, column=1, sticky="nsew")
-        mid.columnconfigure(0, weight=1)
-        walls = self._panel(mid, "Walls", row=0, column=0)
+        walls = self._panel(r, "Walls", row=3, column=1)
         self.walls_rows = self._rows(walls, ["Upgraded", "Paid gold / elixir", "Spent",
                                              "Walls left", "Next wall", "Done in"])
-        search = self._panel(mid, "Searching", row=1, column=0)
-        self.search_rows = self._rows(search, ["Bases skipped", "Avg search", "Avg skips"])
 
         logp = self._panel(r, "Log", row=3, column=2)
         self.log = tk.Text(logp, bg=PANEL, fg=FG, relief="flat", wrap="word", height=12,

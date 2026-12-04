@@ -127,6 +127,9 @@ def main() -> None:
         if web.serve(bot.snapshot, port):
             phone_url = f"http://{web.local_address()}:{port}"
             print(f"Phone view: {phone_url} (same Wi-Fi as this PC)")
+            others = [ip for ip in web.addresses() if ip not in phone_url]
+            if others:
+                print("Other addresses of this PC: " + ", ".join(others))
     from cocbot.dashboard import Dashboard
     Dashboard(bot, cfg, lock, events, tracker,
               title="cocbot (simulator)" if args.sim else "cocbot", phone_url=phone_url).run()
