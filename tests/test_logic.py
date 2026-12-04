@@ -1324,7 +1324,8 @@ def test_cart_found_much_smaller_and_a_miss_says_how_close_it_came(tmp_path):
     from cocbot.builder import CART_THRESHOLD, BuilderBase
     real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
     bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
-    for f in ("bb_home_cart.png", "bb_home_full_cart.png", "bb_home_cart_fuller.png"):
+    for f in ("bb_home_cart.png", "bb_home_full_cart.png", "bb_home_cart_fuller.png",
+              "bb_home_cart_battle_bubble.png"):
         home = cv2.imread(str(FIXTURES / f))
         for z in (1.0, 0.6, 0.45):
             assert bb.find_cart(cv2.resize(home, None, fx=z, fy=z, interpolation=cv2.INTER_AREA))
@@ -1466,3 +1467,31 @@ def test_builder_base_wall_screens_are_recognised():
         names[k] = next((n for n, tpl in SCREENS
                          if vision.find_one(img, t.get(tpl, warn=False), 0.8)), "unknown")
     assert names == {"list": "bb_builder", "dialog": "bb_upgrade", "dialog_red": "bb_upgrade"}
+
+
+@pytest.mark.parametrize("name,gold,trophies", [("bb_rewards_118000g_18t.png", 118_000, 18),
+                                                ("bb_rewards_30000g_7t.png", 30_000, 7)])
+def test_builder_results_read_all_the_zeros(name, gold, trophies):
+    import cv2
+    import numpy as np
+    from types import SimpleNamespace
+    from cocbot.builder import BuilderBase
+    part = cv2.imread(str(FIXTURES / name))       # logan's results screens, cut at (850, 520)
+    img = np.zeros((900, 1600, 3), np.uint8)
+    img[520:520 + part.shape[0], 850:850 + part.shape[1]] = part
+    bb = BuilderBase(SimpleNamespace(t=vision.Templates(ROOT_TEMPLATES), c=Coords()))
+    assert bb.results_loot(img).gold == gold and bb._trophies == trophies
+
+
+def test_cart_amount_falls_back_to_its_bar_when_the_digits_misread(monkeypatch):
+    import cv2
+    from types import SimpleNamespace
+    from cocbot import builder
+    from cocbot.builder import BuilderBase, cart_bar_amount
+    win = cv2.imread(str(FIXTURES / "bb_cart_window_511000.jpg"))
+    assert abs(cart_bar_amount(win, Coords()) - 511_000) < 15_000
+    assert cart_bar_amount(cv2.imread(str(FIXTURES / "bb_cart_window_empty.jpg")), Coords()) is None
+    bb = BuilderBase(SimpleNamespace(t=vision.Templates(ROOT_TEMPLATES), c=Coords()))
+    assert bb.cart_amount(win) == 511_000                       # digits agree: kept as read
+    monkeypatch.setattr(builder, "read_groups", lambda *a, **k: [4420, 1_600_000])
+    assert abs(bb.cart_amount(win) - 511_000) < 15_000          # a missed digit: the bar
