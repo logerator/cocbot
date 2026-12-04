@@ -1236,3 +1236,49 @@ def test_cart_elixir_is_the_builder_base_elixir_rate():
     now[0] = 1800
     assert t.builder_per_hour().elixir == 1_022_000
     assert t.snapshot()["builder"]["won"]["elixir"] == 511_000
+
+
+def _ability_taps(templates, abilities, battle_seconds=0.3, stage2=False):
+    """Run one builder base battle in the sim; return the card taps made after the drops."""
+    from cocbot.coords import BB_SLOTS
+    dev = sim.SimDevice(seed=3, battle_seconds=battle_seconds, start="builder")
+    dev.stage2 = stage2
+    bot = _bb_bot(templates, dev, cart_every_minutes=0, abilities=abilities)
+    taps, real = [], dev.tap
+    cards = {Coords().builder().bb_card(i): i for i in range(BB_SLOTS)}
+
+    def tap(x, y, wait=None):
+        if (x, y) in cards and dev.state in ("bb_battle", "bb_battle2") \
+                and dev.bb_cards.get(cards[(x, y)]) is False:
+            taps.append(cards[(x, y)])        # the card of a troop already dropped: ability
+        real(x, y, wait)
+    dev.tap = tap
+    bot.cycle()
+    return taps, bot
+
+
+def test_builder_abilities_fire_on_deploy_after_a_delay_and_never(templates):
+    taps, _ = _ability_taps(templates, {1: {"when": "deploy"}, 2: {"when": "after", "seconds": 0},
+                                        0: {"when": "never"}}, battle_seconds=2.0)
+    assert 1 in taps and 2 in taps and 0 not in taps and 3 not in taps
+    assert taps.count(1) == 1                     # once, not over and over
+
+
+def test_builder_ability_every_n_seconds_repeats(templates):
+    taps, _ = _ability_taps(templates, {0: {"when": "every", "seconds": 1}}, battle_seconds=3.5)
+    assert taps.count(0) >= 2 and set(taps) == {0}
+
+
+def test_star_ability_without_its_template_says_so_and_does_not_fire(templates):
+    taps, bot = _ability_taps(templates, {1: {"when": "star"}}, battle_seconds=1.5)
+    assert 1 not in taps
+    assert any("bb_star.png" in line[1] for line in bot.tracker.feed)
+
+
+def test_bad_ability_setting_is_refused_at_load(tmp_path):
+    import yaml
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump({"armies": [{"name": "a", "troops": []}],
+                                 "builder_base": {"abilities": {1: {"when": "sometimes"}}}}))
+    with pytest.raises(ValueError, match="sometimes"):
+        load(p)

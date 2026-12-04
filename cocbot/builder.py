@@ -24,7 +24,7 @@ from .vision import crop, find_one, find_one_scaled, has_digit_templates, read_g
 REQUIRED = ["bb_btn_attack", "bb_btn_find_now", "bb_battle",
             "bb_btn_return_home"]
 EDGES = ["top_left", "top_right", "bottom_left", "bottom_right"]
-HERO_ABILITY_EVERY = 6.0   # s between taps on the hero's card (fires its ability when ready)
+DEPLOY_ABILITY_DELAY = 0.5  # "on deploy": tap the card again this long after the drop
 CART_THRESHOLD = 0.8       # the cart is a 3D object on varying ground: matched at 0.95+
 # The cart's size depends on the zoom: fully zoomed out it is smaller than in the
 # screenshots the templates were cut from.
@@ -180,9 +180,9 @@ class BuilderBase:
         raise b.stuck("Couldn't start a builder base battle.")
 
     # -- battle -------------------------------------------------------------------------
-    def deploy(self, img, coords) -> tuple[str, bool]:
+    def deploy(self, img, coords) -> tuple[str, list[int]]:
         """Drop every card still in colour on one random edge, a random spacing apart, the
-        hero at a random spot among them. Returns (edge, whether the hero went in)."""
+        hero at a random spot among them. Returns (edge, the cards dropped)."""
         b = self.bot
         s = b.settings()
         bb, bs = s["builder_base"], s["battle"]
@@ -190,7 +190,7 @@ class BuilderBase:
         side = self.rng.choice(EDGES)
         if not cards:
             b.emit("log", "No troop cards left to drop")
-            return side, False
+            return side, []
         a, z = coords.edge(side)
         gap = config.range_setting(bb, "spacing", (0.06, 0.14))
         spots = attack.spaced_points(a, z, len(cards), gap, self.rng)
@@ -198,19 +198,62 @@ class BuilderBase:
             spots.append(self.rng.choice(spots))
         self.rng.shuffle(spots)
         interval = config.range_setting(bs, "tap_interval", attack.TAP_INTERVAL, top=5)
+        dropped = []
         for card, spot in zip(cards, spots):
             if b.stop.is_set():
                 break
             b.d.tap(*coords.bb_card(card), wait=0.2)
             b.d.tap(*spot, wait=self.rng.uniform(*interval))
-        return side, 0 in cards
+            dropped.append(card)
+        return side, dropped
 
-    def watch(self, coords, s: dict, hero: bool) -> tuple[str | None, bool]:
-        """Wait for the results. The game ends a builder base battle by itself once every
-        troop is down, so there's no idle check. When stage 2 starts ("Battle starts in"
-        again), drop what's left. Returns (why to end it, or None if it ended; stage 2)."""
+    # -- abilities ------------------------------------------------------------------------
+    def plan_abilities(self, cards: list[int], abilities: dict) -> None:
+        """Schedule each dropped card's ability tap from builder_base.abilities: never, on
+        deploy, N s after deploy, every N s, or at the first star. Dropping a card again in
+        stage 2 starts its schedule over."""
+        now = time.monotonic()
+        for card in cards:
+            when, secs = config.ability_for(abilities, card)
+            if when == "never":
+                self._abilities.pop(card, None)
+                continue
+            due = {"deploy": now + DEPLOY_ABILITY_DELAY, "after": now + secs,
+                   "every": now + secs, "star": None}[when]
+            self._abilities[card] = {"when": when, "secs": secs, "due": due}
+
+    def fire_abilities(self, img, coords) -> None:
+        """Tap the card of each ability that's due (a deployed troop's card fires it)."""
         b = self.bot
-        start = last_ability = time.monotonic()
+        now = time.monotonic()
+        if not self._star and any(a["when"] == "star" for a in self._abilities.values()):
+            if not b.t.has("bb_star"):
+                if not self._warned_star:
+                    self._warned_star = True
+                    b.emit("log", "An ability is set to fire at the first star, but "
+                                  "templates/bb_star.png is missing, so it won't fire")
+            elif find_one(img, b.t.get("bb_star"), b.thr()):
+                self._star = True
+                b.emit("log", "First star: firing the abilities set for it")
+                for a in self._abilities.values():
+                    if a["when"] == "star":
+                        a["due"] = now
+        for card, a in list(self._abilities.items()):
+            if a["due"] is None or now < a["due"]:
+                continue
+            b.d.tap(*coords.bb_card(card), wait=0.2)
+            if a["when"] == "every":
+                a["due"] = now + max(1.0, a["secs"])
+            else:
+                del self._abilities[card]
+
+    def watch(self, coords, s: dict) -> tuple[str | None, bool]:
+        """Wait for the results, firing abilities as they come due. The game ends a builder
+        base battle by itself once every troop is down, so there's no idle check. When stage
+        2 starts ("Battle starts in" again), drop what's left. Returns (why to end it, or
+        None if it ended; whether stage 2 came up)."""
+        b = self.bot
+        start = time.monotonic()
         cap = s.get("wait_after_deploy", 200)
         stage2, starts_seen = False, 0
         while time.monotonic() - start < cap:
@@ -225,13 +268,13 @@ class BuilderBase:
                 stage2 = True
                 b.emit("log", "Stage 2: dropping the cards that are left")
                 b.emit("status", "Builder base: attacking stage 2")
-                side, hero = self.deploy(img, coords)
-                last_ability = time.monotonic()
+                self._abilities.clear()      # stage 1's troops are gone
+                self._star = False           # stage 2 has its own stars
+                side, cards = self.deploy(img, coords)
+                self.plan_abilities(cards, s.get("abilities") or {})
                 continue
-            if hero and time.monotonic() - last_ability >= HERO_ABILITY_EVERY:
-                b.d.tap(*coords.bb_card(0), wait=0.2)   # the hero's ability, once charged
-                last_ability = time.monotonic()
-            b.wait(1.5)
+            self.fire_abilities(img, coords)
+            b.wait(1.0)
         return f"time limit ({cap}s)", stage2
 
     def fight(self, img) -> None:
@@ -243,8 +286,10 @@ class BuilderBase:
         b.emit("status", "Builder base: attacking")
         b.wait(1.0)   # let the troop bar finish sliding in
         img = b.d.screenshot()
-        side, hero = self.deploy(img, coords)
-        reason, stage2 = self.watch(coords, s, hero)
+        self._abilities, self._star, self._warned_star = {}, False, False
+        side, cards = self.deploy(img, coords)
+        self.plan_abilities(cards, s.get("abilities") or {})
+        reason, stage2 = self.watch(coords, s)
         if reason:
             b.emit("log", f"Ending builder base battle: {reason}")
             b.end_battle()

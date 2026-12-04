@@ -1,6 +1,7 @@
 """Load and save config.yaml."""
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,7 +26,13 @@ BUILDER_DEFAULTS = {
     # Open the Elixir Cart (defense rewards, paid into the village's elixir) this often and
     # press Collect when it has something. 0 = never.
     "cart_every_minutes": 30,
+    # When each troop bar card's ability fires (tapping its card again once deployed),
+    # by card position: 0 = the hero card, 1.. = troop cards left to right. Each is
+    # {when: never | deploy | after | every | star, seconds: N}. Cards not listed: never.
+    "abilities": {0: {"when": "every", "seconds": 6}},
 }
+ABILITY_WHEN = {"never": "Never", "deploy": "On deploy", "after": "After N s",
+                "every": "Every N s", "star": "At first star"}
 
 @dataclass
 class TroopDrop:
@@ -123,7 +130,9 @@ def load(path: Path = CONFIG_PATH) -> dict:
                             # farms whichever village it is started in
     bb = cfg.setdefault("builder_base", {})
     for k, v in BUILDER_DEFAULTS.items():
-        bb.setdefault(k, v)
+        bb.setdefault(k, copy.deepcopy(v))
+    for card in list(bb["abilities"] or {}):
+        ability_for(bb["abilities"], card)   # refuse a bad "when" at load, not mid-battle
     _drop_old_keys(cfg)
     cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
     if not cfg["_armies"]:
@@ -135,6 +144,17 @@ def save(cfg: dict, path: Path = CONFIG_PATH) -> None:
     out = {k: v for k, v in cfg.items() if not k.startswith("_")}
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(out, f, sort_keys=False, allow_unicode=True)
+
+
+def ability_for(abilities: dict, card: int) -> tuple[str, float]:
+    """(when, seconds) for a builder base card; keys may be ints or strings (YAML)."""
+    a = abilities.get(card, abilities.get(str(card))) or {}
+    when = a.get("when", "never") if isinstance(a, dict) else str(a)
+    if when not in ABILITY_WHEN:
+        raise ValueError(f"builder_base.abilities card {card}: unknown when '{when}'. "
+                         f"Use one of {list(ABILITY_WHEN)}")
+    secs = float(a.get("seconds", 0) or 0) if isinstance(a, dict) else 0.0
+    return when, max(0.0, secs)
 
 
 def active_army(cfg: dict) -> Army:

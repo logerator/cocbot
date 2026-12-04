@@ -322,8 +322,8 @@ Each builder base attack:
 1. **Battle** (crossed axes) -> **Find Now!** in the Start Attack window.
 2. Drops **every troop card in colour** in the troop bar, so the army is whatever you
    set in the game: no army preset needed. All cards go on one random edge, each a random
-   `spacing` apart, with the hero at a random spot among them. The hero's card is tapped
-   again every few seconds for its ability.
+   `spacing` apart, with the hero at a random spot among them. Each card's ability fires
+   when you set it (see below).
 3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
    are left (the hero and the new cards; used ones are grey).
 4. Waits for the results (the game ends the battle once every troop is down), reads
@@ -341,12 +341,24 @@ There is no scouting and no walls on the builder base. Builder base gold is coun
 apart from the village's: on the builder base the dashboard shows BB gold per hour,
 Elixir Cart elixir per hour, and attacks per hour with the trophies, and the per-hour rates only count time spent in that mode.
 
+The dashboard has a **Home village** tab and a **Builder base** tab, each with its own
+stats and settings; while the bot runs, the tab follows the village it's farming.
+
+**Troop abilities** (Builder base tab, or `builder_base.abilities`): for each troop bar
+card (0 = the hero, then the troop cards left to right), when to tap its card again to
+fire its ability: Never, On deploy, After N s, Every N s, or At first star (needs
+`templates/bb_star.png`). By default the hero fires every 6 s and the rest never.
+
 ```yaml
 builder_base:
   spacing: [0.06, 0.14]    # gap between drop spots, as a share of the edge (random)
   wait_after_deploy: 200   # end the battle after this long at the latest
   max_seconds: 240         # wait this long at most for the results screen
   cart_every_minutes: 30   # open the Elixir Cart this often (0 = never)
+  abilities:               # card: when (never | deploy | after | every | star) [+ seconds]
+    0: {when: every, seconds: 6}
+    1: {when: deploy}
+    2: {when: after, seconds: 5}
 ```
 
 The builder base templates (`bb_*.png`) ship in `templates/`, cut from screenshots at
