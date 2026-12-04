@@ -49,8 +49,10 @@ def short(n: float) -> str:
 
 class Dashboard:
     def __init__(self, bot, cfg: dict, cfg_lock: threading.Lock, events: queue.Queue, tracker,
-                 title: str = "cocbot", phone_url: str | None = None):
+                 title: str = "cocbot", phone_url: str | None = None,
+                 remote: queue.Queue | None = None):
         self.bot, self.cfg, self.lock, self.events, self.tracker = bot, cfg, cfg_lock, events, tracker
+        self.remote = remote  # "start"/"stop" from the phone page, run here on the Tk thread
         self.phone_text = f"Phone: {phone_url}" if phone_url else ""
         self.root = tk.Tk()
         self.root.title(title)
@@ -461,6 +463,10 @@ class Dashboard:
 
     # -- refresh -------------------------------------------------------------------
     def _poll(self) -> None:
+        while self.remote is not None and not self.remote.empty():
+            action = self.remote.get_nowait()
+            if (action == "start") != self.bot.running:  # same as pressing the button here
+                self.toggle()
         try:
             while True:  # the bot also keeps these in the tracker, which is what's shown
                 self.events.get_nowait()
