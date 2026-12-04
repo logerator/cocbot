@@ -248,7 +248,8 @@ class Dashboard:
 
         sess = self._panel(r, "This session", row=0, column=1)
         self.bb_rows = self._rows(sess, ["Attacks", "Reached stage 2", "Trophies",
-                                         "Avg battle", "Cart collected", "Time here"])
+                                         "Avg battle", "Cart collected", "Walls upgraded",
+                                         "Time here"])
         life = self._panel(r, "Builder base lifetime", row=0, column=2)
         self.bb_life = self._rows(life, ["Attacks", "Gold", "Trophies", "Cart elixir", "Time"])
 
@@ -306,12 +307,16 @@ class Dashboard:
             "stall_seconds": tk.StringVar(value=str(bb.get("stall_seconds", 10))),
             "spacing_lo": tk.StringVar(value=f"{spacing[0] * 100:g}"),
             "spacing_hi": tk.StringVar(value=f"{spacing[1] * 100:g}"),
+            "keep_gold": tk.StringVar(value=str((bb.get("walls") or {}).get("keep_gold", 0))),
+            "keep_elixir": tk.StringVar(value=str((bb.get("walls") or {}).get("keep_elixir", 0))),
         }
         rows = [("Check Elixir Cart every (min, 0 = never)", "cart_every_minutes"),
                 ("End battle after (s)", "wait_after_deploy"),
                 ("End if damage % stalls for (s, 0 = never)", "stall_seconds"),
                 ("Drop spacing from (% of edge)", "spacing_lo"),
-                ("Drop spacing to (% of edge)", "spacing_hi")]
+                ("Drop spacing to (% of edge)", "spacing_hi"),
+                ("Walls: keep gold", "keep_gold"),
+                ("Walls: keep elixir", "keep_elixir")]
         for i, (label, key) in enumerate(rows):
             self._label(grid, label, 10, MUTED).grid(row=i, column=0, sticky="w", pady=3)
             e = self._entry(grid, self.bb_vars[key], 8)
@@ -325,8 +330,20 @@ class Dashboard:
         e.grid(row=len(rows), column=1, sticky="w", padx=(10, 0), pady=3)
         e.bind("<FocusOut>", lambda ev: self.apply())
         e.bind("<Return>", lambda ev: self.apply())
+        self.bb_walls_on = tk.BooleanVar(value=bool((bb.get("walls") or {}).get("enabled")))
+        tk.Checkbutton(box, text="Upgrade walls above the keep amounts",
+                       variable=self.bb_walls_on, command=self.apply, bg=PANEL, fg=FG,
+                       selectcolor=BG, activebackground=PANEL, activeforeground=FG,
+                       font=("Segoe UI", 10)).pack(anchor="w", pady=(4, 0))
         self._label(box, "The bot farms whichever village the game shows when you press "
                          "Start.", 9, MUTED).pack(anchor="w", pady=(8, 0))
+
+    @staticmethod
+    def _bb_walls_text(q: dict) -> str:
+        n, spent = q.get("walls", 0), q.get("walls_spent") or {}
+        if not n:
+            return "0"
+        return f"{n} ({short(spent.get('gold', 0))} g / {short(spent.get('elixir', 0))} e)"
 
     # -- army maker -----------------------------------------------------------------
     def _entry(self, parent, var, width):
@@ -567,6 +584,14 @@ class Dashboard:
         """Builder base tab values into cfg["builder_base"] (call under the cfg lock)."""
         bb = self.cfg.setdefault("builder_base", {})
         v = self.bb_vars
+        walls = bb.setdefault("walls", {})
+        walls["enabled"] = bool(self.bb_walls_on.get())
+        for key in ("keep_gold", "keep_elixir"):
+            try:
+                walls[key] = max(0, int(v[key].get().strip().replace(",", "").replace(" ", "")
+                                        or 0))
+            except ValueError:
+                v[key].set(str(walls.get(key, 0)))
         for key in ("cart_every_minutes", "wait_after_deploy", "stall_seconds"):
             try:
                 bb[key] = max(0, int(v[key].get().strip() or 0))
@@ -744,6 +769,7 @@ class Dashboard:
                        ("Trophies", f"{q['trophies']:+d}"),
                        ("Avg battle", dur(sum(took) / len(took)) if took else "-"),
                        ("Cart collected", f"{short(q['cart_elixir'])} ({q.get('carts', 0)}×)"),
+                       ("Walls upgraded", self._bb_walls_text(q)),
                        ("Time here", dur(h * 3600))):
             self.bb_rows[k].config(text=val)
         L = s["lifetime"]

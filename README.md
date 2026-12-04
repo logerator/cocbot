@@ -343,7 +343,14 @@ out and scrolled up, so when it isn't found the bot zooms out, drags the view up
 looks again; still nothing, and it's skipped until next time. A miss logs how close the
 best match came and keeps that screen as `screenshots/cart_not_found.png`, to send in.
 
-There is no scouting and no walls on the builder base. Builder base gold is counted
+**Walls** (Builder base tab, or `builder_base.walls`): between attacks the bot opens the
+builder base's Buildings & Heroes list (the "1/3" builders button), taps the cheapest Wall
+row, presses Upgrade and confirms, paying with builder base gold or elixir above the keep
+amounts (default 1,000,000 each). A red price (not enough) is never confirmed. Its
+templates (`bb_builder_window`, `bb_wall_entry`, `bb_upgrade_window`, `bb_dialog_wall`,
+`bb_btn_confirm`) ship in `templates/`.
+
+There is no scouting on the builder base. Builder base gold is counted
 apart from the village's: on the builder base the dashboard shows BB gold per hour,
 Elixir Cart elixir per hour, and attacks per hour with the trophies, and the per-hour rates only count time spent in that mode.
 
@@ -362,6 +369,8 @@ builder_base:
   stall_seconds: 10        # end it once the damage % hasn't gone up this long (0 = never)
   max_seconds: 240         # wait this long at most for the results screen
   cart_every_minutes: 30   # open the Elixir Cart this often (0 = never)
+  walls: {enabled: true, resource: both, keep_gold: 1000000, keep_elixir: 1000000,
+          max_per_cycle: 5}
   abilities:               # card: when (never | deploy | after | every | star) [+ seconds]
     0: {when: every, seconds: 6}
     1: {when: deploy}

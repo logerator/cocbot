@@ -75,6 +75,11 @@ mode needs the first four; the bot names any that are missing once it sees the b
 | `bb_btn_surrender.png` | "End Battle" on a builder base battle | ending at the time limit |
 | `bb_elixir_cart.png` .. `bb_elixir_cart_4.png` | the Elixir Cart: empty, with its bubble, fuller with a drop bubble (logan's cart_not_found.png), and that fuller cart without the bubble | opening it to collect |
 | `bb_cart_window.png` | the "Elixir Cart" window title | knowing its window is open |
+| `bb_builder_window.png` | "Buildings & Heroes" title on the builder base | builder base walls |
+| `bb_wall_entry.png` | the word "Wall" on a builder base Wall row | builder base walls |
+| `bb_upgrade_window.png` | "Upgrade to level" title of its upgrade dialog | builder base walls |
+| `bb_dialog_wall.png` | "Wall" over the picture in that dialog | only ever confirming a wall |
+| `bb_btn_confirm.png` | the gold end of its Confirm button | builder base walls |
 | `bb_star.png` | the gold star in the battle's "Overall Damage" panel | "At first star" abilities |
 
 ## Shipped: scouting digits

@@ -44,6 +44,8 @@ SCREENS = [
     ("train", "train_window"),
     ("upgrade", "upgrade_window"), # an "Upgrade X to Level N?" dialog: closed, never confirmed
     ("builder", "builder_window"),
+    ("bb_upgrade", "bb_upgrade_window"),  # builder base wall dialog ("Upgrade to level N?")
+    ("bb_builder", "bb_builder_window"),  # builder base Buildings & Heroes
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
@@ -72,7 +74,8 @@ NO_TAP_ZONES = [
 
 # Windows closed by a fixed X that sits in (or near) a no-tap zone. Their close tap
 # needs a strong, repeated match first; see Bot.confirmed.
-CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match", "bb_cart")
+CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match", "bb_cart", "bb_upgrade",
+                "bb_builder")
 CONFIRM_THRESHOLD = 0.9
 
 
@@ -486,8 +489,10 @@ class Bot:
                 self.end_battle(img)
             elif name == "upgrade":
                 self.d.tap(*self.c.p("upgrade_close"), wait=1, allow=True)
-            elif name == "builder":
+            elif name in ("builder", "bb_builder"):
                 self.d.tap(*self.c.p("builder_close"), wait=1, allow=True)
+            elif name == "bb_upgrade":
+                self.d.tap(*self.c.p("bb_upgrade_close"), wait=1, allow=True)
             elif name == "shop":
                 self.emit("log", "The Shop was open; closing it.")
                 self.d.tap(*self.c.p("shop_close"), wait=1, allow=True)
@@ -562,6 +567,26 @@ class Bot:
             self.finish("No walls left to upgrade (no Wall row in the builder menu "
                         "twice in a row), so the bot stops.")
         self.check_stop_after()
+
+    def builder_walls(self) -> None:
+        """Builder base walls, with builder base gold/elixir above builder_base.walls' keep
+        amounts: the same builder menu as the village's, with its own templates and spots
+        (walls.BUILDER_UI)."""
+        from .walls import BUILDER_UI
+        s = self.settings()
+        w = dict(s["builder_base"].get("walls") or {})
+        if not w.get("enabled") or not self.t.has(BUILDER_UI["builder_window"]):
+            return
+        self.tracker.phase("walls")
+        self.emit("status", "Builder base: checking walls")
+        up = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
+                          wait=self.wait, next_resource=getattr(self, "_bb_wall_next", "gold"),
+                          ui=BUILDER_UI, walls_cfg=w)
+        n = up.run(on_upgrade=self.tracker.record_bb_wall, stop=self.stop)
+        self._bb_wall_next = up.next_resource
+        if n:
+            self.emit("log", f"Upgraded {n} builder base wall(s)")
+        self.go_home("bb_home")
 
     def _open_scouting(self):
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
