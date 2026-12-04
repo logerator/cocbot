@@ -1625,3 +1625,30 @@ def test_confirm_attack_dialog_is_cancelled_never_attacked(templates, tmp_path):
     bot = _bot(tpl, dev)
     bot.go_home()
     assert dev.taps == [cancel]
+
+
+def test_wall_row_only_counts_at_the_start_of_a_name(templates, monkeypatch):
+    """'Wall' matched the 'Wa' of 'Grand Warden' at (1339, 127), inside the gem bar's zone."""
+    import numpy as np
+    from cocbot import walls
+    from cocbot.coords import Coords
+    w = walls.WallUpgrader(sim.SimDevice(seed=1), Coords(), templates, load())
+    tw = templates.get("builder_wall_entry")[0].shape[1]
+    real = (1248 + tw // 2, 300)
+    monkeypatch.setattr(walls, "find_all", lambda img, t, thr: [(1339 + tw // 2, 127, 0.95),
+                                                                (*real, 0.9)])
+    monkeypatch.setattr(walls, "read_number", lambda *a, **k: None)
+    hit, _ = w._cheapest_in(np.zeros((900, 1600, 3), np.uint8), 0.8)
+    assert hit == real
+
+
+def test_a_refused_wall_tap_skips_the_pass_instead_of_stopping(templates, monkeypatch):
+    from cocbot import bot as botmod
+    b = _bot(templates, sim.SimDevice(seed=1))
+    b.cfg["walls"]["enabled"] = True
+
+    def refuse(self, **k):
+        raise botmod.UnsafeTap("Refused to tap (1339, 127): too close to the gems/Shop.")
+    monkeypatch.setattr(botmod.WallUpgrader, "run", refuse)
+    b.walls()   # no exception
+    assert any("skipped this pass" in line[1] for line in b.tracker.snapshot()["log"])
