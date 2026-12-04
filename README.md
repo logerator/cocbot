@@ -320,7 +320,8 @@ which village is on screen at the start of each cycle. Try it without the game w
 Each builder base attack:
 
 1. **Battle** (crossed axes) -> **Find Now!** in the Start Attack window.
-2. Drops **every troop card in colour** in the troop bar, so the army is whatever you
+2. Zooms all the way out (before each stage's drop), so the troops land at the real edge
+   of the map, then drops **every troop card in colour** in the troop bar, so the army is whatever you
    set in the game: no army preset needed. All cards go on one random edge, each a random
    `spacing` apart, with the hero at a random spot among them. Each card's ability fires
    when you set it (see below).
