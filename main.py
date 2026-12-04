@@ -33,7 +33,9 @@ def build(args):
         log_path = lifetime_path = None
     else:
         device = window_device(cfg)
-        device.connect()
+        # Measure the game picture fresh on every start (what --capture --remeasure does),
+        # instead of falling back to the border saved last time.
+        device.connect(remeasure=True)
         tpl_dir = ROOT / "templates"
         log_path = ROOT / "loot_log.csv"
         lifetime_path = ROOT / "stats_lifetime.json"   # lifetime totals, kept across runs
@@ -125,9 +127,10 @@ def main() -> None:
     if port:  # 0 turns the phone page off
         from cocbot import web
         if web.serve(bot.snapshot, port):
-            phone_url = f"http://{web.local_address()}:{port}"
-            print(f"Phone view: {phone_url} (same Wi-Fi as this PC)")
-            others = [ip for ip in web.addresses() if ip not in phone_url]
+            ip, how = web.phone_address()
+            phone_url = f"http://{ip}:{port}"
+            print(f"Phone view: {phone_url} ({how})")
+            others = [a for a in web.addresses() if a != ip]
             if others:
                 print("Other addresses of this PC: " + ", ".join(others))
     from cocbot.dashboard import Dashboard
