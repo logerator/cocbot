@@ -34,8 +34,7 @@ POINTS = {
     # Only used with battle.quick_train: true (older game versions that queue training)
     "army_button":          (90, 700),    # GUESS
     "quick_train_tab":      (1060, 90),   # GUESS
-    # Builder base, MEASURED from logan's screenshots on 2026-12-04. The boats are only ever
-    # tapped where their template is found, never at a fixed spot.
+    # Builder base, MEASURED from logan's screenshots on 2026-12-04.
     "bb_attack_button":     (88, 805),    # MEASURED builder base "Battle" (crossed axes)
     "bb_find_now":          (1192, 592),  # MEASURED "Find Now!" in the Start Attack window
     "bb_match_close":       (1365, 165),  # MEASURED red X of the Start Attack window

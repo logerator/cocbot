@@ -63,16 +63,14 @@ break the loot-per-hour figures and the wall-upgrade check, so use digits.
 ## Shipped: builder base
 
 Cut from logan's builder base screenshots (1600x900) on 2026-12-04. Builder base
-mode needs the first five; the bot names any that are missing when you press Start.
+mode needs the first four; the bot names any that are missing once it sees the builder base.
 
 | File | What it is | Used for |
 |---|---|---|
-| `boat_to_builder.png` | the boat on the village shore | going to the builder base |
 | `bb_btn_attack.png` | builder base "Battle" button (crossed axes) | detecting the builder base home |
 | `bb_btn_find_now.png` | "Find Now!" in the Start Attack window | starting a builder base battle |
 | `bb_battle.png` | the "Defender" label, top left | detecting a builder base battle |
 | `bb_btn_return_home.png` | "Return Home" on the builder base results | leaving the results |
-| `boat_to_home.png` | the boat on the builder base | going back to the village |
 | `bb_stage2.png` | "Battle starts in:" at the top | spotting stage 2 |
 | `bb_btn_surrender.png` | "End Battle" on a builder base battle | ending at the time limit |
 

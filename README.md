@@ -312,9 +312,10 @@ stays open then) gets a second look in a freshly opened panel before it counts.
 
 ## Builder base mode
 
-Pick **Mode: Builder base** in the dashboard's Settings (or `mode: builder` in
-config.yaml). A running bot switches at its next cycle: it takes the boat to the
-builder base, and back again when you switch to Home village.
+Start the bot on the **builder base** and it farms the builder base; start it in the
+village and it farms the village. It never takes the boat between them: it looks at
+which village is on screen at the start of each cycle. Try it without the game with
+`python main.py --sim --builder`.
 
 Each builder base attack:
 
@@ -329,28 +330,25 @@ Each builder base attack:
    the **gold and trophies**, and presses Return Home.
 
 There is no scouting and no walls on the builder base. Builder base gold is counted
-apart from the village's: the dashboard shows BB gold per hour, trophies and attacks
-per hour in builder mode, and the per-hour rates only count time spent in that mode.
+apart from the village's: on the builder base the dashboard shows BB gold per hour,
+trophies and attacks per hour, and the per-hour rates only count time spent in that mode.
 
 ```yaml
-mode: home                 # home | builder
 builder_base:
   spacing: [0.06, 0.14]    # gap between drop spots, as a share of the edge (random)
   wait_after_deploy: 200   # end the battle after this long at the latest
   max_seconds: 240         # wait this long at most for the results screen
 ```
 
-The builder base templates (`bb_*.png`, `boat_to_*.png`) ship in `templates/`, cut
-from screenshots at 1600x900. The boats are only tapped where their picture is found;
-if the camera was moved so the boat is off screen, the bot zooms out once and looks
-again, then stops with a screenshot if it still can't see it.
+The builder base templates (`bb_*.png`) ship in `templates/`, cut from screenshots at
+1600x900.
 
 ## Files
 
 ```
 main.py              entry point and CLI flags
 config.yaml          settings and army presets
-cocbot/builder.py    builder base mode: boat, Find Now, drop every card, stage 2, results
+cocbot/builder.py    builder base mode: Find Now, drop every card, stage 2, results
 cocbot/window.py     Google Play Games window capture and mouse input
 cocbot/winmath.py    window coordinate maths
 cocbot/sim.py        simulator and its templates

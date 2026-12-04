@@ -26,8 +26,7 @@ from . import attack, config
 from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
-from .vision import (Templates, crop, find_one, find_one_scaled, has_digit_templates,
-                     read_number, read_rows)
+from .vision import Templates, crop, find_one, has_digit_templates, read_number, read_rows
 from .walls import WallUpgrader
 
 log = logging.getLogger(__name__)
@@ -53,7 +52,7 @@ SCREENS = [
 ]
 # Templates only builder base mode uses: not warned about, or listed in stuck reports, when
 # they are missing.
-OPTIONAL_PREFIXES = ("bb_", "boat_")
+OPTIONAL_PREFIXES = ("bb_",)
 
 
 # Templates the bot can't navigate without. Start refuses to run if any is missing.
@@ -200,7 +199,7 @@ class Bot:
             left_min = max(0.0, mins - (time.monotonic() - self._started) / 60)
         snap["running"] = self.running
         s = self.settings()
-        snap["mode"] = s.get("mode", "home")
+        snap["mode"] = snap.get("mode", "home")   # the village the bot last found itself in
         snap["army"] = config.active_army(s).name
         snap["village"] = {"per_hour": snap["per_hour"], "won": snap["won"]}
         if snap["mode"] == "builder":
@@ -302,9 +301,6 @@ class Bot:
         return bool(self._thread and self._thread.is_alive())
 
     def missing_templates(self) -> list[str]:
-        if self.settings().get("mode") == "builder":
-            from .builder import BuilderBase
-            return BuilderBase(self).missing_templates()
         return [t for t in REQUIRED_TEMPLATES if not self.t.has(t)]
 
     def screen_scores(self, img) -> str:
@@ -444,21 +440,22 @@ class Bot:
                         bool(self.cfg["connection"].get("zoom_with_ctrl", False)))
 
     # -- the cycle -----------------------------------------------------------------
-    def go_home(self, target: str = "home") -> None:
-        """Get back to the village (target "home") or the builder base ("bb_home"), acting
-        only on screens the bot recognises.
+    def go_home(self, target: str | tuple = "home") -> str:
+        """Get back to the village (target "home"), the builder base ("bb_home") or either
+        (a tuple of both), acting only on screens the bot recognises. Returns where it is.
 
         An unrecognised screen gets a few seconds to change (loading, clouds,
         animations). If it stays unrecognised the bot stops rather than tapping
         somewhere and hoping: a blind tap once landed on the gem bar and opened
-        the Shop. The boats between the two bases are only tapped where their
-        template is found.
+        the Shop. It never travels between the two villages: logan starts it in the
+        one to farm.
         """
-        unknown, remeasured, patience = 0, False, 4
+        targets = (target,) if isinstance(target, str) else tuple(target)
+        unknown, remeasured = 0, False
         for _ in range(20):
             name, img = self.screen()
-            if name == target:
-                return
+            if name in targets:
+                return name
             weak = name in CLOSE_WITH_X and not self.confirmed(name, img)
             if weak:
                 # These closes tap inside the no-tap zone by the gem bar, so a weak match
@@ -467,18 +464,16 @@ class Bot:
                 log.warning("'%s' matched only weakly; not tapping its close X", name)
             if name == "unknown" or weak:
                 unknown += 1
-                if unknown >= patience and not remeasured and self._remeasure():
+                if unknown >= 4 and not remeasured and self._remeasure():
                     # a wrong game-picture measurement crops every screenshot: try once more
                     self.emit("log", "Screen not recognised; measured the game window again")
                     unknown, remeasured = 0, True
                     continue
-                if unknown >= patience:
-                    raise self.stuck("Couldn't recognise the screen, so couldn't get "
-                                     + ("home." if target == "home" else "to the builder base."),
-                                     img)
+                if unknown >= 4:
+                    raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
                 self.wait(1.5)
                 continue
-            unknown, patience = 0, 4
+            unknown = 0
             if name == "results":
                 hit = find_one(img, self.t.get("bb_btn_return_home", warn=False), self.thr())
                 if hit:
@@ -500,32 +495,11 @@ class Bot:
                 self.d.tap(*self.c.p("multiplayer_close"), wait=1)
             elif name == "bb_match":
                 self.d.tap(*self.c.p("bb_match_close"), wait=1, allow=True)
-            elif name in ("home", "bb_home"):  # the other base: take the boat
-                boat = "boat_to_builder" if target == "bb_home" else "boat_to_home"
-                hit = self.find_boat(boat, img)
-                if not hit:
-                    raise self.stuck(f"Couldn't find the boat ({boat}.png) to go to the "
-                                     + ("builder base." if target == "bb_home" else "village."),
-                                     img)
-                self.emit("log", "Taking the boat to the "
-                          + ("builder base" if target == "bb_home" else "village"))
-                self.d.tap(*hit, wait=3)
-                patience = 10  # the other base takes a while to load
-        raise self.stuck("Couldn't get back to the home screen." if target == "home"
-                         else "Couldn't get to the builder base.")
-
-    def find_boat(self, boat: str, img):
-        """Where the boat to the other base is, or None. The camera may have been moved so
-        it's off screen or under the resource bars: then zoom out once and look again, at
-        smaller sizes too. Never tapped inside a no-tap zone (the guard refuses it)."""
-        hit = find_one(img, self.t.get(boat, warn=False), self.thr())
-        if hit or not hasattr(self.d, "zoom_out"):
-            return hit
-        self.emit("log", "Boat not in view; zooming out to find it")
-        self.d.zoom_out(int(self.cfg["battle"].get("zoom_ticks", 10)),
-                        bool(self.cfg["connection"].get("zoom_with_ctrl", False)))
-        return find_one_scaled(self.d.screenshot(), self.t.get(boat, warn=False), self.thr(),
-                               scales=(1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 1.1))
+            elif name in ("home", "bb_home"):  # the other village: never switched by the bot
+                raise self.stuck("The bot is in the " + ("village" if name == "home" else
+                                 "builder base") + " but needed the other one. Start it in "
+                                 "the village you want to farm.", img)
+        raise self.stuck("Couldn't get back to the home screen.")
 
     def train(self, army: config.Army) -> None:
         """Quick Train, for game versions that still queue troops.
@@ -797,13 +771,14 @@ class Bot:
         self.tracker.phase("other")
         self.check_stop_after()
         self.check_uncovered()
-        mode = self.settings().get("mode", "home")
-        self.tracker.set_mode(mode)
-        if mode == "builder":
+        # Farm whichever village the game is showing: start the bot in the builder base to
+        # farm it, in the village for the village.
+        where = self.go_home(("home", "bb_home"))
+        self.tracker.set_mode("builder" if where == "bb_home" else "home")
+        if where == "bb_home":
             from .builder import BuilderBase
             BuilderBase(self).cycle()
             return
-        self.go_home()
         army = config.active_army(self.settings())
         self.train(army)
         self.walls()

@@ -369,15 +369,6 @@ class Dashboard:
 
     def _build_settings(self, box) -> None:
         s, w = self.cfg["scouting"], self.cfg["walls"]
-        # What to farm. A running bot switches at its next cycle (it takes the boat).
-        modes = tk.Frame(box, bg=PANEL)
-        modes.pack(fill="x", pady=(0, 6))
-        self._label(modes, "Mode", 10, MUTED).pack(side="left")
-        self.mode = tk.StringVar(value=config.MODES.get(self.cfg.get("mode", "home")))
-        mcb = ttk.Combobox(modes, textvariable=self.mode, values=list(config.MODES.values()),
-                           state="readonly", width=13)
-        mcb.pack(side="left", padx=(6, 14))
-        mcb.bind("<<ComboboxSelected>>", lambda e: self.apply())
         grid = tk.Frame(box, bg=PANEL)
         grid.pack(fill="x")
         self._label(grid, "Army", 10, MUTED).grid(row=0, column=0, sticky="w", pady=(0, 4))
@@ -424,8 +415,6 @@ class Dashboard:
         """Copy widget values into the shared config and save it to disk."""
         with self.lock:
             self.cfg["active_army"] = self.army.get()
-            self.cfg["mode"] = next((k for k, v in config.MODES.items()
-                                     if v == self.mode.get()), "home")
             for (section, key), v in self.vars.items():
                 try:
                     self.cfg[section][key] = int(v.get().replace(",", "").replace(" ", ""))

@@ -53,8 +53,6 @@ BUTTONS = {
     "shop_window":       ((800, 170), (360, 60), (40, 120, 200), "SHOP"),
     "shop_x":            ("shop_close", (60, 60), (40, 40, 210), "X"),
     # builder base
-    "boat_to_builder":   ((1000, 560), (130, 50), (40, 90, 140), "BOAT"),
-    "boat_to_home":      ((1000, 560), (130, 50), (140, 90, 40), "BOAT HOME"),
     "bb_btn_attack":     ("bb_attack_button", (150, 70), (200, 90, 40), "BB GO"),
     "bb_btn_find_now":   ("bb_find_now", (240, 80), (0, 170, 120), "FIND NOW"),
     "bb_close":          ("bb_match_close", (60, 60), (40, 40, 210), "X"),
@@ -67,8 +65,8 @@ for i, pt in C.QUICK_TRAIN_SLOTS.items():
     BUTTONS[f"train_{i}"] = (pt, (200, 70), (60, 150, 200), f"TRAIN {i}")
 
 SCREEN_BUTTONS = {
-    "home": ["btn_attack", "army", "builder", "boat_to_builder"],
-    "bb_home": ["bb_btn_attack", "boat_to_home"],
+    "home": ["btn_attack", "army", "builder"],
+    "bb_home": ["bb_btn_attack"],
     "bb_match": ["bb_btn_find_now", "bb_close"],
     "bb_battle": ["bb_battle"],       # + bb_stage2 before the stage's first drop, then
     "bb_battle2": ["bb_battle"],      #   bb_btn_surrender (see SimDevice._buttons)
@@ -149,7 +147,8 @@ class SimBase:
 class SimDevice:
     """Fake device running a tiny farming game state machine."""
 
-    def __init__(self, seed: int | None = None, battle_seconds: float = 3.0):
+    def __init__(self, seed: int | None = None, battle_seconds: float = 3.0,
+                 start: str = "home"):
         self.rng = random.Random(seed)
         self.battle_seconds = battle_seconds
         self.lock = threading.Lock()
@@ -171,9 +170,9 @@ class SimDevice:
         self.red_price = True        # the game draws an unaffordable Confirm price red
         # builder base
         self.bb_storage = {"gold": 1_000_000, "elixir": 1_000_000}
-        self.on_builder = False      # results/end_confirm return to the builder base
-        self.travel_to: str | None = None  # boat ride: shows a blank screen for a few frames
-        self.travel_frames = 0
+        self.on_builder = start == "builder"  # on the builder base (start="builder")
+        if self.on_builder:
+            self.state = "bb_home"
         self.stage2 = False          # tests: wiping stage 1 opens stage 2
         self.bb_battles = 0
         self.bb_cards: dict[int, bool] = {}  # troop bar card -> still droppable
@@ -258,11 +257,6 @@ class SimDevice:
         self.battle_start = None
 
     def _tick(self) -> None:
-        if self.state == "travel":
-            self.travel_frames -= 1
-            if self.travel_frames <= 0:
-                self.state, self.travel_to = self.travel_to, None
-                self.on_builder = self.state == "bb_home"
         if self.state in ("battle", "bb_battle", "bb_battle2") and self.battle_start is not None:
             if time.monotonic() - self.battle_start >= self.battle_seconds:
                 if self.state == "bb_battle" and self.stage2:
@@ -279,12 +273,8 @@ class SimDevice:
             self.missed[hit] -= 1
             return
         s = self.state
-        if s == "home" and hit == "boat_to_builder":
-            self.state, self.travel_to, self.travel_frames = "travel", "bb_home", 2
-        elif s == "bb_home":
-            if hit == "boat_to_home":
-                self.state, self.travel_to, self.travel_frames = "travel", "home", 2
-            elif hit == "bb_btn_attack":
+        if s == "bb_home":
+            if hit == "bb_btn_attack":
                 self.state = "bb_match"
         elif s == "bb_match":
             if hit == "bb_btn_find_now":
@@ -450,7 +440,7 @@ def make_templates(folder: str | Path) -> Path:
     for name in BUTTONS:
         if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall",
                                 "shop_window", "upgrade_window", "bb_btn_", "bb_stage", "bb_battle",
-                                "boat_")):
+                                )):
             continue
         img = np.full((H, W, 3), MAP_BG, np.uint8)
         _draw_button(img, name)

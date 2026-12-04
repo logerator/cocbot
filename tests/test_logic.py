@@ -1067,8 +1067,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def _bb_bot(templates, dev=None, **bb):
-    bot = _bot(templates, dev or sim.SimDevice(seed=3, battle_seconds=0))
-    bot.cfg["mode"] = "builder"
+    bot = _bot(templates, dev or sim.SimDevice(seed=3, battle_seconds=0.3, start="builder"))
     bot.cfg["builder_base"].update(bb)
     return bot
 
@@ -1105,11 +1104,11 @@ def test_builder_results_read_gold_and_trophies():
 def test_shipped_builder_templates_are_all_there():
     from cocbot.builder import REQUIRED
     real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
-    assert all(real.has(t) for t in REQUIRED + ["boat_to_home", "bb_stage2", "bb_btn_surrender"])
+    assert all(real.has(t) for t in REQUIRED + ["bb_stage2", "bb_btn_surrender"])
 
 
-def test_builder_mode_boats_over_attacks_both_stages_and_boats_back(templates):
-    dev = sim.SimDevice(seed=3, battle_seconds=0.3)  # each stage runs 0.3 s after its last drop
+def test_started_on_the_builder_base_it_farms_the_builder_base_through_both_stages(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=0.3, start="builder")
     dev.stage2 = True
     bot = _bb_bot(templates, dev, wait_after_deploy=30)
     bot.tracker.start()
@@ -1121,14 +1120,24 @@ def test_builder_mode_boats_over_attacks_both_stages_and_boats_back(templates):
     assert bot.tracker.history[-1]["base"] == "builder" and bot.tracker.history[-1]["stage2"]
     snap = bot.snapshot()
     assert snap["mode"] == "builder" and snap["won"]["gold"] == bot.tracker.bb_won.gold
-    bot.cfg["mode"] = "home"
-    bot.go_home()
-    assert dev.state == "home"
+
+
+def test_started_in_the_village_it_never_goes_to_the_builder_base(templates):
+    dev = sim.SimDevice(seed=3)
+    bot = _bot(templates, dev)
+    bot.cycle()
+    assert dev.bb_battles == 0 and bot.tracker.attacks == 1 and bot.snapshot()["mode"] == "home"
+
+
+def test_go_home_stops_instead_of_switching_villages(templates):
+    bot = _bb_bot(templates)
+    with pytest.raises(RuntimeError, match="Start it in the village"):
+        bot.go_home()                            # village wanted, builder base showing
 
 
 def test_builder_drops_stay_on_the_grass_away_from_buttons(templates):
     from cocbot.coords import BB_EDGES
-    dev = sim.SimDevice(seed=5, battle_seconds=0.3)
+    dev = sim.SimDevice(seed=5, battle_seconds=0.3, start="builder")
     bot = _bb_bot(templates, dev)
     for _ in range(4):
         bot.cycle()
@@ -1141,27 +1150,6 @@ def test_builder_drops_stay_on_the_grass_away_from_buttons(templates):
     near = lambda p, a, b: abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) \
         / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 < 3  # noqa: E731
     assert all(any(near(p, *l) for l in lines) for p in dev.bb_drops)
-
-
-def test_builder_mode_stops_when_the_boat_is_not_found(templates, monkeypatch):
-    dev = sim.SimDevice(seed=3)
-    bot = _bb_bot(templates, dev)
-    monkeypatch.setattr(bot, "find_boat", lambda boat, img: None)
-    taps = dev.taps
-    with pytest.raises(RuntimeError, match="boat"):
-        bot.cycle()
-    assert dev.taps == taps and dev.state == "home"
-
-
-def test_builder_mode_refuses_to_start_without_its_templates(tmp_path):
-    import queue
-    import threading
-    from cocbot.bot import Bot
-    cfg = load()
-    cfg["mode"] = "builder"
-    bot = Bot(sim.SimDevice(seed=1), cfg, vision.Templates(tmp_path), LootTracker(),
-              queue.Queue(), threading.Lock())
-    assert "boat_to_builder" in bot.missing_templates()
 
 
 def test_builder_time_does_not_drag_the_village_rate_down():

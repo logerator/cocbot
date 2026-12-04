@@ -1,6 +1,6 @@
 """Builder base mode: a separate farming loop for the builder base.
 
-  take the boat to the builder base -> Battle -> Find Now! -> drop every card in the
+  (started on the builder base) -> Battle -> Find Now! -> drop every card in the
   troop bar on a random edge -> stage 2: drop the cards that are left -> wait for the
   results -> read the gold and trophies -> Return Home (back on the builder base) -> repeat
 
@@ -20,9 +20,8 @@ from .coords import BB_SLOTS
 from .loot import Loot
 from .vision import crop, find_one, has_digit_templates, read_rows
 
-# Templates builder base mode can't run without (all shipped in templates/). The boat
-# back to the village is only needed to switch back, so it is checked when that happens.
-REQUIRED = ["boat_to_builder", "bb_btn_attack", "bb_btn_find_now", "bb_battle",
+# Templates builder base mode can't run without (all shipped in templates/).
+REQUIRED = ["bb_btn_attack", "bb_btn_find_now", "bb_battle",
             "bb_btn_return_home"]
 EDGES = ["top_left", "top_right", "bottom_left", "bottom_right"]
 HERO_ABILITY_EVERY = 6.0   # s between taps on the hero's card (fires its ability when ready)
@@ -60,8 +59,7 @@ class BuilderBase:
             raise RuntimeError("Builder base mode needs these pictures in templates/: "
                                + ", ".join(f"{m}.png" for m in missing)
                                + ". See templates/README.md.")
-        b.go_home("bb_home")
-        img = self.find_match()
+        img = self.find_match()   # the bot's cycle has already brought it to bb_home
         self.fight(img)
 
     # -- matchmaking ----------------------------------------------------------------

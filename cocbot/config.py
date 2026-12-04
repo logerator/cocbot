@@ -15,8 +15,6 @@ VALID_ROLES = {"tank", "siege", "support", "main", "hero", "spell", "cleanup"}
 # scouting were removed). Dropped on load so the next save leaves them out too.
 OLD_SCOUTING_KEYS = ("min_full_collectors", "min_loot_to_cost", "dark_weight")
 OLD_ARMY_KEYS = ("cost_elixir", "cost_dark")
-# What the bot farms: the home village or the builder base.
-MODES = {"home": "Home village", "builder": "Builder base"}
 BUILDER_DEFAULTS = {
     # The builder base army is whatever is set in the game: every card in the troop bar is
     # dropped, on a random edge, a random spacing apart (share of the edge's length).
@@ -118,9 +116,8 @@ def load(path: Path = CONFIG_PATH) -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coords", {})
     cfg.setdefault("stop_after", {"walls": 0, "minutes": 0})  # 0 = keep going
-    cfg.setdefault("mode", "home")
-    if cfg["mode"] not in MODES:
-        raise ValueError(f"mode must be one of {list(MODES)}, not '{cfg['mode']}'")
+    cfg.pop("mode", None)   # an early builder base build had a mode switch: the bot now
+                            # farms whichever village it is started in
     bb = cfg.setdefault("builder_base", {})
     for k, v in BUILDER_DEFAULTS.items():
         bb.setdefault(k, v)
