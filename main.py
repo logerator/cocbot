@@ -30,15 +30,16 @@ def build(args):
         # the sim's battles last seconds, not minutes
         cfg["battle"].update(wait_after_deploy=6, max_seconds=20, train_wait=0)
         cfg["_no_save"] = True
-        log_path = None
+        log_path = lifetime_path = None
     else:
         device = window_device(cfg)
         device.connect()
         tpl_dir = ROOT / "templates"
         log_path = ROOT / "loot_log.csv"
+        lifetime_path = ROOT / "stats_lifetime.json"   # lifetime totals, kept across runs
     w, _ = device.resolution()
     templates = Templates(tpl_dir, scale=w / 1600)
-    tracker = LootTracker(log_path)
+    tracker = LootTracker(log_path, lifetime_path=lifetime_path)
     events: queue.Queue = queue.Queue()
     lock = threading.Lock()
     from cocbot.bot import Bot
@@ -119,9 +120,16 @@ def main() -> None:
     cfg, lock, events, tracker, bot = build(args)
     if args.headless:
         return headless(bot, tracker, events, args.headless)
+    phone_url = None
+    port = int(cfg.get("dashboard", {}).get("phone_port", 8765) or 0)
+    if port:  # 0 turns the phone page off
+        from cocbot import web
+        if web.serve(bot.snapshot, port):
+            phone_url = f"http://{web.local_address()}:{port}"
+            print(f"Phone view: {phone_url} (same Wi-Fi as this PC)")
     from cocbot.dashboard import Dashboard
     Dashboard(bot, cfg, lock, events, tracker,
-              title="cocbot (simulator)" if args.sim else "cocbot").run()
+              title="cocbot (simulator)" if args.sim else "cocbot", phone_url=phone_url).run()
 
 
 if __name__ == "__main__":

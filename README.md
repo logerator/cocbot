@@ -18,6 +18,15 @@ What it does:
   the dashboard and go to `loot_log.csv`.
 - **Upgrades walls with excess loot.** When gold or elixir is above your keep
   threshold, it upgrades walls through the builder menu.
+- **Shows everything on one big dashboard.** Loot per hour, a loot-over-time chart, every
+  attack (side, loot available and won, star, how long it took), walls (done, gold vs
+  elixir, walls left and an estimated finish), search stats, where the time goes, an
+  auto-stop countdown, lifetime totals across runs (`stats_lifetime.json`) and a coloured
+  log. Nothing on it needs clicking while the bot runs (moving the mouse stops the bot).
+- **Phone view.** The same stats, read-only, at `http://<your PC>:8765` on any phone on
+  the same Wi-Fi. The address shows at the top of the dashboard. Windows may ask once
+  whether Python can use the network: allow it on private networks. Set
+  `dashboard: {phone_port: 0}` in config.yaml to turn it off, or another number to move it.
 - **Switches armies and strategies.** Three presets ship in
   `config.yaml` (two edge spreads and a one-side push). You can add your own.
 
@@ -168,8 +177,8 @@ menus.
 ### Bot to dashboard communication
 | Direction | Mechanism |
 |---|---|
-| Bot → UI: status and log lines | `queue.Queue`. The UI drains it every 500 ms with `root.after`, because Tk can only be touched from the main thread |
-| Bot → UI: stats | `LootTracker` guarded by a lock. The UI reads `per_hour()` on each poll |
+| Bot → UI: status, log lines, stats | `LootTracker` guarded by a lock keeps them all. `bot.snapshot()` returns them (plus the auto-stop countdown) as one dict; the UI redraws from it every second with `root.after`, because Tk can only be touched from the main thread |
+| Bot → phone | `web.py` serves a read-only page and `bot.snapshot()` as `/api/stats` on the local network |
 | UI → Bot: settings | Shared `cfg` dict plus `cfg_lock`. The bot takes a snapshot each cycle, so changes apply on the next base |
 | UI → Bot: stop | `threading.Event`. Every wait uses `stop.wait(seconds)`, so Stop takes effect within one step |
 
@@ -275,9 +284,10 @@ cocbot/coords.py     screen coordinates (guesses, check these)
 cocbot/scout.py      base evaluation
 cocbot/attack.py     strategies and deployment
 cocbot/walls.py      wall upgrades
-cocbot/loot.py       loot tracking
+cocbot/loot.py       loot tracking and dashboard stats
 cocbot/bot.py        state machine and thread
 cocbot/dashboard.py  Tk dashboard
+cocbot/web.py        phone view (read-only page on the local network)
 templates/           your captured templates (see README inside)
 tests/               unit tests (run against the simulator)
 ```

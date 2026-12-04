@@ -6,3 +6,4 @@ loot_log.csv
 .pytest_cache/
 window_insets.json
 cocbot.log*
+stats_lifetime.json

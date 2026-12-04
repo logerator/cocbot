@@ -1,0 +1,196 @@
+"""Phone view: a read-only stats page served on the local network.
+
+Open http://<this PC's address>:<port> on a phone on the same Wi-Fi. The page fetches
+/api/stats every few seconds. It has no buttons: it only shows what the PC dashboard
+shows, so nothing on the network can start, stop or change the bot.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+log = logging.getLogger(__name__)
+
+
+def local_address() -> str:
+    """This PC's address on the local network (no packet is sent)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def serve(snapshot, port: int, host: str = "0.0.0.0"):
+    """Start the page in a background thread. Returns the server (call .shutdown() to stop),
+    or None if the port can't be used."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 (http.server's name)
+            if self.path.split("?")[0] == "/api/stats":
+                try:
+                    body = json.dumps(snapshot()).encode()
+                except Exception:  # a stats hiccup must not take the page down
+                    log.exception("Could not build the stats for the phone page")
+                    self.send_error(500)
+                    return
+                kind = "application/json"
+            elif self.path.split("?")[0] in ("/", "/index.html"):
+                body, kind = PAGE.encode(), "text/html; charset=utf-8"
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):  # keep the console and cocbot.log quiet
+            pass
+
+    try:
+        server = ThreadingHTTPServer((host, port), Handler)
+    except OSError as e:
+        log.warning("Phone page not started: port %s is busy (%s)", port, e)
+        return None
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True, name="web").start()
+    return server
+
+
+PAGE = """<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cocbot</title>
+<style>
+:root { --bg:#16181d; --panel:#1f2229; --fg:#e8e8e8; --muted:#8a8f98; --line:#2c3039;
+  --gold:#f2c94c; --elixir:#d16ad8; --dark:#9b8cff; --good:#5fd38d; --warn:#f0a35e;
+  --error:#ff6b6b; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:14px/1.4 -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width:900px; margin:0 auto; padding:12px 16px 32px; }
+h2 { font-size:12px; font-weight:600; color:var(--muted); text-transform:uppercase;
+  letter-spacing:.06em; margin:0 0 8px; }
+.panel { background:var(--panel); border-radius:10px; padding:12px 14px; margin-top:12px; }
+#status { font-size:18px; font-weight:600; }
+#sub { color:var(--muted); margin-top:2px; }
+.dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:8px;
+  background:var(--muted); vertical-align:1px; }
+.dot.on { background:var(--good); }
+.rates { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+.rate .v { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+.rate .k, .muted { color:var(--muted); font-size:12px; }
+.gold { color:var(--gold); } .elixir { color:var(--elixir); } .dark { color:var(--dark); }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+@media (max-width:560px) { .grid2 { grid-template-columns:1fr; } .rate .v { font-size:20px; } }
+.kv { display:flex; justify-content:space-between; padding:3px 0;
+  border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+.kv:last-child { border-bottom:0; }
+.kv span:first-child { color:var(--muted); }
+.bar { display:flex; height:10px; border-radius:5px; overflow:hidden; background:var(--line);
+  margin:6px 0 4px; }
+.bar div { height:100%; }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; font-size:13px; }
+th { color:var(--muted); font-weight:500; text-align:right; padding:4px 6px;
+  border-bottom:1px solid var(--line); }
+td { text-align:right; padding:4px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:left; }
+.scroll { overflow-x:auto; }
+#log div { padding:2px 0; word-wrap:break-word; }
+#log .t { color:var(--muted); margin-right:8px; font-variant-numeric:tabular-nums; }
+.warn { color:var(--warn); } .error { color:var(--error); } .good { color:var(--good); }
+svg { width:100%; height:160px; display:block; }
+.legend span { margin-right:12px; font-size:12px; }
+</style></head>
+<body><main>
+<div class="panel"><div id="status"><span class="dot" id="dot"></span><span id="st">...</span></div>
+  <div id="sub"></div></div>
+<div class="panel rates">
+  <div class="rate"><div class="k">Gold / hr</div><div class="v gold" id="rg">-</div></div>
+  <div class="rate"><div class="k">Elixir / hr</div><div class="v elixir" id="re">-</div></div>
+  <div class="rate"><div class="k">Dark / hr</div><div class="v dark" id="rd">-</div></div>
+</div>
+<div class="panel"><h2>Loot this session</h2>
+  <div class="legend"><span class="gold">&#9632; gold</span><span class="elixir">&#9632; elixir</span>
+  <span class="dark">&#9632; dark (own scale)</span></div>
+  <svg id="chart" viewBox="0 0 600 160" preserveAspectRatio="none"></svg></div>
+<div class="grid2">
+  <div class="panel"><h2>Walls</h2><div id="walls"></div></div>
+  <div class="panel"><h2>Searching</h2><div id="search"></div></div>
+  <div class="panel"><h2>Time</h2><div class="bar" id="tbar"></div><div id="time"></div></div>
+  <div class="panel"><h2>Lifetime</h2><div id="life"></div></div>
+</div>
+<div class="panel"><h2>Attacks</h2><div class="scroll"><table>
+  <thead><tr><th>Time</th><th>Side</th><th>Available</th><th>Won</th><th>Star</th><th>Took</th></tr></thead>
+  <tbody id="hist"></tbody></table></div></div>
+<div class="panel"><h2>Log</h2><div id="log"></div></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+function short(n) { if (n == null) return "-"; n = +n;
+  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(1) + "M";
+  if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(0) + "k"; return Math.round(n) + ""; }
+function dur(s) { if (s == null) return "-"; s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? h + "h " + String(m).padStart(2, "0") + "m" : m ? m + "m " + String(x).padStart(2, "0") + "s" : x + "s"; }
+function esc(t) { return String(t).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+function kv(rows) { return rows.map(([k, v, c]) => `<div class="kv"><span>${k}</span><span class="${c||""}">${v}</span></div>`).join(""); }
+function line(pts, key, max, colour) {
+  if (pts.length < 2 || !max) return "";
+  const hmax = pts[pts.length - 1][0] || 1;
+  const d = pts.map(([h, l]) => (h / hmax * 590 + 5).toFixed(1) + "," + (155 - l[key] / max * 145).toFixed(1)).join(" ");
+  return `<polyline fill="none" stroke="${colour}" stroke-width="2" vector-effect="non-scaling-stroke" points="${d}"/>`; }
+function render(s) {
+  $("dot").className = "dot" + (s.running ? " on" : "");
+  $("st").textContent = s.status;
+  const stop = s.stop, bits = [s.army, s.attacks + " attacks", dur(s.hours * 3600)];
+  if (stop.minutes_left != null) bits.push("stops in " + dur(stop.minutes_left * 60));
+  if (stop.walls_left != null) bits.push(stop.walls_left + " walls to the limit");
+  $("sub").textContent = bits.join(" \\u00b7 ");
+  $("rg").textContent = short(s.per_hour.gold); $("re").textContent = short(s.per_hour.elixir);
+  $("rd").textContent = short(s.per_hour.dark);
+  const pts = [[0, {gold:0, elixir:0, dark:0}]].concat(s.timeline);
+  const ge = Math.max(1, ...pts.map(p => Math.max(p[1].gold, p[1].elixir)));
+  const dk = Math.max(1, ...pts.map(p => p[1].dark));
+  $("chart").innerHTML = line(pts, "gold", ge, "var(--gold)") + line(pts, "elixir", ge, "var(--elixir)") + line(pts, "dark", dk, "var(--dark)");
+  const w = s.walls;
+  $("walls").innerHTML = kv([["Upgraded", w.done], ["Gold / elixir", w.gold + " / " + w.elixir],
+    ["Spent", short(w.spent.gold) + " g \\u00b7 " + short(w.spent.elixir) + " e"],
+    ["Walls left", w.left != null ? "\\u2248" + w.left : "-"], ["Next wall", w.price ? short(w.price) : "-"],
+    ["Done in", w.finish_hours != null ? "\\u2248" + dur(w.finish_hours * 3600) : "-"]]);
+  const q = s.search;
+  $("search").innerHTML = kv([["Bases skipped", q.skipped], ["Searches", q.searches],
+    ["Avg search", dur(q.avg_seconds)], ["Avg skips", q.avg_skips != null ? q.avg_skips.toFixed(1) : "-"]]);
+  const ph = s.phases, tot = Object.values(ph).reduce((a, b) => a + b, 0) || 1;
+  const cols = {searching:"#5b9cf0", attacking:"#f0a35e", walls:"#5fd38d", other:"#555b66"};
+  $("tbar").innerHTML = Object.keys(cols).map(k => `<div style="width:${ph[k] / tot * 100}%;background:${cols[k]}"></div>`).join("");
+  $("time").innerHTML = kv(Object.keys(cols).map(k => [`<span style="color:${cols[k]}">&#9632;</span> ${k}`, dur(ph[k]) + " \\u00b7 " + Math.round(ph[k] / tot * 100) + "%"]));
+  const L = s.lifetime;
+  $("life").innerHTML = kv([["Since", L.since], ["Attacks", L.attacks], ["Walls", L.walls],
+    ["Gold", short(L.gold), "gold"], ["Elixir", short(L.elixir), "elixir"], ["Dark", short(L.dark), "dark"],
+    ["Time", dur(L.hours * 3600)]]);
+  $("hist").innerHTML = s.history.slice().reverse().map(a => {
+    const av = a.available ? short(a.available.gold) + " / " + short(a.available.elixir) : "-";
+    return `<tr><td>${a.time}</td><td>${esc(a.side || "")}</td><td>${av}</td>` +
+      `<td><span class="gold">${short(a.won.gold)}</span> / <span class="elixir">${short(a.won.elixir)}</span> / <span class="dark">${short(a.won.dark)}</span></td>` +
+      `<td>${a.star ? "\\u2605" : "-"}</td><td>${dur(a.seconds)}</td></tr>`; }).join("");
+  $("log").innerHTML = s.log.slice().reverse().map(([t, x, lv]) => `<div class="${lv}"><span class="t">${t}</span>${esc(x)}</div>`).join("");
+}
+async function tick() {
+  try { const r = await fetch("/api/stats", {cache: "no-store"}); if (r.ok) render(await r.json()); }
+  catch (e) { $("st").textContent = "Can't reach the bot"; $("dot").className = "dot"; }
+  setTimeout(tick, 3000);
+}
+tick();
+</script></body></html>
+"""

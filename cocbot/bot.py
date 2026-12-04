@@ -90,6 +90,23 @@ class UnsafeTap(RuntimeError):
     pass
 
 
+WARN_WORDS = ("couldn't", "didn't", "missing", "no wall row", "stuck", "not enough",
+              "more than there is", "covering", "max skips", "the bot stops", "stopped")
+GOOD_WORDS = ("won ", "upgraded ")
+
+
+def line_level(text: str) -> str:
+    """How a log line is coloured on the dashboards: error, warn, good or info."""
+    t = text.lower()
+    if t.startswith("error") or "stopped instead of tapping" in t:
+        return "error"
+    if any(w in t for w in WARN_WORDS):
+        return "warn"
+    if t.startswith(GOOD_WORDS):
+        return "good"
+    return "info"
+
+
 class GuardedDevice:
     """Wraps a device and refuses taps in NO_TAP_ZONES unless explicitly allowed."""
 
@@ -139,9 +156,29 @@ class Bot:
         self.d = GuardedDevice(device, self.c)
 
     # -- plumbing ----------------------------------------------------------------
-    def emit(self, kind: str, text: str) -> None:
-        self.events.put({"type": kind, "text": text, "time": time.strftime("%H:%M:%S")})
+    def emit(self, kind: str, text: str, level: str | None = None) -> None:
+        now = time.strftime("%H:%M:%S")
+        level = level or line_level(text)
+        self.events.put({"type": kind, "text": text, "time": now, "level": level})
+        if kind == "status":
+            self.tracker.set_status(text)
+        else:
+            self.tracker.note(now, text, level)
         log.info(text)
+
+    def snapshot(self) -> dict:
+        """Everything the dashboards show: the tracker's stats plus the auto-stop countdown."""
+        snap = self.tracker.snapshot()
+        stop = self.settings().get("stop_after", {})
+        mins = float(stop.get("minutes") or 0)
+        left_min = None
+        if mins > 0 and self.running:
+            left_min = max(0.0, mins - (time.monotonic() - self._started) / 60)
+        snap["running"] = self.running
+        snap["army"] = config.active_army(self.settings()).name
+        snap["stop"] = {"minutes": mins, "minutes_left": left_min,
+                        "walls": int(stop.get("walls") or 0), "walls_left": self.walls_left()}
+        return snap
 
     def settings(self) -> dict:
         """Snapshot of the config so the dashboard can change it mid-run."""
@@ -442,11 +479,13 @@ class Bot:
         left = self.walls_left()
         if left is not None:  # don't go past the limit inside one pass either
             s["walls"]["max_per_cycle"] = min(int(s["walls"].get("max_per_cycle", 5)), left)
+        self.tracker.phase("walls")
         self.emit("status", "Checking walls")
         w = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
                          wait=self.wait, next_resource=self._wall_next)
         n = w.run(on_upgrade=self.tracker.record_wall, stop=self.stop)
         self._wall_next = w.next_resource
+        self.tracker.record_walls_seen(getattr(w, "walls_count", None), getattr(w, "row_price", None))
         if n:
             self.emit("log", f"Upgraded {n} wall(s)")
         self._no_wall_rows = self._no_wall_rows + 1 if w.no_wall_row else 0
@@ -498,6 +537,8 @@ class Bot:
     def find_target(self, army: config.Army):
         """Open matchmaking and press Next until a base passes `evaluate`."""
         s = self.settings()["scouting"]
+        self.tracker.phase("searching")
+        started = time.monotonic()
         self.emit("status", "Searching for a base")
         img = None
         for _ in range(3):  # back on the village after Find a Match: start over
@@ -514,11 +555,11 @@ class Bot:
             base = read_base(img, self.c, self.t, self.cfg["connection"].get("tesseract_cmd"))
             v = evaluate(base, s)
             label = f"{base.gold:,}g {base.elixir:,}e {base.dark:,}d"
-            if v.attack:
-                self.emit("log", f"Attack: {label}")
-                return base
-            if skip == int(s.get("max_skips", 60)):
-                self.emit("log", f"Max skips reached, attacking: {label}")
+            if v.attack or skip == int(s.get("max_skips", 60)):
+                self.emit("log", f"Attack: {label}" if v.attack
+                          else f"Max skips reached, attacking: {label}")
+                self.tracker.record_search(skip, time.monotonic() - started)
+                self._skips = skip
                 return base
             self.emit("status", f"Skipped {skip + 1}: {v.reason}")
             self.tap_tpl("btn_next", "next_base", img, wait=1.0)
@@ -554,6 +595,8 @@ class Bot:
 
     def fight(self, army: config.Army, base) -> None:
         b = self.settings()["battle"]
+        self.tracker.phase("attacking")
+        started = time.monotonic()
         n = self._attacks.get(army.name, 0)
         self._attacks[army.name] = n + 1
         side = attack.side_for(army, n)
@@ -573,8 +616,13 @@ class Bot:
         img = self.wait_for("results", timeout=b.get("max_seconds", 150))
         if img is None:
             raise RuntimeError("Results screen never appeared")
+        seconds = time.monotonic() - started
         won, img = self.read_results(img)
-        self.tracker.record_attack(won)
+        self.tracker.record_attack(
+            won, available=Loot(base.gold, base.elixir, base.dark),
+            side=side.replace("_", " ") if army.strategy == "one_side" else "all sides",
+            star=True if reason == "first star earned" else None, seconds=seconds,
+            skips=getattr(self, "_skips", None))
         self.emit("log", f"Won {won.gold:,}g {won.elixir:,}e {won.dark:,}d")
         if img is not None:  # else the game already left the results; go_home sorts it out
             self.tap_tpl("btn_return_home", "return_home", img, wait=2)
@@ -656,6 +704,7 @@ class Bot:
                                "window (put the cocbot dashboard beside it) and press Start.")
 
     def cycle(self) -> None:
+        self.tracker.phase("other")
         self.check_stop_after()
         self.check_uncovered()
         self.go_home()

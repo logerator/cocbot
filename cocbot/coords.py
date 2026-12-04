@@ -74,6 +74,8 @@ REGIONS = {
     # MEASURED: a builder-list row's price, relative to the centre of the word "Wall"
     # found by builder_wall_entry.png (x/y are offsets, not screen positions)
     "wall_row_price": (170, 8, 135, 28),
+    # MEASURED on logan's "Wall x 281" row: the count after "x", same relative offsets
+    "wall_row_count": (32, -14, 90, 30),
 }
 
 # Deployment lines just inside the grass diamond at default zoom, kept clear of the loot
