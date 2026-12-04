@@ -324,10 +324,11 @@ Each builder base attack:
    colour** in the troop bar, so the army is whatever you set in the game: no army preset
    needed. All cards go on one random side, each a random `spacing` apart. The camera sits
    differently on each map, so the edge of the deployable ground moves around the screen:
-   the first troop starts near the screen's edge and walks in 35 px at a time until the
-   troop bar shows it landed, and the others go at that distance (starting 50 px further
-   out, and going again a bit further in if they don't land). The hero goes last, onto a
-   spot a troop landed on. Cards set to **Red line** go just outside the red no-deploy line
+   the hero (your tank) goes first, starting near the screen's edge and walking in 35 px at
+   a time until it lands (the "Battle starts in" countdown goes away), and the troops go at
+   that distance (starting 50 px further out, and going again a bit further in if they
+   don't land). With no countdown to go by, the first troop finds the edge instead and the
+   hero goes last onto a spot a troop landed on. Cards set to **Red line** go just outside the red no-deploy line
    instead. If the "Battle starts in" countdown is still up after all that (nothing landed),
    it tries another side, and if they still don't land it saves the screen to
    `screenshots/bb_drop_missed.png`. Each card's ability fires

@@ -193,6 +193,7 @@ class SimDevice:
         self.bb_cards: dict[int, bool] = {}  # troop bar card -> still droppable
         self.bb_dropped = 0          # cards dropped in this stage
         self.bb_drops: list[tuple[int, int]] = []  # every builder base drop spot (tests)
+        self.bb_drop_cards: list[int] = []           # the card of each of those drops
 
     # -- device interface ---------------------------------------------------------
     def connect(self) -> None:
@@ -335,6 +336,7 @@ class SimDevice:
                 self.bb_cards[self.selected] = False
                 self.bb_dropped += 1
                 self.bb_drops.append((x, y))
+                self.bb_drop_cards.append(self.selected)
                 self.battle_start = time.monotonic()  # the stage runs on after the last drop
                 if self.damage_t0 is None:
                     self.damage_t0 = self.battle_start
