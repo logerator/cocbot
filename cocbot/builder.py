@@ -36,7 +36,7 @@ DAMAGE_CHANGE = 25         # pixels of the "38%" that must differ to count as a 
 DAMAGE_MIN = 30            # fewer white pixels than this: the % isn't on screen
 DAMAGE_GRACE = 10          # extra seconds allowed before a stage's first damage
 CART_ZOOM_TICKS = 15
-RETRY_INWARD = (0.2, 0.4)   # how far toward the middle to retry drops that didn't land
+RETRY_MARGINS = (35, 60)    # px past the red line for retries of drops that didn't land
 BATTLE_ZOOM_TICKS = 15     # mouse wheel notches before each stage's drop: all the way out
 CART_SCROLL = ((800, 260), (800, 640))   # drag from open ground above the base, downward
 
@@ -103,6 +103,83 @@ def cart_bar_amount(img, coords) -> int | None:
     # No purple at all: an empty cart (never collected, its button is grey) or a window
     # that doesn't look like logan's; either way the bar can't vouch for anything.
     return round(CART_MAX * run / length) if run else None
+
+
+# Builder base battle screen areas no drop may land in (1600x900): the labels and timer at
+# the top, Boost Army / Boost Heroes, End Battle and the troop bar -- MEASURED.
+BB_NO_DROP = [(0, 0, 1600, 95), (180, 640, 450, 75), (15, 640, 170, 75), (0, 725, 1600, 175)]
+RED_MARGIN = 18      # px a drop goes past the red no-deploy line
+
+
+def red_line_mask(img, coords):
+    """The thin red no-deploy line drawn around the base before the first drop. MEASURED
+    on logan's stage 1 screen: a dim crimson, often dashed (BGR ~82,63,82 to 107,62,81: red
+    well above green) on blue-grey ground. Only long thin runs count, so a stray torch or
+    a gold building doesn't; no line = all False."""
+    import cv2
+    import numpy as np
+    px = img.astype(np.int16)
+    b, g, r = px[..., 0], px[..., 1], px[..., 2]
+    mask = ((r - g >= 16) & (r >= b - 35) & (r <= b + 30) & (r > 55)).astype(np.uint8)
+    for x, y, w, h in BB_NO_DROP:
+        x, y = coords.scale(x, y)
+        w, h = coords.scale(w, h)
+        mask[y:y + h, x:x + w] = 0
+    near = cv2.dilate(mask, np.ones((7, 7), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(near)
+    long_, _ = coords.scale(100, 0)
+    lines = [i for i in range(1, n)
+             if max(stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]) > long_
+             and stats[i, cv2.CC_STAT_AREA] < 0.2 * stats[i, cv2.CC_STAT_WIDTH]
+             * stats[i, cv2.CC_STAT_HEIGHT]]
+    return np.isin(labels, lines) & (mask > 0) if lines else np.zeros(mask.shape, bool)
+
+
+def safe_drop_spot(spot, coords) -> bool:
+    x, y = spot
+    w, h = coords.scale(1600, 900)
+    if not (10 <= x < w - 10 and 10 <= y < h - 10):
+        return False
+    for bx, by, bw, bh in BB_NO_DROP:
+        bx, by = coords.scale(bx, by)
+        bw, bh = coords.scale(bw, bh)
+        if bx <= x < bx + bw and by <= y < by + bh:
+            return False
+    return True
+
+
+def red_line_hull(mask):
+    """The red line's outline as a convex polygon (it is dashed, so its pixels alone leave
+    gaps a ray can slip through), or None when there's no line."""
+    import cv2
+    import numpy as np
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 50:
+        return None
+    return cv2.convexHull(np.column_stack([xs, ys]).astype(np.int32))
+
+
+def clear_of_red(spot, hull, margin: int):
+    """Move `spot` straight out from the middle of the red line until it is `margin` px
+    outside it. Unchanged when it already is."""
+    import cv2
+    import math
+    m = cv2.moments(hull)
+    cx, cy = m["m10"] / m["m00"], m["m01"] / m["m00"]
+    dx, dy = spot[0] - cx, spot[1] - cy
+    dist = math.hypot(dx, dy)
+    if dist < 1:
+        return spot
+    if cv2.pointPolygonTest(hull, (float(spot[0]), float(spot[1])), True) <= -margin:
+        return spot
+    ux, uy = dx / dist, dy / dist
+    t = dist
+    while t < dist + 2000:
+        t += 2
+        p = (cx + ux * t, cy + uy * t)
+        if cv2.pointPolygonTest(hull, p, True) <= -margin:
+            return round(p[0]), round(p[1])
+    return spot
 
 
 def available_cards(img, coords) -> list[int]:
@@ -231,12 +308,16 @@ class BuilderBase:
 
     def save_miss(self, img) -> str | None:
         """Keep the last screen the cart wasn't found on: screenshots/cart_not_found.png."""
+        return self.save_shot(img, "cart_not_found")
+
+    def save_shot(self, img, name: str) -> str | None:
+        """Keep the last such screen as screenshots/<name>.png, to send in."""
         try:
             import cv2
             from pathlib import Path
             out = Path(__file__).resolve().parent.parent / "screenshots"
             out.mkdir(exist_ok=True)
-            path = out / "cart_not_found.png"
+            path = out / f"{name}.png"
             cv2.imwrite(str(path), img)
             return str(path)
         except Exception:
@@ -307,16 +388,33 @@ class BuilderBase:
         not land on some maps), so whatever is still in colour goes again, further in."""
         b = self.bot
         dropped = list(cards)
-        for inward in RETRY_INWARD:
+        img = None
+        for attempt, margin in enumerate(RETRY_MARGINS):
             b.wait(0.6)
             img = b.d.screenshot()
             if not find_one(img, b.t.get("bb_stage2", warn=False), b.thr()) or b.stop.is_set():
-                break
+                return dropped
             again = available_cards(img, coords)
             if not again:
-                break
-            b.emit("log", f"No troop landed; dropping again {inward:.0%} further in")
-            dropped += [c for c in self.drop(again, side, coords, inward) if c not in dropped]
+                return dropped
+            others = [e for e in EDGES if e != side]
+            self.rng.shuffle(others)
+            side, spots = self.pick_side(img, coords, others + [side], len(again), margin)
+            if spots is None:      # no red line to go by: the plain line, a bit further in
+                b.emit("log", f"No troop landed; dropping again on the {side.replace('_', ' ')} "
+                              "side, further in")
+                got = self.drop(again, side, coords, inward=0.15 * (attempt + 1))
+            else:
+                b.emit("log", f"No troop landed; dropping again on the {side.replace('_', ' ')} "
+                              f"side, {margin}px past the red line")
+                got = self.drop(again, side, coords, spots=spots)
+            dropped += [c for c in got if c not in dropped]
+        b.wait(0.6)
+        img = b.d.screenshot()
+        if find_one(img, b.t.get("bb_stage2", warn=False), b.thr()):
+            path = self.save_shot(img, "bb_drop_missed")
+            b.emit("log", "Troops still didn't land" + (f"; screen saved to {path}" if path
+                                                       else ""))
         return dropped
 
     def deploy(self, img, coords) -> tuple[str, list[int]]:
@@ -324,18 +422,45 @@ class BuilderBase:
         hero at a random spot among them. Returns (edge, the cards dropped)."""
         b = self.bot
         cards = available_cards(img, coords)
-        side = self.rng.choice(EDGES)
+        sides = list(EDGES)
+        self.rng.shuffle(sides)
         if not cards:
             b.emit("log", "No troop cards left to drop")
-            return side, []
-        return side, self.drop(cards, side, coords)
+            return sides[0], []
+        side, spots = self.pick_side(img, coords, sides, len(cards), RED_MARGIN)
+        return side, self.drop(cards, side, coords, spots=spots)
 
-    def drop(self, cards: list[int], side: str, coords, inward: float = 0.0) -> list[int]:
-        """Drop these cards on one edge, a random spacing apart, in random order. `inward`
-        moves the edge that share of the way toward the middle of the map."""
+    def pick_side(self, img, coords, sides, n: int, margin: int):
+        """The first of `sides` whose drop spots, once moved past the red no-deploy line,
+        all stay clear of the buttons and bars (a base can sit so close to one map edge
+        that there's no room left there: on logan's stage 1 map the bottom-right line ran
+        inside the red line). Returns (side, spots); spots None = the plain line."""
+        hull = red_line_hull(red_line_mask(img, coords)) if img is not None else None
+        if hull is None:
+            return sides[0], None
+        gap = config.range_setting(self.bot.settings()["builder_base"], "spacing", (0.06, 0.14))
+        for side in sides:
+            a, z = coords.edge(side)
+            spots = attack.spaced_points(a, z, n, gap, self.rng) or [((a[0] + z[0]) // 2,
+                                                                     (a[1] + z[1]) // 2)]
+            moved = [clear_of_red(p, hull, margin) for p in spots]
+            if all(safe_drop_spot(p, coords) for p in moved):
+                return side, moved
+        return sides[0], None
+
+    def drop(self, cards: list[int], side: str, coords, inward: float = 0.0,
+             spots=None) -> list[int]:
+        """Drop these cards on one edge, a random spacing apart, in random order (or on the
+        given spots). `inward` moves the edge that share of the way toward the middle."""
         b = self.bot
         s = b.settings()
         bb, bs = s["builder_base"], s["battle"]
+        if spots:
+            spots = list(spots)
+            while len(spots) < len(cards):
+                spots.append(self.rng.choice(spots))
+            self.rng.shuffle(spots)
+            return self._tap_drops(cards, spots, coords, bs)
         a, z = coords.edge(side)
         if inward:
             ends = [p for e in EDGES for p in coords.edge(e)]
@@ -348,6 +473,10 @@ class BuilderBase:
         while len(spots) < len(cards):   # more cards than fit: double up at random spots
             spots.append(self.rng.choice(spots))
         self.rng.shuffle(spots)
+        return self._tap_drops(cards, spots, coords, bs)
+
+    def _tap_drops(self, cards, spots, coords, bs) -> list[int]:
+        b = self.bot
         interval = config.range_setting(bs, "tap_interval", attack.TAP_INTERVAL, top=5)
         dropped = []
         for card, spot in zip(cards, spots):

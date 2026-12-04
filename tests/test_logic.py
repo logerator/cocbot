@@ -1518,3 +1518,31 @@ def test_builder_drops_that_dont_land_go_again_further_in(templates):
     bot.cycle()
     assert len(dev.bb_drops) == 7 and dev.bb_battles == 1
     assert any("further in" in line[1] for line in bot.tracker.feed)
+
+
+def test_builder_drops_go_outside_the_red_line(templates):
+    """logan's stage 1 map: the measured bottom-right line runs inside the red no-deploy
+    line, so those spots must be pushed out past it; stage 2 shows no line."""
+    import cv2
+    import random
+    from types import SimpleNamespace
+    from cocbot.builder import (BuilderBase, EDGES, RED_MARGIN, red_line_hull,
+                                red_line_mask, safe_drop_spot)
+    c = Coords().builder()
+    img = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage1.jpg"))
+    hull = red_line_hull(red_line_mask(img, c))
+    assert hull is not None
+    bot = SimpleNamespace(settings=lambda: {"builder_base": {}, "battle": {}}, c=c)
+    bb = BuilderBase(bot, random.Random(1))
+    a, z = c.edge("bottom_right")
+    assert cv2.pointPolygonTest(hull, (float(a[0] + z[0]) / 2, float(a[1] + z[1]) / 2),
+                                True) > 0                  # the plain line: inside
+    for side in EDGES:
+        got, spots = bb.pick_side(img, c, [side], 8, RED_MARGIN)
+        assert got == side and len(spots) == 8
+        for p in spots:
+            assert safe_drop_spot(p, c)
+            assert cv2.pointPolygonTest(hull, (float(p[0]), float(p[1])), True) <= -RED_MARGIN
+    stage2 = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage2.jpg"))
+    assert not red_line_mask(stage2, c).any()
+    assert bb.pick_side(stage2, c, ["top_left"], 8, RED_MARGIN) == ("top_left", None)
