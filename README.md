@@ -333,12 +333,13 @@ Every `cart_every_minutes` (default 30) it also opens the **Elixir Cart** before
 attack and presses Collect when the button is green. The cart fills with defense
 rewards (elixir for your village, up to 1.6M; the lower other players score on your
 builder base, the more), so collecting it feeds the village walls. A grey Collect button
-means it's empty and nothing is tapped. The elixir collected is read off the window and shown on the dashboard. If the cart is off screen it's skipped until
-next time.
+means it's empty and nothing is tapped. The elixir collected is read off the window and shown on the dashboard. The cart is only in view zoomed all the way
+out and scrolled up, so when it isn't found the bot zooms out, drags the view up and
+looks again; still nothing, and it's skipped until next time.
 
 There is no scouting and no walls on the builder base. Builder base gold is counted
 apart from the village's: on the builder base the dashboard shows BB gold per hour,
-trophies and attacks per hour, and the per-hour rates only count time spent in that mode.
+Elixir Cart elixir per hour, and attacks per hour with the trophies, and the per-hour rates only count time spent in that mode.
 
 ```yaml
 builder_base:

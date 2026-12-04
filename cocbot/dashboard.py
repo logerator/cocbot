@@ -490,17 +490,14 @@ class Dashboard:
             self.rate_name[k].config(text=("BB " if bb else "") + f"{k.title()} / hr")
             self.rate[k].config(text=short(s["per_hour"][k]))
             self.won[k].config(text=f"won {short(s['won'][k])}")
-        if bb:  # gold only on the builder base: trophies and the attack rate instead
+        if bb:  # battles pay gold; elixir comes from the Elixir Cart; no dark elixir
             q, h = s["builder"], s["builder"]["hours"]
-            self.rate_name["elixir"].config(text="Trophies")
-            self.rate["elixir"].config(text=f"{q['trophies']:+d}")
-            self.won["elixir"].config(text="this session")
+            self.rate_name["elixir"].config(text="Cart elixir / hr")
+            self.won["elixir"].config(text=f"collected {short(q['cart_elixir'])}"
+                                      + (f" ({q['carts']}×)" if q.get("carts") else ""))
             self.rate_name["dark"].config(text="Attacks / hr")
             self.rate["dark"].config(text=f"{q['attacks'] / h:.0f}" if h > 0.01 else "-")
-            self.won["dark"].config(text=f"{q['attacks']} attacks"
-                                    + (f" · cart {short(q['cart_elixir'])} e"
-                                       if q.get("cart_elixir") else
-                                       f" · cart ×{q['carts']}" if q.get("carts") else ""))
+            self.won["dark"].config(text=f"{q['attacks']} attacks · {q['trophies']:+d} trophies")
         self.summary.config(text=f"{s['attacks']} attacks · {s['walls']['done']} walls · "
                                  f"running {dur(s['hours'] * 3600)}")
 
