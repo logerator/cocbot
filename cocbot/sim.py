@@ -58,6 +58,7 @@ BUTTONS = {
     "bb_close":          ("bb_match_close", (60, 60), (40, 40, 210), "X"),
     "bb_stage2":         ((800, 30), (220, 40), (40, 40, 40), "STARTS IN"),
     "bb_battle":         ((110, 25), (170, 36), (30, 60, 90), "DEFENDER"),
+    "bb_star":           ((1400, 714), (32, 32), (0, 160, 240), "*"),
     "bb_btn_surrender":  ("bb_end_battle", (150, 46), (50, 50, 200), "END BB"),
     "bb_btn_return_home": ("return_home", (200, 70), (60, 200, 90), "BB HOME"),
     "bb_elixir_cart":    ((950, 215), (70, 66), (40, 90, 140), "CART"),
@@ -179,6 +180,7 @@ class SimDevice:
         if self.on_builder:
             self.state = "bb_home"
         self.stage2 = False          # tests: wiping stage 1 opens stage 2
+        self.star_after: float | None = None  # tests: first star this many s after the drops
         self.cart = 400_000          # elixir in the Elixir Cart (0 = Collect is grey)
         self.cart_collected = 0      # elixir collected from it (tests)
         self.bb_battles = 0
@@ -220,6 +222,9 @@ class SimDevice:
             names = SCREEN_BUTTONS["bb_results"]
         if self.state in ("bb_battle", "bb_battle2"):
             names.append("bb_btn_surrender" if self.bb_dropped else "bb_stage2")
+            if self.star_after is not None and self.battle_start is not None \
+                    and time.monotonic() - self.battle_start >= self.star_after:
+                names.append("bb_star")
         return names
 
     def _hit(self, x: int, y: int) -> str | None:
@@ -459,7 +464,7 @@ def make_templates(folder: str | Path) -> Path:
     for name in BUTTONS:
         if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall",
                                 "shop_window", "upgrade_window", "bb_btn_", "bb_stage", "bb_battle",
-                                "bb_elixir_cart", "bb_cart_window",
+                                "bb_elixir_cart", "bb_cart_window", "bb_star",
                                 )):
             continue
         img = np.full((H, W, 3), MAP_BG, np.uint8)

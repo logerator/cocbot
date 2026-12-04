@@ -202,7 +202,8 @@ class Bot:
         s = self.settings()
         snap["mode"] = snap.get("mode", "home")   # the village the bot last found itself in
         snap["army"] = config.active_army(s).name
-        snap["village"] = {"per_hour": snap["per_hour"], "won": snap["won"]}
+        snap["village"] = {"per_hour": snap["per_hour"], "won": snap["won"],
+                           "attacks": snap["attacks"]}
         if snap["mode"] == "builder":
             # The rates on both dashboards follow the mode being farmed.
             snap["army"] = "Builder base"

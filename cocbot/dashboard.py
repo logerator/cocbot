@@ -1,7 +1,9 @@
-"""Tkinter dashboard: every stat at once (no tabs), a few settings, start/stop.
+"""Tkinter dashboard: a Home village tab and a Builder base tab, each with every one of its
+stats and settings at once, plus start/stop.
 
-Nothing here needs a click while the bot runs (moving the mouse stops it): the
-newest attacks and log lines are on top, so nothing needs scrolling either.
+Nothing here needs a click while the bot runs (moving the mouse stops it): the tab
+follows the village the bot is farming, and the newest attacks and log lines are on top,
+so nothing needs scrolling either.
 
 Threading model: Tk must only be touched from the main thread. The bot
 thread never calls Tk; it pushes events into a queue.Queue, and `_poll`
@@ -96,14 +98,13 @@ class Dashboard:
         return out
 
     def _build(self) -> None:
-        r = self.root
-        for c, w in enumerate((5, 4, 4)):
-            r.columnconfigure(c, weight=w, uniform="col")
-        r.rowconfigure(3, weight=1)
+        root = self.root
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(2, weight=1)
 
         # header: status, auto-stop countdown, phone address, Start/Stop
-        top = tk.Frame(r, bg=BG)
-        top.grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(10, 0))
+        top = tk.Frame(root, bg=BG)
+        top.grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 0))
         self.dot = tk.Canvas(top, width=14, height=14, bg=BG, highlightthickness=0)
         self.dot.pack(side="left", padx=(0, 8))
         self.status = self._label(top, "Stopped", 16, FG, bold=True)
@@ -117,9 +118,65 @@ class Dashboard:
         self.phone = self._label(top, self.phone_text, 10, MUTED)
         self.phone.pack(side="right", padx=16)
 
+        # tabs: one page per village, stacked in the same spot
+        bar = tk.Frame(root, bg=BG)
+        bar.grid(row=1, column=0, sticky="ew", padx=12, pady=(8, 0))
+        self.pages, self.tab_btns = {}, {}
+        for key, name in (("home", "Home village"), ("builder", "Builder base")):
+            self.tab_btns[key] = tk.Button(bar, text=name, relief="flat", padx=16, pady=4,
+                                           font=("Segoe UI", 10, "bold"), bd=0,
+                                           command=lambda k=key: self.show_tab(k))
+            self.tab_btns[key].pack(side="left", padx=(0, 4))
+            page = tk.Frame(root, bg=BG)
+            page.grid(row=2, column=0, sticky="nsew", padx=6)
+            for c, w in enumerate((5, 4, 4)):
+                page.columnconfigure(c, weight=w, uniform="col")
+            page.rowconfigure(2, weight=1)
+            self.pages[key] = page
+        self._build_home(self.pages["home"])
+        self._build_builder(self.pages["builder"])
+        self._tab, self._seen_mode = None, None
+        self.show_tab("home")
+
+    def show_tab(self, key: str) -> None:
+        self._tab = key
+        self.pages[key].tkraise()
+        for k, b in self.tab_btns.items():
+            on = k == key
+            b.config(bg=ACCENT if on else PANEL, fg="white" if on else MUTED,
+                     activebackground=ACCENT if on else PANEL, activeforeground="white",
+                     highlightthickness=0, relief="flat")
+
+    def _log_box(self, parent) -> tk.Text:
+        box = tk.Text(parent, bg=PANEL, fg=FG, relief="flat", wrap="word", height=12,
+                      font=("Segoe UI", 10), highlightthickness=0, cursor="arrow")
+        for lvl, c in LEVEL_COLOURS.items():
+            box.tag_configure(lvl, foreground=c)
+        box.tag_configure("time", foreground=MUTED)
+        box.pack(fill="both", expand=True)
+        box.config(state="disabled")
+        return box
+
+    def _history_table(self, parent, cols, widths, names) -> ttk.Treeview:
+        style = ttk.Style(self.root)
+        style.configure("Dark.Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
+                        rowheight=22, borderwidth=0, bordercolor=PANEL, lightcolor=PANEL,
+                        darkcolor=PANEL, font=("Segoe UI", 10))
+        style.configure("Dark.Treeview.Heading", background=BG, foreground=MUTED,
+                        relief="flat", font=("Segoe UI", 9, "bold"))
+        style.map("Dark.Treeview", background=[("selected", PANEL)])
+        t = ttk.Treeview(parent, columns=cols, show="headings", style="Dark.Treeview",
+                         selectmode="none")
+        for c, wdt, name in zip(cols, widths, names):
+            t.heading(c, text=name)
+            t.column(c, width=wdt, anchor="w" if c in ("time", "side") else "e", stretch=True)
+        t.pack(fill="both", expand=True)
+        return t
+
+    def _build_home(self, r) -> None:
         # per-hour rates and session totals
         rates = tk.Frame(r, bg=PANEL, padx=12, pady=10)
-        rates.grid(row=1, column=0, sticky="nsew", padx=6, pady=6)
+        rates.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
         self.rate, self.won, self.rate_name = {}, {}, {}
         for col, key in enumerate(("gold", "elixir", "dark")):
             cell = tk.Frame(rates, bg=PANEL)
@@ -133,7 +190,7 @@ class Dashboard:
         self.summary = self._label(rates, "", 10, MUTED)
         self.summary.grid(row=1, column=0, columnspan=3, sticky="w", padx=4, pady=(8, 0))
 
-        tm = self._panel(r, "Time & searching", row=1, column=1)
+        tm = self._panel(r, "Time & searching", row=0, column=1)
         self.tbar = tk.Canvas(tm, height=12, bg=BG, highlightthickness=0)
         self.tbar.pack(fill="x", pady=(0, 6))
         self.time_rows = self._rows(tm, list(PHASE_COLOURS))
@@ -143,54 +200,131 @@ class Dashboard:
         tk.Frame(tm, bg=BG, height=1).pack(fill="x", pady=4)
         self.search_rows = self._rows(tm, ["Bases skipped", "Avg search", "Avg skips"])
 
-        life = self._panel(r, "Lifetime (all runs)", row=1, column=2)
+        life = self._panel(r, "Lifetime (all runs)", row=0, column=2)
         self.life = self._rows(life, ["Since", "Attacks", "Walls", "Gold", "Elixir", "Dark",
                                       "Time"])
 
         # loot over time
-        armies = self._panel(r, "Armies", row=2, column=0, columnspan=2)
+        armies = self._panel(r, "Armies", row=1, column=0, columnspan=2)
         self._build_army_maker(armies)
 
         # settings
-        box = self._panel(r, "Settings", row=2, column=2)
+        box = self._panel(r, "Settings", row=1, column=2)
         self._build_settings(box)
 
         # bottom row: attack history, walls/search/time, log
-        hist = self._panel(r, "Attacks", row=3, column=0)
-        style = ttk.Style(self.root)
-        style.configure("Dark.Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
-                        rowheight=22, borderwidth=0, bordercolor=PANEL, lightcolor=PANEL,
-                        darkcolor=PANEL, font=("Segoe UI", 10))
-        style.configure("Dark.Treeview.Heading", background=BG, foreground=MUTED,
-                        relief="flat", font=("Segoe UI", 9, "bold"))
-        style.map("Dark.Treeview", background=[("selected", PANEL)])
-        cols = ("time", "side", "available", "gold", "elixir", "dark", "star", "took")
-        self.hist = ttk.Treeview(hist, columns=cols, show="headings", style="Dark.Treeview",
-                                 selectmode="none")
-        for c, wdt, name in zip(cols, (48, 86, 104, 60, 60, 50, 36, 56),
-                                ("Time", "Side", "Available g/e", "Gold", "Elixir", "Dark",
-                                 "Star", "Took")):
-            self.hist.heading(c, text=name)
-            self.hist.column(c, width=wdt, anchor="w" if c in ("time", "side") else "e",
-                             stretch=True)
-        for key in COLOURS:
-            self.hist.tag_configure(key, foreground=COLOURS[key])
-        self.hist.pack(fill="both", expand=True)
+        hist = self._panel(r, "Attacks", row=2, column=0)
+        self.hist = self._history_table(
+            hist, ("time", "side", "available", "gold", "elixir", "dark", "star", "took"),
+            (48, 86, 104, 60, 60, 50, 36, 56),
+            ("Time", "Side", "Available g/e", "Gold", "Elixir", "Dark", "Star", "Took"))
 
-        walls = self._panel(r, "Walls", row=3, column=1)
+        walls = self._panel(r, "Walls", row=2, column=1)
         self.walls_rows = self._rows(walls, ["Upgraded", "Paid gold / elixir", "Spent",
                                              "Walls left", "Next wall", "Done in"])
 
-        logp = self._panel(r, "Log", row=3, column=2)
-        self.log = tk.Text(logp, bg=PANEL, fg=FG, relief="flat", wrap="word", height=12,
-                           font=("Segoe UI", 10), highlightthickness=0, cursor="arrow")
-        for lvl, c in LEVEL_COLOURS.items():
-            self.log.tag_configure(lvl, foreground=c)
-        self.log.tag_configure("time", foreground=MUTED)
-        self.log.pack(fill="both", expand=True)
-        self.log.config(state="disabled")
-        self._logged = 0
+        logp = self._panel(r, "Log", row=2, column=2)
+        self.log = self._log_box(logp)
         self._show_strategy()
+
+    # -- builder base tab ---------------------------------------------------------------
+    def _build_builder(self, r) -> None:
+        rates = tk.Frame(r, bg=PANEL, padx=12, pady=10)
+        rates.grid(row=0, column=0, sticky="nsew", padx=6, pady=6)
+        self.bb_rate, self.bb_sub = {}, {}
+        for col, (key, name, colour) in enumerate((
+                ("gold", "Gold / hr", COLOURS["gold"]),
+                ("elixir", "Cart elixir / hr", COLOURS["elixir"]),
+                ("attacks", "Attacks / hr", COLOURS["dark"]))):
+            cell = tk.Frame(rates, bg=PANEL)
+            cell.grid(row=0, column=col, padx=(4, 28), sticky="w")
+            self._label(cell, name, 10, MUTED).pack(anchor="w")
+            self.bb_rate[key] = self._label(cell, "0", 26, colour, bold=True)
+            self.bb_rate[key].pack(anchor="w")
+            self.bb_sub[key] = self._label(cell, "", 10, MUTED)
+            self.bb_sub[key].pack(anchor="w")
+        self.bb_summary = self._label(rates, "", 10, MUTED)
+        self.bb_summary.grid(row=1, column=0, columnspan=3, sticky="w", padx=4, pady=(8, 0))
+
+        sess = self._panel(r, "This session", row=0, column=1)
+        self.bb_rows = self._rows(sess, ["Attacks", "Reached stage 2", "Trophies",
+                                         "Avg battle", "Cart collected", "Time here"])
+        life = self._panel(r, "Builder base lifetime", row=0, column=2)
+        self.bb_life = self._rows(life, ["Attacks", "Gold", "Trophies", "Cart elixir", "Time"])
+
+        ab = self._panel(r, "Troop abilities", row=1, column=0, columnspan=2)
+        self._build_abilities(ab)
+        box = self._panel(r, "Builder base settings", row=1, column=2)
+        self._build_bb_settings(box)
+
+        hist = self._panel(r, "Attacks", row=2, column=0)
+        self.bb_hist = self._history_table(
+            hist, ("time", "side", "gold", "trophies", "stage2", "took"),
+            (48, 110, 70, 70, 60, 56), ("Time", "Side", "Gold", "Trophies", "Stage 2", "Took"))
+        logp = self._panel(r, "Log", row=2, column=1, columnspan=2)
+        self.bb_log = self._log_box(logp)
+
+    def _build_abilities(self, box) -> None:
+        """When each troop bar card fires its ability (tapping the card again once it's
+        deployed). Saved to builder_base.abilities in config.yaml."""
+        self._label(box, "Card 0 is the hero (Battle Machine / Copter), then troop cards "
+                         "left to right. Stage 2's new cards carry on the numbering.", 9,
+                    MUTED).pack(anchor="w", pady=(0, 6))
+        grid = tk.Frame(box, bg=PANEL)
+        grid.pack(fill="x")
+        names = list(config.ABILITY_WHEN.values())
+        abilities = self.cfg["builder_base"].get("abilities") or {}
+        self.ab_vars = {}
+        for i in range(10):
+            when, secs = config.ability_for(abilities, i)
+            col = (i // 5) * 3
+            row = i % 5
+            self._label(grid, "Hero" if i == 0 else f"Card {i}", 10, MUTED).grid(
+                row=row, column=col, sticky="w", padx=(0 if col == 0 else 24, 8), pady=2)
+            wv = tk.StringVar(value=config.ABILITY_WHEN[when])
+            sv = tk.StringVar(value=f"{secs:g}" if secs else "")
+            cb = ttk.Combobox(grid, textvariable=wv, values=names, state="readonly", width=13)
+            cb.grid(row=row, column=col + 1, sticky="w", pady=2)
+            cb.bind("<<ComboboxSelected>>", lambda e: self.apply())
+            e = self._entry(grid, sv, 5)
+            e.grid(row=row, column=col + 2, sticky="w", padx=(6, 0), pady=2)
+            e.bind("<FocusOut>", lambda ev: self.apply())
+            e.bind("<Return>", lambda ev: self.apply())
+            self.ab_vars[i] = (wv, sv)
+        self._label(box, "The seconds box is for \"After N s\" and \"Every N s\". \"At first "
+                         "star\" fires when the first star lights up.", 9, MUTED).pack(anchor="w",
+                                                                                pady=(6, 0))
+
+    def _build_bb_settings(self, box) -> None:
+        bb = self.cfg["builder_base"]
+        grid = tk.Frame(box, bg=PANEL)
+        grid.pack(fill="x")
+        spacing = config.range_setting(bb, "spacing", (0.06, 0.14))
+        self.bb_vars = {
+            "cart_every_minutes": tk.StringVar(value=str(bb.get("cart_every_minutes", 30))),
+            "wait_after_deploy": tk.StringVar(value=str(bb.get("wait_after_deploy", 200))),
+            "spacing_lo": tk.StringVar(value=f"{spacing[0] * 100:g}"),
+            "spacing_hi": tk.StringVar(value=f"{spacing[1] * 100:g}"),
+        }
+        rows = [("Check Elixir Cart every (min, 0 = never)", "cart_every_minutes"),
+                ("End battle after (s)", "wait_after_deploy"),
+                ("Drop spacing from (% of edge)", "spacing_lo"),
+                ("Drop spacing to (% of edge)", "spacing_hi")]
+        for i, (label, key) in enumerate(rows):
+            self._label(grid, label, 10, MUTED).grid(row=i, column=0, sticky="w", pady=3)
+            e = self._entry(grid, self.bb_vars[key], 8)
+            e.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=3)
+            e.bind("<FocusOut>", lambda ev: self.apply())
+            e.bind("<Return>", lambda ev: self.apply())
+        # the same box as on the Home village tab: one limit for whichever village runs
+        self._label(grid, "Stop after min (0 = never)", 10, MUTED).grid(row=len(rows), column=0,
+                                                                        sticky="w", pady=3)
+        e = self._entry(grid, self.vars[("stop_after", "minutes")], 8)
+        e.grid(row=len(rows), column=1, sticky="w", padx=(10, 0), pady=3)
+        e.bind("<FocusOut>", lambda ev: self.apply())
+        e.bind("<Return>", lambda ev: self.apply())
+        self._label(box, "The bot farms whichever village the game shows when you press "
+                         "Start.", 9, MUTED).pack(anchor="w", pady=(8, 0))
 
     # -- army maker -----------------------------------------------------------------
     def _entry(self, parent, var, width):
@@ -420,11 +554,44 @@ class Dashboard:
                     self.cfg[section][key] = int(v.get().replace(",", "").replace(" ", ""))
                 except ValueError:
                     v.set(str(self.cfg[section].get(key, 0)))
+            self._apply_builder()
             self.cfg["walls"]["enabled"] = self.walls_on.get()
             self.cfg["battle"]["end_on_star"] = self.star_on.get()
             if not self.cfg.get("_no_save"):
                 config.save(self.cfg)
         self._show_strategy()
+
+    def _apply_builder(self) -> None:
+        """Builder base tab values into cfg["builder_base"] (call under the cfg lock)."""
+        bb = self.cfg.setdefault("builder_base", {})
+        v = self.bb_vars
+        for key in ("cart_every_minutes", "wait_after_deploy"):
+            try:
+                bb[key] = max(0, int(v[key].get().strip() or 0))
+            except ValueError:
+                v[key].set(str(bb.get(key, 0)))
+        try:
+            lo, hi = sorted(float(v[k].get()) / 100 for k in ("spacing_lo", "spacing_hi"))
+            if not 0 <= lo <= hi <= 1:
+                raise ValueError
+            bb["spacing"] = [round(lo, 4), round(hi, 4)]
+        except ValueError:
+            lo, hi = config.range_setting(bb, "spacing", (0.06, 0.14))
+            v["spacing_lo"].set(f"{lo * 100:g}")
+            v["spacing_hi"].set(f"{hi * 100:g}")
+        by_name = {n: k for k, n in config.ABILITY_WHEN.items()}
+        abilities = {}
+        for card, (wv, sv) in self.ab_vars.items():
+            when = by_name.get(wv.get(), "never")
+            try:
+                secs = max(0.0, float(sv.get().strip() or 0))
+            except ValueError:
+                secs = 0.0
+                sv.set("")
+            if when != "never":
+                abilities[card] = {"when": when, "seconds": secs} if when in ("after", "every") \
+                    else {"when": when}
+        bb["abilities"] = abilities
 
     def toggle(self) -> None:
         if self.bot.running:
@@ -485,20 +652,19 @@ class Dashboard:
             bits.append(f"{stop['walls_left']} walls to the limit")
         self.sub.config(text="   ·   ".join(bits))
 
-        bb = s.get("mode") == "builder"   # per_hour/won are the builder base's then
+        # The tab follows the village the bot finds itself in (only when that changes, so
+        # a tab picked by hand stays put otherwise).
+        if running and s.get("mode") != self._seen_mode:
+            self._seen_mode = s.get("mode")
+            self.show_tab(self._seen_mode or "home")
+        self._refresh_builder(s)
+
+        v = s.get("village", s)   # per_hour/won are the builder base's while farming it
         for k in ("gold", "elixir", "dark"):
-            self.rate_name[k].config(text=("BB " if bb else "") + f"{k.title()} / hr")
-            self.rate[k].config(text=short(s["per_hour"][k]))
-            self.won[k].config(text=f"won {short(s['won'][k])}")
-        if bb:  # battles pay gold; elixir comes from the Elixir Cart; no dark elixir
-            q, h = s["builder"], s["builder"]["hours"]
-            self.rate_name["elixir"].config(text="Cart elixir / hr")
-            self.won["elixir"].config(text=f"collected {short(q['cart_elixir'])}"
-                                      + (f" ({q['carts']}×)" if q.get("carts") else ""))
-            self.rate_name["dark"].config(text="Attacks / hr")
-            self.rate["dark"].config(text=f"{q['attacks'] / h:.0f}" if h > 0.01 else "-")
-            self.won["dark"].config(text=f"{q['attacks']} attacks · {q['trophies']:+d} trophies")
-        self.summary.config(text=f"{s['attacks']} attacks · {s['walls']['done']} walls · "
+            self.rate[k].config(text=short(v["per_hour"][k]))
+            self.won[k].config(text=f"won {short(v['won'][k])}")
+        self.summary.config(text=f"{v.get('attacks', s['attacks'])} attacks · "
+                                 f"{s['walls']['done']} walls · "
                                  f"running {dur(s['hours'] * 3600)}")
 
         L = s["lifetime"]
@@ -511,7 +677,7 @@ class Dashboard:
             self.life[k].config(fg=COLOURS[k.lower()])
 
 
-        rows = s["history"][-30:][::-1]
+        rows = [a for a in s["history"] if a.get("base", "home") == "home"][-30:][::-1]
         key = [(a["time"], a["won"]["gold"], a["won"]["elixir"]) for a in rows]
         if key != getattr(self, "_hist_key", None):
             self._hist_key = key
@@ -551,12 +717,52 @@ class Dashboard:
         log = s["log"]
         if log != getattr(self, "_shown", None):
             self._shown = log
-            self.log.config(state="normal")
-            self.log.delete("1.0", "end")
-            for when, text, lvl in reversed(log):   # newest on top, so nothing needs scrolling
-                self.log.insert("end", when + "  ", "time")
-                self.log.insert("end", text + "\n", lvl)
-            self.log.config(state="disabled")
+            for box in (self.log, self.bb_log):
+                box.config(state="normal")
+                box.delete("1.0", "end")
+                for when, text, lvl in reversed(log):   # newest on top: nothing to scroll
+                    box.insert("end", when + "  ", "time")
+                    box.insert("end", text + "\n", lvl)
+                box.config(state="disabled")
+
+    def _refresh_builder(self, s: dict) -> None:
+        q, h = s["builder"], s["builder"]["hours"]
+        self.bb_rate["gold"].config(text=short(q["per_hour"]["gold"]))
+        self.bb_sub["gold"].config(text=f"won {short(q['won']['gold'])}")
+        self.bb_rate["elixir"].config(text=short(q["per_hour"]["elixir"]))
+        self.bb_sub["elixir"].config(text=f"collected {short(q['cart_elixir'])}")
+        self.bb_rate["attacks"].config(text=f"{q['attacks'] / h:.0f}" if h > 0.01 else "-")
+        self.bb_sub["attacks"].config(text=f"{q['attacks']} attacks")
+        self.bb_summary.config(text=f"{q['trophies']:+d} trophies · on the builder base for "
+                                    f"{dur(h * 3600)}")
+        rows = [a for a in s["history"] if a.get("base") == "builder"]
+        took = [a["seconds"] for a in rows if a.get("seconds")]
+        for k, val in (("Attacks", str(q["attacks"])),
+                       ("Reached stage 2", str(sum(1 for a in rows if a.get("stage2")))),
+                       ("Trophies", f"{q['trophies']:+d}"),
+                       ("Avg battle", dur(sum(took) / len(took)) if took else "-"),
+                       ("Cart collected", f"{short(q['cart_elixir'])} ({q.get('carts', 0)}×)"),
+                       ("Time here", dur(h * 3600))):
+            self.bb_rows[k].config(text=val)
+        L = s["lifetime"]
+        for k, val in (("Attacks", f"{L.get('bb_attacks', 0):,}"),
+                       ("Gold", short(L.get("bb_gold", 0))),
+                       ("Trophies", f"{L.get('bb_trophies', 0):+,}"),
+                       ("Cart elixir", short(L.get("cart_elixir", 0))),
+                       ("Time", dur(L.get("bb_hours", 0) * 3600))):
+            self.bb_life[k].config(text=val)
+        self.bb_life["Gold"].config(fg=COLOURS["gold"])
+        self.bb_life["Cart elixir"].config(fg=COLOURS["elixir"])
+        rows = rows[-30:][::-1]
+        key = [(a["time"], a["won"]["gold"], a.get("trophies")) for a in rows]
+        if key != getattr(self, "_bb_hist_key", None):
+            self._bb_hist_key = key
+            self.bb_hist.delete(*self.bb_hist.get_children())
+            for a in rows:
+                self.bb_hist.insert("", "end", values=(
+                    a["time"], a["side"], short(a["won"]["gold"]),
+                    f"{a.get('trophies') or 0:+d}", "yes" if a.get("stage2") else "-",
+                    dur(a["seconds"])))
 
     def run(self) -> None:
         self.root.mainloop()

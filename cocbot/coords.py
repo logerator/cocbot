@@ -88,6 +88,8 @@ REGIONS = {
     "bb_result_trophies": (880, 597, 160, 42),
     # Elixir Cart window: "511000 / 1600000" under Defense Rewards -- MEASURED
     "bb_cart_amount":     (640, 742, 260, 38),
+    # Builder base battle "Overall Damage" panel, bottom right (its stars) -- MEASURED
+    "bb_damage":          (1340, 650, 260, 110),
 }
 
 # Deployment lines just inside the grass diamond at default zoom, kept clear of the loot
