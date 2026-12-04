@@ -292,11 +292,47 @@ game reopens the list wherever it was left, and when neither resource covers a w
 moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel
 stays open then) gets a second look in a freshly opened panel before it counts.
 
+## Builder base mode
+
+Pick **Mode: Builder base** in the dashboard's Settings (or `mode: builder` in
+config.yaml). A running bot switches at its next cycle: it takes the boat to the
+builder base, and back again when you switch to Home village.
+
+Each builder base attack:
+
+1. **Battle** (crossed axes) -> **Find Now!** in the Start Attack window.
+2. Drops **every troop card in colour** in the troop bar, so the army is whatever you
+   set in the game: no army preset needed. All cards go on one random edge, each a random
+   `spacing` apart, with the hero at a random spot among them. The hero's card is tapped
+   again every few seconds for its ability.
+3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
+   are left (the hero and the new cards; used ones are grey).
+4. Waits for the results (the game ends the battle once every troop is down), reads
+   the **gold and trophies**, and presses Return Home.
+
+There is no scouting and no walls on the builder base. Builder base gold is counted
+apart from the village's: the dashboard shows BB gold per hour, trophies and attacks
+per hour in builder mode, and the per-hour rates only count time spent in that mode.
+
+```yaml
+mode: home                 # home | builder
+builder_base:
+  spacing: [0.06, 0.14]    # gap between drop spots, as a share of the edge (random)
+  wait_after_deploy: 200   # end the battle after this long at the latest
+  max_seconds: 240         # wait this long at most for the results screen
+```
+
+The builder base templates (`bb_*.png`, `boat_to_*.png`) ship in `templates/`, cut
+from screenshots at 1600x900. The boats are only tapped where their picture is found;
+if the camera was moved so the boat is off screen, the bot zooms out once and looks
+again, then stops with a screenshot if it still can't see it.
+
 ## Files
 
 ```
 main.py              entry point and CLI flags
 config.yaml          settings and army presets
+cocbot/builder.py    builder base mode: boat, Find Now, drop every card, stage 2, results
 cocbot/window.py     Google Play Games window capture and mouse input
 cocbot/winmath.py    window coordinate maths
 cocbot/sim.py        simulator and its templates

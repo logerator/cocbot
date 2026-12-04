@@ -15,7 +15,16 @@ VALID_ROLES = {"tank", "siege", "support", "main", "hero", "spell", "cleanup"}
 # scouting were removed). Dropped on load so the next save leaves them out too.
 OLD_SCOUTING_KEYS = ("min_full_collectors", "min_loot_to_cost", "dark_weight")
 OLD_ARMY_KEYS = ("cost_elixir", "cost_dark")
-
+# What the bot farms: the home village or the builder base.
+MODES = {"home": "Home village", "builder": "Builder base"}
+BUILDER_DEFAULTS = {
+    # The builder base army is whatever is set in the game: every card in the troop bar is
+    # dropped, on a random edge, a random spacing apart (share of the edge's length).
+    "spacing": [0.06, 0.14],
+    "wait_after_deploy": 200,  # end the battle after this long at the latest (it ends by
+                               # itself once every troop is down)
+    "max_seconds": 240,        # wait this long at most for the results screen
+}
 
 @dataclass
 class TroopDrop:
@@ -109,6 +118,12 @@ def load(path: Path = CONFIG_PATH) -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coords", {})
     cfg.setdefault("stop_after", {"walls": 0, "minutes": 0})  # 0 = keep going
+    cfg.setdefault("mode", "home")
+    if cfg["mode"] not in MODES:
+        raise ValueError(f"mode must be one of {list(MODES)}, not '{cfg['mode']}'")
+    bb = cfg.setdefault("builder_base", {})
+    for k, v in BUILDER_DEFAULTS.items():
+        bb.setdefault(k, v)
     _drop_old_keys(cfg)
     cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
     if not cfg["_armies"]:

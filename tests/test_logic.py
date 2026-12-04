@@ -1004,3 +1004,119 @@ def test_army_maker_saves_edits_and_keeps_hidden_settings():
     assert cfg["active_army"] == "Edge" and len(cfg["_armies"]) == 1
     with pytest.raises(ValueError):
         c.delete_army(cfg, "Edge")
+
+
+# -- builder base mode ------------------------------------------------------------------
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def _bb_bot(templates, dev=None, **bb):
+    bot = _bot(templates, dev or sim.SimDevice(seed=3, battle_seconds=0))
+    bot.cfg["mode"] = "builder"
+    bot.cfg["builder_base"].update(bb)
+    return bot
+
+
+def _on_screen(part, y):
+    import numpy as np
+    img = np.zeros((900, 1600, 3), np.uint8)
+    img[y:y + part.shape[0], :part.shape[1]] = part
+    return img
+
+
+@pytest.mark.parametrize("stage,cards", [("stage1", [0, 1, 2, 3, 4, 5, 6]),
+                                         ("stage2", [0, 7, 8])])
+def test_builder_troop_cards_in_colour_are_found(stage, cards):
+    import cv2
+    from cocbot.builder import available_cards
+    bar = cv2.imread(str(FIXTURES / f"bb_troop_bar_{stage}.png"))   # logan's screens, y 760+
+    assert available_cards(_on_screen(bar, 760), Coords().builder()) == cards
+
+
+def test_builder_results_read_gold_and_trophies():
+    import cv2
+    import numpy as np
+    from types import SimpleNamespace
+    from cocbot.builder import BuilderBase
+    part = cv2.imread(str(FIXTURES / "bb_rewards_0g_1t.png"))      # cut at (850, 520)
+    img = np.zeros((900, 1600, 3), np.uint8)
+    img[520:520 + part.shape[0], 850:850 + part.shape[1]] = part
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
+    assert bb.results_loot(img) == Loot(0, 0, 0) and bb._trophies == 1
+
+
+def test_shipped_builder_templates_are_all_there():
+    from cocbot.builder import REQUIRED
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    assert all(real.has(t) for t in REQUIRED + ["boat_to_home", "bb_stage2", "bb_btn_surrender"])
+
+
+def test_builder_mode_boats_over_attacks_both_stages_and_boats_back(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=0.3)  # each stage runs 0.3 s after its last drop
+    dev.stage2 = True
+    bot = _bb_bot(templates, dev, wait_after_deploy=30)
+    bot.tracker.start()
+    bot.cycle()
+    assert dev.bb_battles == 1 and dev.state == "bb_home"
+    assert len(dev.bb_drops) == 7 + 3            # hero + 6 groups, then hero + 2 in stage 2
+    assert bot.tracker.bb_attacks == 1 and bot.tracker.bb_won.gold > 0
+    assert bot.tracker.bb_trophies > 0 and bot.tracker.attacks == 0   # village stats untouched
+    assert bot.tracker.history[-1]["base"] == "builder" and bot.tracker.history[-1]["stage2"]
+    snap = bot.snapshot()
+    assert snap["mode"] == "builder" and snap["won"]["gold"] == bot.tracker.bb_won.gold
+    bot.cfg["mode"] = "home"
+    bot.go_home()
+    assert dev.state == "home"
+
+
+def test_builder_drops_stay_on_the_grass_away_from_buttons(templates):
+    from cocbot.coords import BB_EDGES
+    dev = sim.SimDevice(seed=5, battle_seconds=0.3)
+    bot = _bb_bot(templates, dev)
+    for _ in range(4):
+        bot.cycle()
+    assert dev.bb_battles == 4
+    for x, y in dev.bb_drops:
+        assert not (180 <= x <= 630 and 640 <= y <= 710)     # Boost Army / Boost Heroes
+        assert not (15 <= x <= 180 and 640 <= y <= 710)      # End Battle
+        assert y < 700 and not (x > 1300 and y < 240)         # troop bar, resource bars
+    lines = [e for e in BB_EDGES.values()]
+    near = lambda p, a, b: abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) \
+        / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 < 3  # noqa: E731
+    assert all(any(near(p, *l) for l in lines) for p in dev.bb_drops)
+
+
+def test_builder_mode_stops_when_the_boat_is_not_found(templates, monkeypatch):
+    dev = sim.SimDevice(seed=3)
+    bot = _bb_bot(templates, dev)
+    monkeypatch.setattr(bot, "find_boat", lambda boat, img: None)
+    taps = dev.taps
+    with pytest.raises(RuntimeError, match="boat"):
+        bot.cycle()
+    assert dev.taps == taps and dev.state == "home"
+
+
+def test_builder_mode_refuses_to_start_without_its_templates(tmp_path):
+    import queue
+    import threading
+    from cocbot.bot import Bot
+    cfg = load()
+    cfg["mode"] = "builder"
+    bot = Bot(sim.SimDevice(seed=1), cfg, vision.Templates(tmp_path), LootTracker(),
+              queue.Queue(), threading.Lock())
+    assert "boat_to_builder" in bot.missing_templates()
+
+
+def test_builder_time_does_not_drag_the_village_rate_down():
+    now = [0.0]
+    t = LootTracker(clock=lambda: now[0])
+    t.start()
+    t.record_attack(Loot(100_000, 0, 0))
+    now[0] = 1800
+    t.set_mode("builder")
+    t.record_builder_attack(Loot(50_000, 0, 0), trophies=10)
+    now[0] = 3600
+    assert t.per_hour().gold == 200_000          # village: 100k in half an hour
+    assert t.builder_per_hour().gold == 100_000  # builder base: 50k in half an hour
+    assert t.lifetime()["bb_trophies"] == 10

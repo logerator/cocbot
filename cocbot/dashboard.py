@@ -118,11 +118,12 @@ class Dashboard:
         # per-hour rates and session totals
         rates = tk.Frame(r, bg=PANEL, padx=12, pady=10)
         rates.grid(row=1, column=0, sticky="nsew", padx=6, pady=6)
-        self.rate, self.won = {}, {}
+        self.rate, self.won, self.rate_name = {}, {}, {}
         for col, key in enumerate(("gold", "elixir", "dark")):
             cell = tk.Frame(rates, bg=PANEL)
             cell.grid(row=0, column=col, padx=(4, 28), sticky="w")
-            self._label(cell, f"{key.title()} / hr", 10, MUTED).pack(anchor="w")
+            self.rate_name[key] = self._label(cell, f"{key.title()} / hr", 10, MUTED)
+            self.rate_name[key].pack(anchor="w")
             self.rate[key] = self._label(cell, "0", 26, COLOURS[key], bold=True)
             self.rate[key].pack(anchor="w")
             self.won[key] = self._label(cell, "won 0", 10, MUTED)
@@ -366,6 +367,15 @@ class Dashboard:
 
     def _build_settings(self, box) -> None:
         s, w = self.cfg["scouting"], self.cfg["walls"]
+        # What to farm. A running bot switches at its next cycle (it takes the boat).
+        modes = tk.Frame(box, bg=PANEL)
+        modes.pack(fill="x", pady=(0, 6))
+        self._label(modes, "Mode", 10, MUTED).pack(side="left")
+        self.mode = tk.StringVar(value=config.MODES.get(self.cfg.get("mode", "home")))
+        mcb = ttk.Combobox(modes, textvariable=self.mode, values=list(config.MODES.values()),
+                           state="readonly", width=13)
+        mcb.pack(side="left", padx=(6, 14))
+        mcb.bind("<<ComboboxSelected>>", lambda e: self.apply())
         grid = tk.Frame(box, bg=PANEL)
         grid.pack(fill="x")
         self._label(grid, "Army", 10, MUTED).grid(row=0, column=0, sticky="w", pady=(0, 4))
@@ -412,6 +422,8 @@ class Dashboard:
         """Copy widget values into the shared config and save it to disk."""
         with self.lock:
             self.cfg["active_army"] = self.army.get()
+            self.cfg["mode"] = next((k for k, v in config.MODES.items()
+                                     if v == self.mode.get()), "home")
             for (section, key), v in self.vars.items():
                 try:
                     self.cfg[section][key] = int(v.get().replace(",", "").replace(" ", ""))
@@ -478,9 +490,19 @@ class Dashboard:
             bits.append(f"{stop['walls_left']} walls to the limit")
         self.sub.config(text="   ·   ".join(bits))
 
+        bb = s.get("mode") == "builder"   # per_hour/won are the builder base's then
         for k in ("gold", "elixir", "dark"):
+            self.rate_name[k].config(text=("BB " if bb else "") + f"{k.title()} / hr")
             self.rate[k].config(text=short(s["per_hour"][k]))
             self.won[k].config(text=f"won {short(s['won'][k])}")
+        if bb:  # gold only on the builder base: trophies and the attack rate instead
+            q, h = s["builder"], s["builder"]["hours"]
+            self.rate_name["elixir"].config(text="Trophies")
+            self.rate["elixir"].config(text=f"{q['trophies']:+d}")
+            self.won["elixir"].config(text="this session")
+            self.rate_name["dark"].config(text="Attacks / hr")
+            self.rate["dark"].config(text=f"{q['attacks'] / h:.0f}" if h > 0.01 else "-")
+            self.won["dark"].config(text=f"{q['attacks']} attacks")
         self.summary.config(text=f"{s['attacks']} attacks · {s['walls']['done']} walls · "
                                  f"running {dur(s['hours'] * 3600)}")
 
