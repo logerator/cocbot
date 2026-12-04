@@ -253,7 +253,7 @@ class Dashboard:
         life = self._panel(r, "Builder base lifetime", row=0, column=2)
         self.bb_life = self._rows(life, ["Attacks", "Gold", "Trophies", "Cart elixir", "Time"])
 
-        ab = self._panel(r, "Troop abilities", row=1, column=0, columnspan=2)
+        ab = self._panel(r, "Troop abilities and drop spot", row=1, column=0, columnspan=2)
         self._build_abilities(ab)
         box = self._panel(r, "Builder base settings", row=1, column=2)
         self._build_bb_settings(box)
@@ -275,10 +275,13 @@ class Dashboard:
         grid.pack(fill="x")
         names = list(config.ABILITY_WHEN.values())
         abilities = self.cfg["builder_base"].get("abilities") or {}
+        placement = self.cfg["builder_base"].get("placement") or {}
+        places = list(config.PLACEMENT.values())
         self.ab_vars = {}
+        self.place_vars = {}
         for i in range(10):
             when, secs = config.ability_for(abilities, i)
-            col = (i // 5) * 3
+            col = (i // 5) * 4
             row = i % 5
             self._label(grid, "Hero" if i == 0 else f"Card {i}", 10, MUTED).grid(
                 row=row, column=col, sticky="w", padx=(0 if col == 0 else 24, 8), pady=2)
@@ -292,9 +295,17 @@ class Dashboard:
             e.bind("<FocusOut>", lambda ev: self.apply())
             e.bind("<Return>", lambda ev: self.apply())
             self.ab_vars[i] = (wv, sv)
+            pv = tk.StringVar(value=config.PLACEMENT[config.placement_for(placement, i)])
+            pc = ttk.Combobox(grid, textvariable=pv, values=places, state="readonly", width=9)
+            pc.grid(row=row, column=col + 3, sticky="w", padx=(6, 0), pady=2)
+            pc.bind("<<ComboboxSelected>>", lambda e: self.apply())
+            self.place_vars[i] = pv
         self._label(box, "The seconds box is for \"After N s\" and \"Every N s\". \"At first "
                          "star\" fires when the first star lights up.", 9, MUTED).pack(anchor="w",
                                                                                 pady=(6, 0))
+        self._label(box, "Last box: where the card drops. Map edge = the edge of the map; Red "
+                         "line = just outside the red line around the base.", 9,
+                    MUTED).pack(anchor="w")
 
     def _build_bb_settings(self, box) -> None:
         bb = self.cfg["builder_base"]
@@ -619,6 +630,9 @@ class Dashboard:
                 abilities[card] = {"when": when, "seconds": secs} if when in ("after", "every") \
                     else {"when": when}
         bb["abilities"] = abilities
+        by_place = {n: k for k, n in config.PLACEMENT.items()}
+        bb["placement"] = {card: by_place[pv.get()] for card, pv in self.place_vars.items()
+                           if by_place.get(pv.get(), "edge") != "edge"}
 
     def toggle(self) -> None:
         if self.bot.running:

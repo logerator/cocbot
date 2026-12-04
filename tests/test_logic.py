@@ -1546,3 +1546,30 @@ def test_builder_drops_go_outside_the_red_line(templates):
     stage2 = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage2.jpg"))
     assert not red_line_mask(stage2, c).any()
     assert bb.pick_side(stage2, c, ["top_left"], 8, RED_MARGIN) == ("top_left", None)
+
+
+def test_builder_cards_set_to_red_line_drop_just_outside_it(templates):
+    import cv2
+    import random
+    from types import SimpleNamespace
+    from cocbot import config
+    from cocbot.builder import BuilderBase, RED_MARGIN
+    c = Coords().builder()
+    img = cv2.imread(str(FIXTURES / "bb_zoomed_out_stage1.jpg"))
+    taps = []
+    s = {"builder_base": {"placement": {2: "red_line", "3": "red_line"}}, "battle": {}}
+    bot = SimpleNamespace(settings=lambda: s, c=c, stop=SimpleNamespace(is_set=lambda: False),
+                          d=SimpleNamespace(tap=lambda x, y, wait=0: taps.append((x, y))))
+    bb = BuilderBase(bot, random.Random(2))
+    side, spots = bb.pick_side(img, c, ["top_left"], 4, RED_MARGIN)
+    bb.drop([0, 1, 2, 3], side, c, spots=spots)
+    drops = dict(zip([0, 1, 2, 3], taps[1::2]))
+    for card, (x, y) in drops.items():
+        d = cv2.pointPolygonTest(bb._hull, (float(x), float(y)), True)
+        if card in (2, 3):
+            assert -RED_MARGIN - 4 <= d <= -RED_MARGIN        # hugging the red line
+        else:
+            assert d < -100                                    # out on the map edge
+    assert config.placement_for({}, 5) == "edge"
+    with pytest.raises(ValueError):
+        config.placement_for({1: "middle"}, 1)
