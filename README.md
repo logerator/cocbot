@@ -325,9 +325,14 @@ Each builder base attack:
    `spacing` apart, with the hero at a random spot among them. Each card's ability fires
    when you set it (see below).
 3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
-   are left (the hero and the new cards; used ones are grey).
-4. Waits for the results (the game ends the battle once every troop is down), reads
-   the **gold and trophies**, and presses Return Home.
+   are left (the hero and the new cards; used ones are grey). For 8 s after each stage's
+   drop it keeps dropping any card that comes up in colour late, and in stage 2 it then
+   taps every other card once more, grey ones too, in case it can go down again.
+4. Ends the battle once the **Overall Damage %** hasn't gone up for `stall_seconds`
+   (default 10; 10 s more before the stage's first damage, while troops walk in; never
+   while "Battle starts in" shows). Otherwise it waits for the results (the game ends
+   the battle once every troop is down).
+5. Reads the **gold and trophies** and presses Return Home.
 
 Every `cart_every_minutes` (default 30) it also opens the **Elixir Cart** before an
 attack and presses Collect when the button is green. The cart fills with defense
@@ -335,7 +340,8 @@ rewards (elixir for your village, up to 1.6M; the lower other players score on y
 builder base, the more), so collecting it feeds the village walls. A grey Collect button
 means it's empty and nothing is tapped. The elixir collected is read off the window and shown on the dashboard. The cart is only in view zoomed all the way
 out and scrolled up, so when it isn't found the bot zooms out, drags the view up and
-looks again; still nothing, and it's skipped until next time.
+looks again; still nothing, and it's skipped until next time. A miss logs how close the
+best match came and keeps that screen as `screenshots/cart_not_found.png`, to send in.
 
 There is no scouting and no walls on the builder base. Builder base gold is counted
 apart from the village's: on the builder base the dashboard shows BB gold per hour,
@@ -353,6 +359,7 @@ first gold star lights up in the Overall Damage panel, bottom right). By default
 builder_base:
   spacing: [0.06, 0.14]    # gap between drop spots, as a share of the edge (random)
   wait_after_deploy: 200   # end the battle after this long at the latest
+  stall_seconds: 10        # end it once the damage % hasn't gone up this long (0 = never)
   max_seconds: 240         # wait this long at most for the results screen
   cart_every_minutes: 30   # open the Elixir Cart this often (0 = never)
   abilities:               # card: when (never | deploy | after | every | star) [+ seconds]

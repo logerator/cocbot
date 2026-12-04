@@ -90,6 +90,8 @@ REGIONS = {
     "bb_cart_amount":     (640, 742, 260, 38),
     # Builder base battle "Overall Damage" panel, bottom right (its stars) -- MEASURED
     "bb_damage":          (1340, 650, 260, 110),
+    # just its "38%" (white digits, right aligned; room for "100%") -- MEASURED
+    "bb_damage_pct":      (1470, 695, 120, 36),
 }
 
 # Deployment lines just inside the grass diamond at default zoom, kept clear of the loot
