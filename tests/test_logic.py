@@ -1517,7 +1517,8 @@ def test_builder_drops_walk_in_from_the_screen_edge_until_they_land(templates):
     bot = _bb_bot(templates, dev, cart_every_minutes=0, wait_after_deploy=30)
     bot.cycle()
     assert len(dev.bb_drops) == 7 and dev.bb_battles == 1
-    assert any("Found the edge of the map" in line[1] for line in bot.tracker.feed)
+    assert any("Found the edge of the map with the hero" in line[1] for line in bot.tracker.feed)
+    assert dev.bb_drop_cards[0] == 0                     # the hero leads
     assert all(size(*p) > 0.6 for p in dev.bb_drops)    # at the map's edge, not in the middle
 
 

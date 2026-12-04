@@ -499,11 +499,12 @@ class BuilderBase:
     def drop(self, cards: list[int], side: str, coords, check: bool = True) -> list[int]:
         """Drop these cards on one side, a random spacing apart, in random order.
 
-        Map edge cards: the first troop starts near the screen's edge and walks in until it
-        lands (the troop bar shows it grey); the others then go at that same distance from
-        the middle, and any that don't land go again a little further in. Red line cards go
-        just outside the red line when it was on screen. The hero goes last, onto a spot a
-        troop landed on (its card stays in colour once it's down, so it can't be checked).
+        Map edge cards: the hero (logan's tank) starts near the screen's edge and walks in
+        until it lands, seen by the "Battle starts in" countdown going away; the troops then
+        go at that same distance from the middle, and any that don't land go again a little
+        further in. With no countdown to go by (or no hero), the first troop finds the edge
+        (the troop bar shows it grey) and the hero goes last onto a spot a troop landed on.
+        Red line cards go just outside the red line when it was on screen.
         `check` False (stage 2's taps on grey cards): one quick tap each, no checking."""
         b = self.bot
         bs = b.settings()["battle"]
@@ -523,12 +524,27 @@ class BuilderBase:
                 near_red.discard(c)
         troops = [c for c in cards if c]
         landed: dict[int, tuple] = {}
-        probe = next((c for c in troops if c not in near_red), None)
         f = None
-        if probe is not None:
-            f, at = self._walk_in(probe, spots[probe], coords, bs)
+        probe = None
+        hero_down = False
+        # The hero leads (it tanks for the troops): before a stage's first drop the
+        # "Battle starts in" countdown is up, and it goes away once the hero is down.
+        countdown = b.t.get("bb_stage2", warn=False)
+        if 0 in cards and 0 not in near_red and countdown is not None \
+                and find_one(b.d.screenshot(), countdown, b.thr()):
+            gone = lambda img: not find_one(img, countdown, b.thr())  # noqa: E731
+            f, at = self._walk_in(0, spots[0], coords, bs, gone, "hero")
+            hero_down = at is not None
             if at is not None:
-                landed[probe] = at
+                landed[0] = at
+        if f is None:
+            probe = next((c for c in troops if c not in near_red), None)
+            if probe is not None:
+                f, at = self._walk_in(probe, spots[probe], coords, bs,
+                                      lambda img: probe not in available_cards(img, coords),
+                                      "first troop")
+                if at is not None:
+                    landed[probe] = at
         rest = [c for c in troops if c not in landed]
         if f is not None:
             for c in rest:
@@ -541,7 +557,7 @@ class BuilderBase:
                         (round(cx + (p[0] - cx) * f), round(cy + (p[1] - cy) * f))
         if rest and (f is not None or probe is None):
             landed.update(self._land(rest, spots, coords, bs))
-        if 0 in cards and not b.stop.is_set():
+        if 0 in cards and not hero_down and not b.stop.is_set():
             if 0 in near_red:
                 at = spots[0]
             elif landed:
@@ -553,10 +569,10 @@ class BuilderBase:
             self._tap_drops([0], [at], coords, bs)
         return list(cards)
 
-    def _walk_in(self, card: int, spot, coords, bs):
-        """Drop `card` at `spot`, then PROBE_STEP px further in each time until the troop
-        bar shows it landed. Returns (that spot's distance from the middle as a share of
-        `spot`'s, the spot) or (None, None) when it never landed."""
+    def _walk_in(self, card: int, spot, coords, bs, landed, who: str):
+        """Drop `card` at `spot`, then PROBE_STEP px further in each time until
+        `landed(screenshot)` says it's down. Returns (that spot's distance from the middle
+        as a share of `spot`'s, the spot) or (None, None) when it never landed."""
         b = self.bot
         cx, cy = coords.centre()
         dist = max(1.0, ((spot[0] - cx) ** 2 + (spot[1] - cy) ** 2) ** 0.5)
@@ -571,9 +587,10 @@ class BuilderBase:
                 continue
             self._tap_drops([card], [p], coords, bs)
             b.wait(LAND_WAIT)
-            if card not in available_cards(b.d.screenshot(), coords):
+            if landed(b.d.screenshot()):
                 if k:
-                    b.emit("log", f"Found the edge of the map {k * PROBE_STEP}px in")
+                    b.emit("log", f"Found the edge of the map with the {who}, "
+                                  f"{k * PROBE_STEP}px in")
                 return f, p
         return None, None
 
