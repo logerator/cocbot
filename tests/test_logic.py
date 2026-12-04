@@ -1164,3 +1164,33 @@ def test_builder_time_does_not_drag_the_village_rate_down():
     assert t.per_hour().gold == 200_000          # village: 100k in half an hour
     assert t.builder_per_hour().gold == 100_000  # builder base: 50k in half an hour
     assert t.lifetime()["bb_trophies"] == 10
+
+
+def test_elixir_cart_is_collected_every_so_often_and_left_alone_when_empty(templates):
+    dev = sim.SimDevice(seed=3, battle_seconds=0.3, start="builder")
+    bot = _bb_bot(templates, dev, cart_every_minutes=30)
+    bot.cycle()
+    assert dev.cart_collected == 400_000 and dev.cart == 0 and dev.state == "bb_home"
+    assert bot.tracker.cart_collected == 1 and dev.bb_battles == 1
+    dev.cart = 250_000
+    bot.cycle()                                 # within 30 minutes: not opened again
+    assert dev.cart == 250_000
+    bot._cart_checked -= 31 * 60
+    dev.cart = 0
+    taps = dev.taps
+    from cocbot.builder import BuilderBase
+    BuilderBase(bot).collect_cart()             # empty: opened, Collect left alone, closed
+    assert dev.state == "bb_home" and bot.tracker.cart_collected == 1 and dev.taps == taps + 2
+
+
+def test_elixir_cart_found_on_logans_screen_and_its_grey_collect_button():
+    import cv2
+    from cocbot.builder import collect_ready
+    from cocbot.vision import find_one, find_one_scaled
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    up = Path(__file__).resolve().parent / "fixtures"
+    win = cv2.imread(str(up / "bb_cart_window_empty.jpg"))
+    assert not collect_ready(win, Coords())
+    assert find_one(win, real.get("bb_cart_window"), 0.9)
+    home = cv2.imread(str(up / "bb_home_cart.png"))
+    assert find_one_scaled(home, real.get("bb_elixir_cart"), 0.8, scales=(1.0, 0.9, 0.8))

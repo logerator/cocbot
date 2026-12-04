@@ -39,6 +39,8 @@ POINTS = {
     "bb_find_now":          (1192, 592),  # MEASURED "Find Now!" in the Start Attack window
     "bb_match_close":       (1365, 165),  # MEASURED red X of the Start Attack window
     "bb_end_battle":        (96, 673),    # MEASURED "End Battle" (stage 2, after deploying)
+    "bb_cart_collect":      (1180, 762),  # MEASURED "Collect" in the Elixir Cart window
+    "bb_cart_close":        (1343, 90),   # MEASURED red X of the Elixir Cart window
 }
 
 # Quick-train saved army slots ("Train" buttons for Army 1/2/3) -- GUESS, quick_train only

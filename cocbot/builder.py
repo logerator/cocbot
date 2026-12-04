@@ -18,13 +18,24 @@ import time
 from . import attack, config
 from .coords import BB_SLOTS
 from .loot import Loot
-from .vision import crop, find_one, has_digit_templates, read_rows
+from .vision import crop, find_one, find_one_scaled, has_digit_templates, read_rows
 
 # Templates builder base mode can't run without (all shipped in templates/).
 REQUIRED = ["bb_btn_attack", "bb_btn_find_now", "bb_battle",
             "bb_btn_return_home"]
 EDGES = ["top_left", "top_right", "bottom_left", "bottom_right"]
 HERO_ABILITY_EVERY = 6.0   # s between taps on the hero's card (fires its ability when ready)
+CART_THRESHOLD = 0.8       # the cart is a 3D object on varying ground: matched at 0.95+
+
+
+def collect_ready(img, coords) -> bool:
+    """Whether the Elixir Cart's Collect button is green (grey = nothing to collect;
+    measured saturation 0 when empty)."""
+    import cv2
+    x, y = coords.p("bb_cart_collect")
+    w, h = coords.scale(90, 28)
+    part = img[y - h:y + h, x - w:x + w]
+    return part.size > 0 and cv2.cvtColor(part, cv2.COLOR_BGR2HSV)[..., 1].mean() > 60
 
 
 def available_cards(img, coords) -> list[int]:
@@ -59,8 +70,50 @@ class BuilderBase:
             raise RuntimeError("Builder base mode needs these pictures in templates/: "
                                + ", ".join(f"{m}.png" for m in missing)
                                + ". See templates/README.md.")
-        img = self.find_match()   # the bot's cycle has already brought it to bb_home
+        self.collect_cart()       # the bot's cycle has already brought it to bb_home
+        img = self.find_match()
         self.fight(img)
+
+    # -- Elixir Cart ------------------------------------------------------------------
+    def collect_cart(self) -> None:
+        """Every cart_every_minutes, open the Elixir Cart and press Collect if it's green.
+
+        The cart fills with defense rewards (elixir for the village, up to 1.6M). Its
+        Collect button is grey while it's empty, so nothing is tapped then. The cart is
+        found by its picture at a few sizes (the camera zoom varies); off screen, it's
+        skipped until next time rather than searched for.
+        """
+        b = self.bot
+        every = float(b.settings()["builder_base"].get("cart_every_minutes", 30) or 0)
+        last = getattr(b, "_cart_checked", None)
+        if every <= 0 or (last is not None and time.monotonic() - last < every * 60):
+            return
+        b._cart_checked = time.monotonic()
+        img = b.d.screenshot()
+        hit = find_one_scaled(img, b.t.get("bb_elixir_cart", warn=False), CART_THRESHOLD,
+                              scales=(1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 1.1, 1.2))
+        if not hit:
+            b.emit("log", "Elixir Cart not in view; trying again later")
+            return
+        b.emit("status", "Builder base: checking the Elixir Cart")
+        from .bot import UnsafeTap
+        try:
+            b.d.tap(*hit, wait=1.5)
+        except UnsafeTap as e:   # the guard refused (cart under the resource bars)
+            b.emit("log", f"Didn't tap the Elixir Cart: {e}")
+            return
+        if b.wait_for("bb_cart", timeout=4, poll=0.5) is None:
+            b.emit("log", "The Elixir Cart window didn't open; trying again later")
+            b.go_home("bb_home")
+            return
+        img = b.d.screenshot()
+        if collect_ready(img, b.c):
+            b.d.tap(*b.c.p("bb_cart_collect"), wait=1.5)
+            b.tracker.record_cart()
+            b.emit("log", "Collected the Elixir Cart")
+        else:
+            b.emit("log", "Elixir Cart is empty")
+        b.go_home("bb_home")   # closes the window (its X, once it's surely the cart)
 
     # -- matchmaking ----------------------------------------------------------------
     def find_match(self):

@@ -47,6 +47,7 @@ SCREENS = [
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
+    ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
     ("bb_home", "bb_btn_attack"),     # builder base, checked before the village
     ("home", "btn_attack"),
 ]
@@ -71,7 +72,7 @@ NO_TAP_ZONES = [
 
 # Windows closed by a fixed X that sits in (or near) a no-tap zone. Their close tap
 # needs a strong, repeated match first; see Bot.confirmed.
-CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match")
+CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match", "bb_cart")
 CONFIRM_THRESHOLD = 0.9
 
 
@@ -495,6 +496,8 @@ class Bot:
                 self.d.tap(*self.c.p("multiplayer_close"), wait=1)
             elif name == "bb_match":
                 self.d.tap(*self.c.p("bb_match_close"), wait=1, allow=True)
+            elif name == "bb_cart":
+                self.d.tap(*self.c.p("bb_cart_close"), wait=1, allow=True)
             elif name in ("home", "bb_home"):  # the other village: never switched by the bot
                 raise self.stuck("The bot is in the " + ("village" if name == "home" else
                                  "builder base") + " but needed the other one. Start it in "

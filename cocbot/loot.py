@@ -63,6 +63,7 @@ class LootTracker:
         self.bb_won = Loot()
         self.bb_attacks = 0
         self.bb_trophies = 0
+        self.cart_collected = 0   # Elixir Cart collections this session
         self.mode_seconds = dict.fromkeys(MODES, 0.0)
         self._mode, self._mode_since = "home", None
         self.walls_seen: int | None = None   # walls left at the last count the game showed
@@ -167,6 +168,11 @@ class LootTracker:
             self.history = self.history[-200:]
         self._log("builder_attack", won, Loot())
         self.save_lifetime()
+
+    def record_cart(self) -> None:
+        with self._lock:
+            self.cart_collected += 1
+        self._log("elixir_cart", Loot(), Loot())
 
     def builder_per_hour(self) -> Loot:
         with self._lock:
@@ -305,7 +311,7 @@ class LootTracker:
                 "phases": phases,
                 "mode": self._mode,
                 "builder": {"attacks": self.bb_attacks, "won": asdict(self.bb_won),
-                            "trophies": self.bb_trophies,
+                            "trophies": self.bb_trophies, "carts": self.cart_collected,
                             "per_hour": asdict(bb_ph),
                             "hours": self._mode_hours("builder")},
                 "lifetime": life,

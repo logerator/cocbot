@@ -22,6 +22,9 @@ BUILDER_DEFAULTS = {
     "wait_after_deploy": 200,  # end the battle after this long at the latest (it ends by
                                # itself once every troop is down)
     "max_seconds": 240,        # wait this long at most for the results screen
+    # Open the Elixir Cart (defense rewards, paid into the village's elixir) this often and
+    # press Collect when it has something. 0 = never.
+    "cart_every_minutes": 30,
 }
 
 @dataclass

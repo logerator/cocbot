@@ -497,7 +497,8 @@ class Dashboard:
             self.won["elixir"].config(text="this session")
             self.rate_name["dark"].config(text="Attacks / hr")
             self.rate["dark"].config(text=f"{q['attacks'] / h:.0f}" if h > 0.01 else "-")
-            self.won["dark"].config(text=f"{q['attacks']} attacks")
+            self.won["dark"].config(text=f"{q['attacks']} attacks"
+                                    + (f" · cart ×{q['carts']}" if q.get("carts") else ""))
         self.summary.config(text=f"{s['attacks']} attacks · {s['walls']['done']} walls · "
                                  f"running {dur(s['hours'] * 3600)}")
 

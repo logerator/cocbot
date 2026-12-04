@@ -329,6 +329,13 @@ Each builder base attack:
 4. Waits for the results (the game ends the battle once every troop is down), reads
    the **gold and trophies**, and presses Return Home.
 
+Every `cart_every_minutes` (default 30) it also opens the **Elixir Cart** before an
+attack and presses Collect when the button is green. The cart fills with defense
+rewards (elixir for your village, up to 1.6M; the lower other players score on your
+builder base, the more), so collecting it feeds the village walls. A grey Collect button
+means it's empty and nothing is tapped. If the cart is off screen it's skipped until
+next time.
+
 There is no scouting and no walls on the builder base. Builder base gold is counted
 apart from the village's: on the builder base the dashboard shows BB gold per hour,
 trophies and attacks per hour, and the per-hour rates only count time spent in that mode.
@@ -338,6 +345,7 @@ builder_base:
   spacing: [0.06, 0.14]    # gap between drop spots, as a share of the edge (random)
   wait_after_deploy: 200   # end the battle after this long at the latest
   max_seconds: 240         # wait this long at most for the results screen
+  cart_every_minutes: 30   # open the Elixir Cart this often (0 = never)
 ```
 
 The builder base templates (`bb_*.png`) ship in `templates/`, cut from screenshots at

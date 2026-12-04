@@ -60,13 +60,18 @@ BUTTONS = {
     "bb_battle":         ((110, 25), (170, 36), (30, 60, 90), "DEFENDER"),
     "bb_btn_surrender":  ("bb_end_battle", (150, 46), (50, 50, 200), "END BB"),
     "bb_btn_return_home": ("return_home", (200, 70), (60, 200, 90), "BB HOME"),
+    "bb_elixir_cart":    ((950, 215), (70, 66), (40, 90, 140), "CART"),
+    "bb_cart_window":    ((800, 96), (245, 43), (90, 90, 90), "ELIXIR CART"),
+    "bb_cart_collect":   ("bb_cart_collect", (190, 64), (60, 190, 60), "COLLECT"),
+    "bb_cart_x":         ("bb_cart_close", (56, 56), (40, 40, 210), "X"),
 }
 for i, pt in C.QUICK_TRAIN_SLOTS.items():
     BUTTONS[f"train_{i}"] = (pt, (200, 70), (60, 150, 200), f"TRAIN {i}")
 
 SCREEN_BUTTONS = {
     "home": ["btn_attack", "army", "builder"],
-    "bb_home": ["bb_btn_attack"],
+    "bb_home": ["bb_btn_attack", "bb_elixir_cart"],
+    "bb_cart": ["bb_cart_window", "bb_cart_collect", "bb_cart_x"],
     "bb_match": ["bb_btn_find_now", "bb_close"],
     "bb_battle": ["bb_battle"],       # + bb_stage2 before the stage's first drop, then
     "bb_battle2": ["bb_battle"],      #   bb_btn_surrender (see SimDevice._buttons)
@@ -174,6 +179,8 @@ class SimDevice:
         if self.on_builder:
             self.state = "bb_home"
         self.stage2 = False          # tests: wiping stage 1 opens stage 2
+        self.cart = 400_000          # elixir in the Elixir Cart (0 = Collect is grey)
+        self.cart_collected = 0      # elixir collected from it (tests)
         self.bb_battles = 0
         self.bb_cards: dict[int, bool] = {}  # troop bar card -> still droppable
         self.bb_dropped = 0          # cards dropped in this stage
@@ -276,6 +283,14 @@ class SimDevice:
         if s == "bb_home":
             if hit == "bb_btn_attack":
                 self.state = "bb_match"
+            elif hit == "bb_elixir_cart":
+                self.state = "bb_cart"
+        elif s == "bb_cart":
+            if hit == "bb_cart_collect" and self.cart:
+                self.cart_collected += self.cart
+                self.cart = 0
+            elif hit == "bb_cart_x":
+                self.state = "bb_home"
         elif s == "bb_match":
             if hit == "bb_btn_find_now":
                 self.bb_cards = {i: True for i in range(7)}   # hero + 6 troop groups
@@ -422,6 +437,10 @@ class SimDevice:
                 _draw_number(img, "result_dark", self.result["dark"])
         for name in self._buttons():
             _draw_button(img, name)
+        if s == "bb_cart" and not self.cart:   # an empty cart's Collect button is grey
+            x, y, w, h = _rect("bb_cart_collect")
+            g = cv2.cvtColor(img[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+            img[y:y + h, x:x + w] = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
         if s == "wall_selected":     # "Wall (Level N)" label over the selected wall
             _paste(img, _wall_word(1.8), (500, 650))
         if s == "wall_confirm":      # "Upgrade Wall to Level N?" title
@@ -440,6 +459,7 @@ def make_templates(folder: str | Path) -> Path:
     for name in BUTTONS:
         if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall",
                                 "shop_window", "upgrade_window", "bb_btn_", "bb_stage", "bb_battle",
+                                "bb_elixir_cart", "bb_cart_window",
                                 )):
             continue
         img = np.full((H, W, 3), MAP_BG, np.uint8)

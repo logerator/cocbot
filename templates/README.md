@@ -73,6 +73,8 @@ mode needs the first four; the bot names any that are missing once it sees the b
 | `bb_btn_return_home.png` | "Return Home" on the builder base results | leaving the results |
 | `bb_stage2.png` | "Battle starts in:" at the top | spotting stage 2 |
 | `bb_btn_surrender.png` | "End Battle" on a builder base battle | ending at the time limit |
+| `bb_elixir_cart.png` | the Elixir Cart (empty), near the dock | opening it to collect |
+| `bb_cart_window.png` | the "Elixir Cart" window title | knowing its window is open |
 
 ## Shipped: scouting digits
 
