@@ -36,6 +36,7 @@ DAMAGE_CHANGE = 25         # pixels of the "38%" that must differ to count as a 
 DAMAGE_MIN = 30            # fewer white pixels than this: the % isn't on screen
 DAMAGE_GRACE = 10          # extra seconds allowed before a stage's first damage
 CART_ZOOM_TICKS = 15
+RETRY_INWARD = (0.2, 0.4)   # how far toward the middle to retry drops that didn't land
 BATTLE_ZOOM_TICKS = 15     # mouse wheel notches before each stage's drop: all the way out
 CART_SCROLL = ((800, 260), (800, 640))   # drag from open ground above the base, downward
 
@@ -300,6 +301,24 @@ class BuilderBase:
             b.d.zoom_out(BATTLE_ZOOM_TICKS,
                          bool(b.cfg["connection"].get("zoom_with_ctrl", False)))
 
+    def make_sure_it_started(self, coords, side: str, cards: list[int], s: dict) -> list[int]:
+        """After a stage's drop the "Battle starts in" countdown goes away once a troop is
+        down. Still there: the drops missed the deployable ground (logan saw stage 1 drops
+        not land on some maps), so whatever is still in colour goes again, further in."""
+        b = self.bot
+        dropped = list(cards)
+        for inward in RETRY_INWARD:
+            b.wait(0.6)
+            img = b.d.screenshot()
+            if not find_one(img, b.t.get("bb_stage2", warn=False), b.thr()) or b.stop.is_set():
+                break
+            again = available_cards(img, coords)
+            if not again:
+                break
+            b.emit("log", f"No troop landed; dropping again {inward:.0%} further in")
+            dropped += [c for c in self.drop(again, side, coords, inward) if c not in dropped]
+        return dropped
+
     def deploy(self, img, coords) -> tuple[str, list[int]]:
         """Drop every card still in colour on one random edge, a random spacing apart, the
         hero at a random spot among them. Returns (edge, the cards dropped)."""
@@ -311,12 +330,19 @@ class BuilderBase:
             return side, []
         return side, self.drop(cards, side, coords)
 
-    def drop(self, cards: list[int], side: str, coords) -> list[int]:
-        """Drop these cards on one edge, a random spacing apart, in random order."""
+    def drop(self, cards: list[int], side: str, coords, inward: float = 0.0) -> list[int]:
+        """Drop these cards on one edge, a random spacing apart, in random order. `inward`
+        moves the edge that share of the way toward the middle of the map."""
         b = self.bot
         s = b.settings()
         bb, bs = s["builder_base"], s["battle"]
         a, z = coords.edge(side)
+        if inward:
+            ends = [p for e in EDGES for p in coords.edge(e)]
+            cx = sum(p[0] for p in ends) / len(ends)
+            cy = sum(p[1] for p in ends) / len(ends)
+            a, z = ((round(p[0] + (cx - p[0]) * inward), round(p[1] + (cy - p[1]) * inward))
+                    for p in (a, z))
         gap = config.range_setting(bb, "spacing", (0.06, 0.14))
         spots = attack.spaced_points(a, z, len(cards), gap, self.rng)
         while len(spots) < len(cards):   # more cards than fit: double up at random spots
@@ -448,7 +474,9 @@ class BuilderBase:
                 b.wait(1.0)                  # let the troop bar fill
                 self.zoom_out()              # stage 2's camera starts zoomed in again
                 side, cards = self.deploy(b.d.screenshot(), coords)
+                cards = self.make_sure_it_started(coords, side, cards, s)
                 self.start_stage(side, cards, stage2=True)
+                starts_seen = 0
                 self.plan_abilities(cards, s.get("abilities") or {})
                 self.retry_all(b.d.screenshot(), coords, s)   # grey ones too, right away
                 continue
@@ -473,6 +501,7 @@ class BuilderBase:
         self._abilities, self._star, self._warned_star = {}, False, False
         self._stage = None
         side, cards = self.deploy(img, coords)
+        cards = self.make_sure_it_started(coords, side, cards, s)
         self.start_stage(side, cards, stage2=False)
         self.plan_abilities(cards, s.get("abilities") or {})
         reason, stage2 = self.watch(coords, s)
