@@ -73,7 +73,7 @@ mode needs the first four; the bot names any that are missing once it sees the b
 | `bb_btn_return_home.png` | "Return Home" on the builder base results | leaving the results |
 | `bb_stage2.png` | "Battle starts in:" at the top | spotting stage 2 |
 | `bb_btn_surrender.png` | "End Battle" on a builder base battle | ending at the time limit |
-| `bb_elixir_cart.png`, `bb_elixir_cart_2.png` | the Elixir Cart, empty and with its elixir bubble | opening it to collect |
+| `bb_elixir_cart.png` .. `bb_elixir_cart_4.png` | the Elixir Cart: empty, with its bubble, fuller with a drop bubble (logan's cart_not_found.png), and that fuller cart without the bubble | opening it to collect |
 | `bb_cart_window.png` | the "Elixir Cart" window title | knowing its window is open |
 | `bb_star.png` | the gold star in the battle's "Overall Damage" panel | "At first star" abilities |
 

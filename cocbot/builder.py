@@ -50,15 +50,15 @@ def collect_ready(img, coords) -> bool:
 
 
 def occupied_cards(img, coords) -> list[int]:
-    """Troop bar slots holding a card, in colour or grey (empty slots are dark, ~45
-    brightness)."""
+    """Troop bar slots holding a card, in colour or grey (measured brightness: colour
+    ~123, grey ~87, empty slots 43-62)."""
     import cv2
     out = []
     for i in range(BB_SLOTS):
         x, y = coords.bb_card(i)
         w, h = coords.scale(35, 35)
         part = img[max(0, y - h):y + h, max(0, x - w):x + w]
-        if part.size and cv2.cvtColor(part, cv2.COLOR_BGR2HSV)[..., 2].mean() > 100:
+        if part.size and cv2.cvtColor(part, cv2.COLOR_BGR2HSV)[..., 2].mean() > 70:
             out.append(i)
     return out
 
@@ -327,28 +327,29 @@ class BuilderBase:
 
     def start_stage(self, side: str, cards: list[int], stage2: bool) -> None:
         now = time.monotonic()
-        self._stage = {"start": now, "side": side, "dropped": set(cards), "stage2": stage2,
-                       "retried": False}
+        self._stage = {"start": now, "side": side, "dropped": set(cards), "stage2": stage2}
         self._mask, self._changed, self._hit = None, now, False
 
     def redeploy(self, img, coords, s: dict) -> None:
         """For a few seconds after a stage's drop, drop any card that comes up in colour
-        (stage 2's bar can still be filling). Then, in stage 2, tap every other card once
-        more, grey ones too, in case it can go down again (logan: everything should try)."""
+        (stage 2's bar can still be filling)."""
         st = self._stage
-        if st is None or self.bot.stop.is_set():
+        if st is None or time.monotonic() - st["start"] > REDEPLOY_SECONDS:
             return
-        if time.monotonic() - st["start"] <= REDEPLOY_SECONDS:
-            cards = [c for c in available_cards(img, coords) if c not in st["dropped"]]
-            why = "Dropping cards that came up late"
-        elif st["stage2"] and not st["retried"]:
-            st["retried"] = True
-            cards = [c for c in occupied_cards(img, coords) if c not in st["dropped"]]
-            why = "Stage 2: trying the other cards again"
-        else:
+        cards = [c for c in available_cards(img, coords) if c not in st["dropped"]]
+        self._drop_more(cards, "Dropping cards that came up late", coords, s)
+
+    def retry_all(self, img, coords, s: dict) -> None:
+        """Stage 2: tap every card not yet dropped in it, grey ones too (logan wants every
+        card tried; the game may refuse used ones, which costs nothing)."""
+        st = self._stage
+        cards = [c for c in occupied_cards(img, coords) if c not in st["dropped"]]
+        self._drop_more(cards, "Stage 2: trying the other cards too", coords, s)
+
+    def _drop_more(self, cards: list[int], why: str, coords, s: dict) -> None:
+        if not cards or self.bot.stop.is_set():
             return
-        if not cards:
-            return
+        st = self._stage
         self.bot.emit("log", f"{why}: {', '.join('hero' if c == 0 else str(c) for c in cards)}")
         dropped = self.drop(cards, st["side"], coords)
         st["dropped"] |= set(dropped)
@@ -401,6 +402,7 @@ class BuilderBase:
                 side, cards = self.deploy(b.d.screenshot(), coords)
                 self.start_stage(side, cards, stage2=True)
                 self.plan_abilities(cards, s.get("abilities") or {})
+                self.retry_all(b.d.screenshot(), coords, s)   # grey ones too, right away
                 continue
             if not countdown:            # stage 2 waiting: that's for the code above
                 self.redeploy(img, coords, s)
