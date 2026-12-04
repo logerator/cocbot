@@ -86,9 +86,11 @@ REGIONS = {
     "wall_row_price": (170, 8, 135, 28),
     # MEASURED on logan's "Wall x 281" row: the count after "x", same relative offsets
     "wall_row_count": (32, -14, 90, 30),
-    # Builder base results "Rewards:" rows -- MEASURED (gold, then trophies; no elixir)
-    "bb_result_gold":     (880, 540, 160, 42),
-    "bb_result_trophies": (880, 597, 160, 42),
+    # Builder base results "Rewards:" rows -- MEASURED (gold, then trophies; no elixir).
+    # Right-aligned up to x~1062 with no thousands spaces: a box ending at 1040 cut the last
+    # two digits off "118000" (read 1,180) on logan's results screens.
+    "bb_result_gold":     (860, 540, 230, 42),
+    "bb_result_trophies": (860, 597, 230, 42),
     # Elixir Cart window: "511000 / 1600000" under Defense Rewards -- MEASURED
     "bb_cart_amount":     (640, 742, 260, 38),
     # Builder base battle "Overall Damage" panel, bottom right (its stars) -- MEASURED

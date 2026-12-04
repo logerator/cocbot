@@ -75,6 +75,34 @@ def damage_mask(img, coords):
     return mask if mask.sum() >= DAMAGE_MIN else None
 
 
+CART_MAX = 1_600_000
+CART_BAR = (642, 775, 385)   # the Elixir Cart window's fill bar: start x, row, full length
+CART_BAR_SLACK = 40_000      # how far the digits may be from the bar's estimate
+
+
+def cart_bar_amount(img, coords) -> int | None:
+    """The elixir in the cart judged from its purple fill bar (measured: 511,000 fills to
+    x 762, an empty cart's bar has no purple past the drop icon). None without any fill."""
+    import cv2
+    x0, y = coords.scale(CART_BAR[0], CART_BAR[1])
+    length = coords.scale(CART_BAR[2], 0)[0]
+    if y >= img.shape[0] or x0 + length > img.shape[1]:
+        return None
+    row = cv2.cvtColor(img[y:y + 1, x0:x0 + length], cv2.COLOR_BGR2HSV)[0]
+    purple = (row[:, 0] > 125) & (row[:, 0] < 160) & (row[:, 1] > 100) & (row[:, 2] > 120)
+    run, gap = 0, 0
+    for i, p in enumerate(purple):
+        if p:
+            run, gap = i + 1, 0
+        else:
+            gap += 1
+            if gap > 6:     # past the end of the fill
+                break
+    # No purple at all: an empty cart (never collected, its button is grey) or a window
+    # that doesn't look like logan's; either way the bar can't vouch for anything.
+    return round(CART_MAX * run / length) if run else None
+
+
 def available_cards(img, coords) -> list[int]:
     """Troop bar cards that can still be dropped: in colour. Used cards turn grey and
     empty slots are dark (measured: colour ~80+ saturation, grey 0, empty ~45 brightness)."""
@@ -188,7 +216,10 @@ class BuilderBase:
                     continue
                 _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(img, t, cv2.TM_CCOEFF_NORMED))
                 if score > best[0]:
-                    best = (float(score), (x + tw // 2, y + th // 2))
+                    # Tap the cart's body, below the middle: some pictures include the
+                    # bubble above it, and a bubble isn't the cart (the axes one may
+                    # not open the cart's window).
+                    best = (float(score), (x + tw // 2, y + th * 7 // 10))
         return best
 
     def find_cart(self, img):
@@ -215,7 +246,13 @@ class BuilderBase:
         if not has_digit_templates(b.t, "scout_digit"):
             return None
         got = read_groups(crop(img, b.c.r("bb_cart_amount")), b.t, "scout_digit")
-        return got[0] if len(got) >= 2 else None   # two groups: the "/" was seen
+        read = got[0] if len(got) >= 2 else None   # two groups: the "/" was seen
+        # Cross-check against the purple bar under the number: a missed digit once read
+        # 4,420 for a cart that, by its bar, held hundreds of thousands.
+        bar = cart_bar_amount(img, b.c)
+        if bar is not None and (read is None or abs(read - bar) > max(CART_BAR_SLACK, bar * 0.15)):
+            return int(round(bar, -3))
+        return read
 
     # -- matchmaking ----------------------------------------------------------------
     def find_match(self):
