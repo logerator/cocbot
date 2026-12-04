@@ -323,7 +323,9 @@ Each builder base attack:
 2. Zooms all the way out (before each stage's drop), so the troops land at the real edge
    of the map, then drops **every troop card in colour** in the troop bar, so the army is whatever you
    set in the game: no army preset needed. All cards go on one random edge, each a random
-   `spacing` apart, with the hero at a random spot among them. Each card's ability fires
+   `spacing` apart, with the hero at a random spot among them. If the "Battle starts in"
+   countdown is still up afterwards (no troop landed), it drops what's still in colour again,
+   20% and then 40% of the way toward the middle. Each card's ability fires
    when you set it (see below).
 3. When **stage 2** starts ("Battle starts in" shows again), it drops the cards that
    are left (the hero and the new cards), then taps every other card too, grey ones

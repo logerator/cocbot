@@ -1504,3 +1504,17 @@ def test_cart_amount_falls_back_to_its_bar_when_the_digits_misread(monkeypatch):
     assert bb.cart_amount(win) == 511_000                       # digits agree: kept as read
     monkeypatch.setattr(builder, "read_groups", lambda *a, **k: [4420, 1_600_000])
     assert abs(bb.cart_amount(win) - 511_000) < 15_000          # a missed digit: the bar
+
+
+def test_builder_drops_that_dont_land_go_again_further_in(templates):
+    from cocbot.coords import BB_EDGES
+    dev = sim.SimDevice(seed=3, battle_seconds=0.5, start="builder")
+    xs = [p[0] for e in BB_EDGES.values() for p in e]
+    ys = [p[1] for e in BB_EDGES.values() for p in e]
+    cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+    # only ground well inside the measured lines takes troops (a map smaller than logan's)
+    dev.accept_drop = lambda x, y: abs(x - cx) / 520 + abs(y - cy) / 290 < 0.85
+    bot = _bb_bot(templates, dev, cart_every_minutes=0, wait_after_deploy=30)
+    bot.cycle()
+    assert len(dev.bb_drops) == 7 and dev.bb_battles == 1
+    assert any("further in" in line[1] for line in bot.tracker.feed)

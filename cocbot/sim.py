@@ -184,6 +184,7 @@ class SimDevice:
         self.damage_rate: float | None = None  # tests: Overall Damage % gained per second
         self.damage_cap = 100                 # tests: ... until it reaches this
         self.damage_t0: float | None = None   # the battle's first drop
+        self.accept_drop = None               # tests: (x, y) -> whether a drop lands there
         self.late_cards: dict[int, float] = {}  # tests: stage 2 card -> s until it shows
         self.stage2_at: float | None = None
         self.cart = 400_000          # elixir in the Elixir Cart (0 = Collect is grey)
@@ -329,7 +330,8 @@ class SimDevice:
             card = self._bb_card_at(x, y)
             if card is not None:
                 self.selected = card
-            elif hit is None and y < 760 and self.bb_cards.get(self.selected):
+            elif hit is None and y < 760 and self.bb_cards.get(self.selected) \
+                    and (self.accept_drop is None or self.accept_drop(x, y)):
                 self.bb_cards[self.selected] = False
                 self.bb_dropped += 1
                 self.bb_drops.append((x, y))
