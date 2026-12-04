@@ -938,9 +938,65 @@ def test_phone_page_serves_the_stats():
         page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
         assert "/api/stats" in page
         stats = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stats").read())
-        assert stats == {"status": "Running", "attacks": 3}
+        assert stats == {"status": "Running", "attacks": 3, "controls": False}
     finally:
         srv.shutdown()
+
+
+def test_phone_start_stop_needs_tailscale_or_this_pc_and_the_header():
+    import urllib.error
+    import urllib.request
+    from cocbot import web
+    pressed = []
+    srv = web.serve(lambda: {}, 0, host="127.0.0.1", control=pressed.append)
+    port = srv.server_address[1]
+
+    def post(path, headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=b"", method="POST",
+                                     headers=headers)
+        try:
+            return urllib.request.urlopen(req).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    try:
+        assert post("/api/start", {}) == 403                     # no header: another website
+        assert post("/api/start", {"X-Cocbot": "1", "Host": "evil.example"}) == 403
+        assert post("/api/settings", {"X-Cocbot": "1"}) == 403
+        assert post("/api/start", {"X-Cocbot": "1"}) == 202
+        assert post("/api/stop", {"X-Cocbot": "1"}) == 202
+        assert pressed == ["start", "stop"]
+    finally:
+        srv.shutdown()
+    assert web.may_control("100.70.28.120", "100.110.17.59:8765")       # phone on Tailscale
+    assert not web.may_control("192.168.1.30", "192.168.1.20:8765")     # anyone on the Wi-Fi
+    assert not web.may_control("100.130.0.1", "1.2.3.4")                 # not Tailscale's range
+
+
+def test_done_alert_goes_to_ntfy_only_with_a_topic(monkeypatch):
+    from cocbot import notify
+    sent = []
+
+    class Resp:
+        def close(self):
+            pass
+    monkeypatch.setattr(notify.urllib.request, "urlopen",
+                        lambda req, timeout: sent.append(req) or Resp())
+    assert notify.send({}, "t", "m", block=True) is False and sent == []
+    assert notify.send({"notify": {"ntfy_topic": "cocbot-x7"}}, "cocbot is done", "walls done",
+                       block=True)
+    assert sent[0].full_url == "https://ntfy.sh/cocbot-x7" and sent[0].data == b"walls done"
+
+
+def test_bot_alerts_when_it_stops_by_itself_but_not_on_stop(templates, monkeypatch):
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    alerts = []
+    monkeypatch.setattr(bot, "alert", lambda title, why: alerts.append(why))
+    monkeypatch.setattr(bot, "missing_templates", lambda: [])
+    monkeypatch.setattr(bot, "cycle", lambda: bot.finish("Ran for 30 minutes, so the bot stops."))
+    bot._run()
+    monkeypatch.setattr(bot, "cycle", lambda: bot.wait(0) if bot.stop.set() is None else None)
+    bot._run()
+    assert alerts == ["Ran for 30 minutes, so the bot stops."]
 
 
 def test_bot_snapshot_has_the_countdown(templates):

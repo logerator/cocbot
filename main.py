@@ -123,10 +123,12 @@ def main() -> None:
     if args.headless:
         return headless(bot, tracker, events, args.headless)
     phone_url = None
+    remote: queue.Queue = queue.Queue()  # Start/Stop presses from the phone page
     port = int(cfg.get("dashboard", {}).get("phone_port", 8765) or 0)
     if port:  # 0 turns the phone page off
         from cocbot import web
-        if web.serve(bot.snapshot, port):
+        controls = cfg.get("dashboard", {}).get("phone_controls", True)
+        if web.serve(bot.snapshot, port, control=remote.put if controls else None):
             ip, how = web.phone_address()
             phone_url = f"http://{ip}:{port}"
             print(f"Phone view: {phone_url} ({how})")
@@ -135,7 +137,8 @@ def main() -> None:
                 print("Other addresses of this PC: " + ", ".join(others))
     from cocbot.dashboard import Dashboard
     Dashboard(bot, cfg, lock, events, tracker,
-              title="cocbot (simulator)" if args.sim else "cocbot", phone_url=phone_url).run()
+              title="cocbot (simulator)" if args.sim else "cocbot", phone_url=phone_url,
+              remote=remote).run()
 
 
 if __name__ == "__main__":
