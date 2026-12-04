@@ -333,7 +333,7 @@ Every `cart_every_minutes` (default 30) it also opens the **Elixir Cart** before
 attack and presses Collect when the button is green. The cart fills with defense
 rewards (elixir for your village, up to 1.6M; the lower other players score on your
 builder base, the more), so collecting it feeds the village walls. A grey Collect button
-means it's empty and nothing is tapped. If the cart is off screen it's skipped until
+means it's empty and nothing is tapped. The elixir collected is read off the window and shown on the dashboard. If the cart is off screen it's skipped until
 next time.
 
 There is no scouting and no walls on the builder base. Builder base gold is counted

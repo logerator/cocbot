@@ -11,7 +11,7 @@ from pathlib import Path
 
 PHASES = ("searching", "attacking", "walls", "other")
 LIFETIME_KEYS = ("attacks", "walls", "gold", "elixir", "dark", "wall_gold", "wall_elixir",
-                 "hours", "skipped", "bb_attacks", "bb_gold", "bb_trophies", "bb_hours")
+                 "hours", "skipped", "bb_attacks", "bb_gold", "bb_trophies", "bb_hours", "cart_elixir")
 MODES = ("home", "builder")
 
 
@@ -64,6 +64,7 @@ class LootTracker:
         self.bb_attacks = 0
         self.bb_trophies = 0
         self.cart_collected = 0   # Elixir Cart collections this session
+        self.cart_elixir = 0      # village elixir they brought in (when the amount was read)
         self.mode_seconds = dict.fromkeys(MODES, 0.0)
         self._mode, self._mode_since = "home", None
         self.walls_seen: int | None = None   # walls left at the last count the game showed
@@ -169,10 +170,12 @@ class LootTracker:
         self._log("builder_attack", won, Loot())
         self.save_lifetime()
 
-    def record_cart(self) -> None:
+    def record_cart(self, elixir: int = 0) -> None:
         with self._lock:
             self.cart_collected += 1
-        self._log("elixir_cart", Loot(), Loot())
+            self.cart_elixir += elixir
+        self._log("elixir_cart", Loot(0, elixir, 0), Loot())
+        self.save_lifetime()
 
     def builder_per_hour(self) -> Loot:
         with self._lock:
@@ -270,6 +273,7 @@ class LootTracker:
                        bb_attacks=b["bb_attacks"] + self.bb_attacks,
                        bb_gold=b["bb_gold"] + self.bb_won.gold,
                        bb_trophies=b["bb_trophies"] + self.bb_trophies,
+                       cart_elixir=b["cart_elixir"] + self.cart_elixir,
                        bb_hours=round(b["bb_hours"] + self._mode_hours("builder"), 3))
             return out
 
@@ -312,6 +316,7 @@ class LootTracker:
                 "mode": self._mode,
                 "builder": {"attacks": self.bb_attacks, "won": asdict(self.bb_won),
                             "trophies": self.bb_trophies, "carts": self.cart_collected,
+                            "cart_elixir": self.cart_elixir,
                             "per_hour": asdict(bb_ph),
                             "hours": self._mode_hours("builder")},
                 "lifetime": life,

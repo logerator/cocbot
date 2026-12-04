@@ -1194,3 +1194,19 @@ def test_elixir_cart_found_on_logans_screen_and_its_grey_collect_button():
     assert find_one(win, real.get("bb_cart_window"), 0.9)
     home = cv2.imread(str(up / "bb_home_cart.png"))
     assert find_one_scaled(home, real.get("bb_elixir_cart"), 0.8, scales=(1.0, 0.9, 0.8))
+
+
+def test_a_full_elixir_cart_is_found_and_its_amount_read():
+    import cv2
+    from types import SimpleNamespace
+    from cocbot.builder import BuilderBase, collect_ready
+    from cocbot.vision import find_one_scaled
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    up = Path(__file__).resolve().parent / "fixtures"
+    win = cv2.imread(str(up / "bb_cart_window_511000.jpg"))
+    assert collect_ready(win, Coords())
+    bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
+    assert bb.cart_amount(win) == 511_000
+    assert bb.cart_amount(cv2.imread(str(up / "bb_cart_window_empty.jpg"))) == 0
+    home = cv2.imread(str(up / "bb_home_full_cart.png"))   # elixir bubble over the cart
+    assert find_one_scaled(home, real.get("bb_elixir_cart"), 0.8, scales=(1.0, 0.9, 0.8))

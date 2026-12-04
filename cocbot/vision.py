@@ -145,6 +145,35 @@ def _read_digits_once(gray: np.ndarray, templates: "Templates", threshold: float
     return int("".join(h[3] for h in kept)), sum(h[2] for h in kept) / len(kept)
 
 
+def read_groups(img: np.ndarray, templates: "Templates", prefix: str = "digit",
+                threshold: float = 0.75,
+                scales=(1.0, 1.25, 1.4, 1.5, 1.55, 1.6, 1.65, 1.7, 1.75, 1.8, 2.0, 0.8)
+                ) -> list[int]:
+    """The numbers on one line, left to right, split where the digits leave a wide gap
+    (a "/" or a space): "511000 / 1600000" reads [511000, 1600000]."""
+    gray = _gray(img)
+    best = None
+    for s in scales:
+        g = gray if s == 1.0 else cv2.resize(gray, None, fx=1 / s, fy=1 / s,
+                                             interpolation=cv2.INTER_AREA)
+        hits = _digit_hits(g, templates, threshold, prefix)
+        if hits and (best is None or sum(h[2] for h in hits) > best[0]):
+            best = (sum(h[2] for h in hits), hits)
+    if not best:
+        return []
+    hits = sorted(best[1], key=lambda h: h[0])
+    steps = [b[0] - a[0] for a, b in zip(hits, hits[1:])]
+    if not steps:
+        return [int(hits[0][3])]
+    usual = sorted(steps)[len(steps) // 2]
+    groups = [[hits[0]]]
+    for step, h in zip(steps, hits[1:]):
+        if step > usual * 1.8:
+            groups.append([])
+        groups[-1].append(h)
+    return [int("".join(h[3] for h in g)) for g in groups]
+
+
 def read_rows(img: np.ndarray, templates: "Templates", prefix: str = "digit",
               threshold: float = 0.75,
               scales=(1.0, 1.25, 1.4, 1.5, 1.55, 1.6, 1.65, 1.7, 1.75, 1.8, 2.0, 0.8)

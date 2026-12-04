@@ -18,7 +18,7 @@ import time
 from . import attack, config
 from .coords import BB_SLOTS
 from .loot import Loot
-from .vision import crop, find_one, find_one_scaled, has_digit_templates, read_rows
+from .vision import crop, find_one, find_one_scaled, has_digit_templates, read_groups, read_rows
 
 # Templates builder base mode can't run without (all shipped in templates/).
 REQUIRED = ["bb_btn_attack", "bb_btn_find_now", "bb_battle",
@@ -103,17 +103,28 @@ class BuilderBase:
             b.emit("log", f"Didn't tap the Elixir Cart: {e}")
             return
         if b.wait_for("bb_cart", timeout=4, poll=0.5) is None:
-            b.emit("log", "The Elixir Cart window didn't open; trying again later")
+            b.emit("log", "The Elixir Cart window didn't open (a tap on its bubble may have "
+                          "collected it straight away); trying again later")
             b.go_home("bb_home")
             return
         img = b.d.screenshot()
         if collect_ready(img, b.c):
+            amount = self.cart_amount(img)
             b.d.tap(*b.c.p("bb_cart_collect"), wait=1.5)
-            b.tracker.record_cart()
-            b.emit("log", "Collected the Elixir Cart")
+            b.tracker.record_cart(amount or 0)
+            b.emit("log", f"Collected {amount:,} elixir from the Elixir Cart" if amount
+                   else "Collected the Elixir Cart")
         else:
             b.emit("log", "Elixir Cart is empty")
         b.go_home("bb_home")   # closes the window (its X, once it's surely the cart)
+
+    def cart_amount(self, img) -> int | None:
+        """The elixir in the cart, from "511000 / 1600000" under Defense Rewards."""
+        b = self.bot
+        if not has_digit_templates(b.t, "scout_digit"):
+            return None
+        got = read_groups(crop(img, b.c.r("bb_cart_amount")), b.t, "scout_digit")
+        return got[0] if len(got) >= 2 else None   # two groups: the "/" was seen
 
     # -- matchmaking ----------------------------------------------------------------
     def find_match(self):

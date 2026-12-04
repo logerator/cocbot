@@ -86,6 +86,8 @@ REGIONS = {
     # Builder base results "Rewards:" rows -- MEASURED (gold, then trophies; no elixir)
     "bb_result_gold":     (880, 540, 160, 42),
     "bb_result_trophies": (880, 597, 160, 42),
+    # Elixir Cart window: "511000 / 1600000" under Defense Rewards -- MEASURED
+    "bb_cart_amount":     (640, 742, 260, 38),
 }
 
 # Deployment lines just inside the grass diamond at default zoom, kept clear of the loot
