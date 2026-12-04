@@ -169,8 +169,6 @@ th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align:le
 #log div { padding:2px 0; word-wrap:break-word; }
 #log .t { color:var(--muted); margin-right:8px; font-variant-numeric:tabular-nums; }
 .warn { color:var(--warn); } .error { color:var(--error); } .good { color:var(--good); }
-svg { width:100%; height:160px; display:block; }
-.legend span { margin-right:12px; font-size:12px; }
 </style></head>
 <body><main>
 <div class="panel"><div id="status"><span class="dot" id="dot"></span><span id="st">...</span></div>
@@ -180,10 +178,6 @@ svg { width:100%; height:160px; display:block; }
   <div class="rate"><div class="k">Elixir / hr</div><div class="v elixir" id="re">-</div></div>
   <div class="rate"><div class="k">Dark / hr</div><div class="v dark" id="rd">-</div></div>
 </div>
-<div class="panel"><h2>Loot this session</h2>
-  <div class="legend"><span class="gold">&#9632; gold</span><span class="elixir">&#9632; elixir</span>
-  <span class="dark">&#9632; dark (own scale)</span></div>
-  <svg id="chart" viewBox="0 0 600 160" preserveAspectRatio="none"></svg></div>
 <div class="grid2">
   <div class="panel"><h2>Walls</h2><div id="walls"></div></div>
   <div class="panel"><h2>Searching</h2><div id="search"></div></div>
@@ -205,11 +199,6 @@ function dur(s) { if (s == null) return "-"; s = Math.round(s);
   return h ? h + "h " + String(m).padStart(2, "0") + "m" : m ? m + "m " + String(x).padStart(2, "0") + "s" : x + "s"; }
 function esc(t) { return String(t).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
 function kv(rows) { return rows.map(([k, v, c]) => `<div class="kv"><span>${k}</span><span class="${c||""}">${v}</span></div>`).join(""); }
-function line(pts, key, max, colour) {
-  if (pts.length < 2 || !max) return "";
-  const hmax = pts[pts.length - 1][0] || 1;
-  const d = pts.map(([h, l]) => (h / hmax * 590 + 5).toFixed(1) + "," + (155 - l[key] / max * 145).toFixed(1)).join(" ");
-  return `<polyline fill="none" stroke="${colour}" stroke-width="2" vector-effect="non-scaling-stroke" points="${d}"/>`; }
 function render(s) {
   $("dot").className = "dot" + (s.running ? " on" : "");
   $("st").textContent = s.status;
@@ -219,10 +208,6 @@ function render(s) {
   $("sub").textContent = bits.join(" \\u00b7 ");
   $("rg").textContent = short(s.per_hour.gold); $("re").textContent = short(s.per_hour.elixir);
   $("rd").textContent = short(s.per_hour.dark);
-  const pts = [[0, {gold:0, elixir:0, dark:0}]].concat(s.timeline);
-  const ge = Math.max(1, ...pts.map(p => Math.max(p[1].gold, p[1].elixir)));
-  const dk = Math.max(1, ...pts.map(p => p[1].dark));
-  $("chart").innerHTML = line(pts, "gold", ge, "var(--gold)") + line(pts, "elixir", ge, "var(--elixir)") + line(pts, "dark", dk, "var(--dark)");
   const w = s.walls;
   $("walls").innerHTML = kv([["Upgraded", w.done], ["Gold / elixir", w.gold + " / " + w.elixir],
     ["Spent", short(w.spent.gold) + " g \\u00b7 " + short(w.spent.elixir) + " e"],
