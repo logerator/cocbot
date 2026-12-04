@@ -781,7 +781,7 @@ def test_a_missing_wall_row_right_after_an_upgrade_gets_a_second_look(templates,
     """logan's run: after an upgrade the open builder panel showed no Wall row although
     walls were left, twice, and the bot stopped for "no walls left"."""
     from cocbot import walls as wallsmod
-    monkeypatch.setattr(wallsmod.WallUpgrader, "_debug_shot", lambda self, what: None)
+    monkeypatch.setattr(wallsmod.WallUpgrader, "_debug_shot", lambda self, what, img=None: None)
     dev, notes = sim.SimDevice(seed=1), []
     w = _walls(templates, dev, notes)
     real, calls = w._open_wall, []
@@ -814,3 +814,34 @@ def test_a_missing_wall_row_right_after_an_upgrade_gets_a_second_look(templates,
 
     w2._open_wall = gone
     assert w2.run() == 1 and w2.no_wall_row and calls2 == [False, True, False]
+
+
+def test_the_whole_builder_list_is_searched_for_the_wall_row(templates, monkeypatch):
+    """With neither resource covering a wall, the game lists it under "Other upgrades",
+    far down the list: 4 scrolls didn't reach it and the bot stopped for "no walls left"."""
+    from cocbot import walls as wallsmod
+    shots = []
+    monkeypatch.setattr(wallsmod.WallUpgrader, "_debug_shot",
+                        lambda self, what, img=None: shots.append(what))
+    dev, notes = sim.SimDevice(seed=1), []
+    w = _walls(templates, dev, notes)
+    w._wait_for_builder = lambda thr, timeout=3.0: True
+    swipes = []
+    w.d.swipe = lambda *a, **k: swipes.append(a)
+    w.d.tap = lambda *a, **k: None
+    w._wall_selected = lambda thr: True
+
+    def rows_at(row_after, list_end):
+        def look(thr):
+            n = min(len(swipes), list_end)          # the list stops moving at its end
+            return (((1269, 432), 1_000_000, n) if n >= row_after else (None, None, n))
+        return look
+    w._same_list = lambda a, b: a == b
+
+    w._cheapest_wall_row = rows_at(row_after=7, list_end=20)
+    assert w._open_wall(0.8, Loot(5_000_000, 5_000_000, 0), ["gold"]) and len(swipes) == 7
+
+    swipes.clear()
+    w._cheapest_wall_row = rows_at(row_after=99, list_end=5)   # no Wall row at all
+    assert w._open_wall(0.8, Loot(5_000_000, 5_000_000, 0), ["gold"]) is None
+    assert w.no_wall_row and len(swipes) == 6 and shots == ["no_row"]   # stopped at the end
