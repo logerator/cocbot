@@ -26,6 +26,10 @@ def _private_lan(ip: str) -> bool:
 def addresses() -> list[str]:
     """This PC's IPv4 addresses, home-network ones first (no packet is sent)."""
     found: list[str] = []
+    try:  # on Windows this lists every network adapter, Ethernet included
+        found.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             found.append(info[4][0])
