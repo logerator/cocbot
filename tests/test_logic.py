@@ -775,3 +775,42 @@ def test_freezes_always_land_past_the_rages_and_spells_are_not_in_a_line():
         rage, freeze = attack.plan_attack(army, c, rng=random.Random(seed))
         assert min(depths(freeze)) > max(depths(rage))      # every freeze past every rage
         assert len(set(round(d, 3) for d in depths(rage))) > 1  # not one straight line
+
+
+def test_a_missing_wall_row_right_after_an_upgrade_gets_a_second_look(templates, monkeypatch):
+    """logan's run: after an upgrade the open builder panel showed no Wall row although
+    walls were left, twice, and the bot stopped for "no walls left"."""
+    from cocbot import walls as wallsmod
+    monkeypatch.setattr(wallsmod.WallUpgrader, "_debug_shot", lambda self, what: None)
+    dev, notes = sim.SimDevice(seed=1), []
+    w = _walls(templates, dev, notes)
+    real, calls = w._open_wall, []
+
+    def flaky(thr, before, use, quiet=False):
+        calls.append(quiet)
+        if len(calls) == 2:          # the look right after the first upgrade misses
+            w.no_wall_row = True
+            return None
+        return real(thr, before, use, quiet)
+
+    w._open_wall = flaky
+    assert w.run() == 2
+    assert calls == [False, True, False] and not w.no_wall_row
+    assert not any("no Wall row" in m for m in notes)
+
+    # Missing on the fresh look too: then it counts (and is noted) as before.
+    dev2, notes2 = sim.SimDevice(seed=1), []
+    w2 = _walls(templates, dev2, notes2)
+    real2, calls2 = w2._open_wall, []
+
+    def gone(thr, before, use, quiet=False):
+        calls2.append(quiet)
+        if len(calls2) >= 2:
+            w2.no_wall_row = True
+            if not quiet:
+                w2.note("Walls: no Wall row found in the builder menu")
+            return None
+        return real2(thr, before, use, quiet)
+
+    w2._open_wall = gone
+    assert w2.run() == 1 and w2.no_wall_row and calls2 == [False, True, False]

@@ -94,8 +94,9 @@ class WallUpgrader:
             last = now
         return last
 
-    def _open_wall(self, thr: float, before: Loot, use: list[str]):
-        """True once a wall is selected. None when walls should stop (already noted)."""
+    def _open_wall(self, thr: float, before: Loot, use: list[str], quiet: bool = False):
+        """True once a wall is selected. None when walls should stop (already noted; with
+        quiet, a missing Wall row only sets no_wall_row and isn't noted)."""
         """Open the builder menu and tap the first 'Wall' entry. Scrolls if needed.
 
         Only scrolls and closes once the menu is confirmed open: its close X
@@ -137,10 +138,12 @@ class WallUpgrader:
             x, y = self.c.p("builder_list")
             dy = self.c.scale(0, 250)[1]
             self.d.swipe(x, y + dy, x, y - dy, ms=500, wait=0.6)
+        self.no_wall_row = True
+        path = self._debug_shot("no_row")
         if find_one(self.d.screenshot(), self.t.get("builder_window"), thr):
             self.d.tap(*self.c.p("builder_close"), wait=0.5, allow=True)
-        self.no_wall_row = True
-        self.note("Walls: no Wall row found in the builder menu")
+        if not quiet:
+            self.note(f"Walls: no Wall row found in the builder menu (screenshot: {path})")
         return None
 
     def _wait_for_builder(self, thr: float, timeout: float = 3.0) -> bool:
@@ -380,8 +383,20 @@ class WallUpgrader:
             use = resources_to_use(before.gold, before.elixir, w)
             if not use:
                 break
-            if not self._open_wall(thr, before, use):
-                break
+            # After an upgrade the game leaves the builder panel open, and the Wall row
+            # was sometimes missing from it although walls were left (logan's run on
+            # 2026-12-03: the bot then stopped for "no walls left"). So a miss right after
+            # an upgrade gets one more look in a freshly opened panel before it counts.
+            if not self._open_wall(thr, before, use, quiet=done > 0):
+                if not (done > 0 and self.no_wall_row):
+                    break
+                log.info("Walls: no Wall row right after an upgrade, opening the builder "
+                         "menu again")
+                self.no_wall_row = False
+                self._close_builder(thr)
+                self._wait(1.0)
+                if not self._open_wall(thr, before, use):
+                    break
             pay = self._pick(use, before)
             if pay is None:
                 self.note(f"Walls: the next wall costs {self.row_price:,}, more than there is "
