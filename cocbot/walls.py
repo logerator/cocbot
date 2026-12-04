@@ -6,7 +6,8 @@ import time
 
 from .coords import Coords
 from .loot import Loot
-from .vision import Templates, crop, find_all, find_one, find_one_scaled, read_number
+from .vision import (Templates, crop, find_all, find_one, find_one_scaled, has_digit_templates,
+                     read_number)
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class WallUpgrader:
         self.next_resource = next_resource  # resource: alternate. The bot keeps it between passes
         self.no_wall_row = False  # the builder menu opened but had no Wall row at all
         self.row_price = None     # price on the Wall row just tapped (None = unreadable)
+        self.walls_count = None   # walls left on the Wall rows seen ("Wall x 281"), for stats
         self.d = device
         self.c = coords
         self.t = templates
@@ -130,6 +132,7 @@ class WallUpgrader:
                 break    # the last scroll didn't move the list: its end, all of it seen
             last = img
             if hit:
+                self.row_price = price
                 if price and not self._affordable(price, before, use):
                     self.note(f"Walls: the next wall costs {price:,}, more than there is to "
                               "spend above the keep amounts")
@@ -199,6 +202,7 @@ class WallUpgrader:
         hits = [h for h in find_all(img, self.t.get("builder_wall_entry"), thr) if h[1] <= bottom]
         if not hits:
             return None, None
+        self.walls_count = self._wall_count(img, hits)
         ox, oy, w, h = self.c.regions["wall_row_price"]
         tess = self.cfg["connection"].get("tesseract_cmd")
         priced = []
@@ -213,6 +217,20 @@ class WallUpgrader:
                 self.note("Walls: couldn't read the Wall row prices, using the lowest row")
             return max(priced, key=lambda p: p[1])[2], None
         return priced[0][2], priced[0][0]
+
+    def _wall_count(self, img, hits) -> int | None:
+        """Walls left on the visible Wall rows: "Wall x 281" counts 281, a plain "Wall" 1.
+        Only for the dashboard, so a misread does no harm."""
+        if not has_digit_templates(self.t, "scout_digit"):
+            return None
+        ox, oy, w, h = self.c.regions.get("wall_row_count", (32, -14, 90, 30))
+        total = 0
+        for x, y, _ in hits:
+            dx, dy = self.c.scale(ox, oy)
+            pw, ph = self.c.scale(w, h)
+            n = read_number(img, (x + dx, y + dy, pw, ph), None, self.t, prefixes=("scout_digit",))
+            total += n if n and n < 10_000 else 1
+        return total
 
     def _settled_screenshot(self, tries: int = 6):
         """A screenshot taken once the builder list has stopped scrolling.

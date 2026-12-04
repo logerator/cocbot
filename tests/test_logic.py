@@ -845,3 +845,68 @@ def test_the_whole_builder_list_is_searched_for_the_wall_row(templates, monkeypa
     w._cheapest_wall_row = rows_at(row_after=99, list_end=5)   # no Wall row at all
     assert w._open_wall(0.8, Loot(5_000_000, 5_000_000, 0), ["gold"]) is None
     assert w.no_wall_row and len(swipes) == 6 and shots == ["no_row"]   # stopped at the end
+
+
+def test_tracker_keeps_history_walls_search_and_time_stats(tmp_path):
+    now = [0.0]
+    t = LootTracker(clock=lambda: now[0], lifetime_path=tmp_path / "life.json")
+    t.start()
+    t.phase("searching")
+    now[0] = 30
+    t.record_search(skipped=3, seconds=30)
+    t.phase("attacking")
+    now[0] = 90
+    t.record_attack(Loot(500_000, 400_000, 2_000), available=Loot(900_000, 800_000, 5_000),
+                    side="bottom left", star=True, seconds=60, skips=3)
+    t.phase("walls")
+    t.record_walls_seen(281, 1_500_000)
+    t.record_wall(Loot(0, 1_500_000, 0))
+    t.record_wall(Loot(1_500_000, 0, 0))
+    now[0] = 120
+    s = t.snapshot()
+    assert s["history"][0]["side"] == "bottom left" and s["history"][0]["star"] is True
+    assert s["history"][0]["available"]["gold"] == 900_000 and s["history"][0]["seconds"] == 60
+    assert s["timeline"][-1][1]["gold"] == 500_000
+    assert s["walls"]["gold"] == 1 and s["walls"]["elixir"] == 1 and s["walls"]["left"] == 279
+    assert s["walls"]["price"] == 1_500_000 and s["walls"]["finish_hours"] > 0
+    assert s["search"]["skipped"] == 3 and s["search"]["avg_seconds"] == 30
+    assert s["phases"]["searching"] == 30 and s["phases"]["attacking"] == 60
+    assert s["phases"]["walls"] == 30
+    t.pause()
+    # lifetime totals survive into the next run
+    t2 = LootTracker(lifetime_path=tmp_path / "life.json")
+    t2.record_attack(Loot(100, 0, 0))
+    life = t2.lifetime()
+    assert life["attacks"] == 2 and life["gold"] == 500_100 and life["walls"] == 2
+    assert abs(life["hours"] - 120 / 3600) < 0.01
+
+
+def test_log_lines_get_colours():
+    from cocbot.bot import line_level
+    assert line_level("Error: Results screen never appeared") == "error"
+    assert line_level("Walls: no Wall row found in the builder menu") == "warn"
+    assert line_level("Won 500,000g 400,000e 2,000d") == "good"
+    assert line_level("Ending battle: first star earned") == "info"
+
+
+def test_phone_page_serves_the_stats():
+    import json
+    import urllib.request
+    from cocbot import web
+    srv = web.serve(lambda: {"status": "Running", "attacks": 3}, 0, host="127.0.0.1")
+    port = srv.server_address[1]
+    try:
+        page = urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode()
+        assert "/api/stats" in page
+        stats = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stats").read())
+        assert stats == {"status": "Running", "attacks": 3}
+    finally:
+        srv.shutdown()
+
+
+def test_bot_snapshot_has_the_countdown(templates):
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["stop_after"] = {"walls": 5, "minutes": 30}
+    s = bot.snapshot()
+    assert s["stop"]["walls_left"] == 5 and s["stop"]["minutes"] == 30
+    assert "history" in s and "lifetime" in s and s["running"] is False
