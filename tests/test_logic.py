@@ -1210,3 +1210,29 @@ def test_a_full_elixir_cart_is_found_and_its_amount_read():
     assert bb.cart_amount(cv2.imread(str(up / "bb_cart_window_empty.jpg"))) == 0
     home = cv2.imread(str(up / "bb_home_full_cart.png"))   # elixir bubble over the cart
     assert find_one_scaled(home, real.get("bb_elixir_cart"), 0.8, scales=(1.0, 0.9, 0.8))
+
+
+def test_elixir_cart_out_of_view_zooms_out_and_scrolls_up_first(templates, monkeypatch):
+    from cocbot.builder import BuilderBase
+    dev = sim.SimDevice(seed=3, start="builder")
+    bot = _bb_bot(templates, dev)
+    moves = []
+    monkeypatch.setattr(dev, "swipe", lambda *a, **k: moves.append(a))
+    bb = BuilderBase(bot)
+    looks = iter([None, (950, 215)])              # not in view, then found after the pan
+    monkeypatch.setattr(bb, "find_cart", lambda img: next(looks))
+    zooms = dev.zooms
+    bb.collect_cart()
+    assert dev.zooms == zooms + 1 and moves and moves[0][3] > moves[0][1]   # dragged down
+    assert dev.cart_collected == 400_000 and dev.state == "bb_home"
+
+
+def test_cart_elixir_is_the_builder_base_elixir_rate():
+    now = [0.0]
+    t = LootTracker(clock=lambda: now[0])
+    t.start()
+    t.set_mode("builder")
+    t.record_cart(511_000)
+    now[0] = 1800
+    assert t.builder_per_hour().elixir == 1_022_000
+    assert t.snapshot()["builder"]["won"]["elixir"] == 511_000

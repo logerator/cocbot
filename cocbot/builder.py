@@ -26,6 +26,11 @@ REQUIRED = ["bb_btn_attack", "bb_btn_find_now", "bb_battle",
 EDGES = ["top_left", "top_right", "bottom_left", "bottom_right"]
 HERO_ABILITY_EVERY = 6.0   # s between taps on the hero's card (fires its ability when ready)
 CART_THRESHOLD = 0.8       # the cart is a 3D object on varying ground: matched at 0.95+
+# The cart's size depends on the zoom: fully zoomed out it is smaller than in the
+# screenshots the templates were cut from.
+CART_SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.55, 0.5, 0.45, 1.1, 1.2)
+CART_ZOOM_TICKS = 15
+CART_SCROLL = ((800, 260), (800, 640))   # drag from open ground above the base, downward
 
 
 def collect_ready(img, coords) -> bool:
@@ -80,8 +85,10 @@ class BuilderBase:
 
         The cart fills with defense rewards (elixir for the village, up to 1.6M). Its
         Collect button is grey while it's empty, so nothing is tapped then. The cart is
-        found by its picture at a few sizes (the camera zoom varies); off screen, it's
-        skipped until next time rather than searched for.
+        found by its picture at a few sizes. It's only in view with the camera zoomed all
+        the way out and scrolled up (logan, 2026-12-04), so when it isn't found the bot
+        does that (mouse wheel, then a drag down on the open ground above the base) and
+        looks again; still nothing, and it's skipped until next time.
         """
         b = self.bot
         every = float(b.settings()["builder_base"].get("cart_every_minutes", 30) or 0)
@@ -89,9 +96,15 @@ class BuilderBase:
         if every <= 0 or (last is not None and time.monotonic() - last < every * 60):
             return
         b._cart_checked = time.monotonic()
-        img = b.d.screenshot()
-        hit = find_one_scaled(img, b.t.get("bb_elixir_cart", warn=False), CART_THRESHOLD,
-                              scales=(1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 1.1, 1.2))
+        hit = self.find_cart(b.d.screenshot())
+        if not hit and hasattr(b.d, "zoom_out"):
+            b.emit("status", "Builder base: zooming out to find the Elixir Cart")
+            b.d.zoom_out(CART_ZOOM_TICKS,
+                         bool(b.cfg["connection"].get("zoom_with_ctrl", False)))
+            # Dragging the ground down scrolls the camera up, toward the cart. Nothing is
+            # selected on the builder base home, so a drag only moves the camera.
+            b.d.swipe(*b.c.scale(*CART_SCROLL[0]), *b.c.scale(*CART_SCROLL[1]), wait=1.0)
+            hit = self.find_cart(b.d.screenshot())
         if not hit:
             b.emit("log", "Elixir Cart not in view; trying again later")
             return
@@ -117,6 +130,10 @@ class BuilderBase:
         else:
             b.emit("log", "Elixir Cart is empty")
         b.go_home("bb_home")   # closes the window (its X, once it's surely the cart)
+
+    def find_cart(self, img):
+        return find_one_scaled(img, self.bot.t.get("bb_elixir_cart", warn=False),
+                               CART_THRESHOLD, scales=CART_SCALES)
 
     def cart_amount(self, img) -> int | None:
         """The elixir in the cart, from "511000 / 1600000" under Defense Rewards."""

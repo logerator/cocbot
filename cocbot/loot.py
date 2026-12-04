@@ -179,10 +179,10 @@ class LootTracker:
 
     def builder_per_hour(self) -> Loot:
         with self._lock:
-            h, n = self._mode_hours("builder"), self.bb_won
+            h, n, cart = self._mode_hours("builder"), self.bb_won, self.cart_elixir
         if h <= 0:
             return Loot()
-        return Loot(round(n.gold / h), round(n.elixir / h), 0)
+        return Loot(round(n.gold / h), round(cart / h), 0)   # elixir: the Elixir Cart
 
     def record_wall(self, cost: Loot) -> None:
         with self._lock:
@@ -314,7 +314,9 @@ class LootTracker:
                            "avg_skips": self.skipped / self.searches if self.searches else None},
                 "phases": phases,
                 "mode": self._mode,
-                "builder": {"attacks": self.bb_attacks, "won": asdict(self.bb_won),
+                # elixir = what the Elixir Cart brought in (battles pay gold only)
+                "builder": {"attacks": self.bb_attacks,
+                            "won": asdict(Loot(self.bb_won.gold, self.cart_elixir, 0)),
                             "trophies": self.bb_trophies, "carts": self.cart_collected,
                             "cart_elixir": self.cart_elixir,
                             "per_hour": asdict(bb_ph),
