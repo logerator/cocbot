@@ -84,6 +84,7 @@ CONFIRM_THRESHOLD = 0.9
 
 # The star bonus crate's middle, this many px (1600x900) below its "Tap!" label.
 REWARD_CRATE_BELOW = 280
+REWARD_CRATE_TAPS = 4  # taps that open it, done in a row
 
 # go_home presses a recognised close X on an unknown screen at most this many times
 # before it stops with the stuck screenshot.
@@ -565,7 +566,9 @@ class Bot:
             if name == "reward_crate":
                 # the crate sits below its "Tap!" label; a few taps open it
                 x, y = find_one(img, self.t.get("reward_tap"), self.thr())
-                self.d.tap(x, y + self.c.scale(0, REWARD_CRATE_BELOW)[1], wait=0.8)
+                y += self.c.scale(0, REWARD_CRATE_BELOW)[1]
+                for i in range(REWARD_CRATE_TAPS):  # it takes four taps: no need to look between
+                    self.d.tap(x, y, wait=0.35 if i < REWARD_CRATE_TAPS - 1 else 1.0)
                 continue
             if name == "reward_done":
                 self.emit("log", "Opened the star bonus reward; pressing Continue")

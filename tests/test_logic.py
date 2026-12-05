@@ -1816,20 +1816,24 @@ def test_star_bonus_crate_is_tapped_open_then_continue(templates, tmp_path):
         def resolution(self):
             return 1600, 900
 
+        screens_seen_on_crate = 0
+
         def screenshot(self):
+            self.screens_seen_on_crate += self.state == "crate"
             return {"crate": crate, "done": done, "home": home}[self.state].copy()
 
         def tap(self, x, y, wait=None):
             self.taps.append((x, y))
             if self.state == "crate" and (x, y) == (label[0], label[1] + 280):
                 self.crate_taps += 1
-                if self.crate_taps == 3:
+                if self.crate_taps == 4:
                     self.state = "done"
             elif self.state == "done" and (x, y) == cont:
                 self.state = "home"
     dev = Dev()
     assert _bot(tpl, dev).go_home() == "home"
-    assert dev.crate_taps == 3 and dev.taps[-1] == cont
+    assert dev.crate_taps == 4 and dev.taps[-1] == cont
+    assert dev.screens_seen_on_crate == 1          # four taps from one look
 
 
 @pytest.mark.parametrize("name,tpl", [("reward_crate_1", "reward_tap"),
