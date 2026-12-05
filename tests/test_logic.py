@@ -1704,3 +1704,104 @@ def test_each_role_has_its_own_stretch_of_the_edge():
     assert army.area("main") == (0.5, 0.9) and army.area("tank") == (0.35, 0.65)
     with pytest.raises(ValueError):
         Army.from_dict({"name": "t", "strategy": "one_side", "drop_areas": {"wizard": [0, 1]}})
+
+
+def _unknown_screen_bot(templates, tmp_path, with_x):
+    import shutil
+    import cv2
+    import numpy as np
+    from pathlib import Path
+    for f in Path(templates.folder).glob("*.png"):
+        shutil.copy(f, tmp_path)
+    shipped = Path(__file__).resolve().parent.parent / "templates"
+    for f in shipped.glob("btn_close_x*.png"):
+        shutil.copy(f, tmp_path)
+    tpl = vision.Templates(tmp_path)
+    unknown = np.full((900, 1600, 3), 90, np.uint8)
+    x = _paste(unknown, cv2.imread(str(shipped / "btn_close_x_2.png")), 1452, 104) if with_x else None
+    home = np.full((900, 1600, 3), 90, np.uint8)
+    _paste(home, tpl.get("btn_attack")[0], 40, 760)
+
+    class Dev:
+        taps, state = [], "unknown"
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return (unknown if self.state == "unknown" else home).copy()
+
+        def tap(self, px, py, wait=None):
+            self.taps.append((px, py))
+            if (px, py) == x:
+                self.state = "home"
+    dev = Dev()
+    b = _bot(tpl, dev)
+    b._remeasure = lambda: False
+    return b, dev, x
+
+
+def test_unknown_screen_with_a_close_x_gets_closed(templates, tmp_path):
+    b, dev, x = _unknown_screen_bot(templates, tmp_path, with_x=True)
+    assert b.go_home() == "home"
+    assert dev.taps == [x]
+
+
+def test_unknown_screen_without_an_x_still_stops_without_tapping(templates, tmp_path, monkeypatch):
+    b, dev, _ = _unknown_screen_bot(templates, tmp_path, with_x=False)
+    monkeypatch.setattr(b, "stuck", lambda what, img=None: RuntimeError(what))
+    with pytest.raises(RuntimeError, match="recognise"):
+        b.go_home()
+    assert dev.taps == []
+
+
+def test_star_bonus_crate_is_tapped_open_then_continue(templates, tmp_path):
+    import shutil
+    import cv2
+    import numpy as np
+    from pathlib import Path
+    for f in Path(templates.folder).glob("*.png"):
+        shutil.copy(f, tmp_path)
+    shipped = Path(__file__).resolve().parent.parent / "templates"
+    for n in ("reward_tap", "btn_continue"):
+        shutil.copy(shipped / f"{n}.png", tmp_path)
+    tpl = vision.Templates(tmp_path)
+    crate = np.full((900, 1600, 3), 70, np.uint8)
+    label = _paste(crate, cv2.imread(str(shipped / "reward_tap.png")), 730, 160)
+    done = np.full((900, 1600, 3), 70, np.uint8)
+    cont = _paste(done, cv2.imread(str(shipped / "btn_continue.png")), 697, 755)
+    home = np.full((900, 1600, 3), 70, np.uint8)
+    _paste(home, tpl.get("btn_attack")[0], 40, 760)
+
+    class Dev:
+        taps, state, crate_taps = [], "crate", 0
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return {"crate": crate, "done": done, "home": home}[self.state].copy()
+
+        def tap(self, x, y, wait=None):
+            self.taps.append((x, y))
+            if self.state == "crate" and (x, y) == (label[0], label[1] + 280):
+                self.crate_taps += 1
+                if self.crate_taps == 3:
+                    self.state = "done"
+            elif self.state == "done" and (x, y) == cont:
+                self.state = "home"
+    dev = Dev()
+    assert _bot(tpl, dev).go_home() == "home"
+    assert dev.crate_taps == 3 and dev.taps[-1] == cont
+
+
+@pytest.mark.parametrize("name,tpl", [("reward_crate_1", "reward_tap"),
+                                      ("reward_crate_2", "reward_tap"),
+                                      ("reward_continue", "btn_continue")])
+def test_star_bonus_templates_match_logans_screens(name, tpl):
+    """Crops of logan's star bonus screens: two different crates under the same "Tap!"."""
+    import cv2
+    from cocbot.vision import find_one
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.png"))
+    t = vision.Templates(Path(__file__).parent.parent / "templates")
+    assert find_one(img, t.get(tpl), 0.9)
