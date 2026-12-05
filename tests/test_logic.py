@@ -1929,3 +1929,43 @@ def test_builder_base_star_bonus_popup_gets_its_okay(tmp_path):
     t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
     assert find_one(img, t.get("bb_star_bonus"), 0.9)
     assert find_one(img, t.get("bb_star_bonus_okay"), 0.9)
+
+
+class _PopupScreens:
+    """logan's builder base with the "Notifications: All Builders are busy" popup over it."""
+
+    def __init__(self):
+        import cv2
+        self.popup = cv2.imread(str(FIXTURES / "bb_notify_popup.jpg"))
+        self.home = cv2.imread(str(FIXTURES / "bb_walls_home.jpg"))
+        self.open, self.taps = True, []
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        return self.popup if self.open else self.home
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((x, y))
+        if 560 < x < 750 and 570 < y < 650:      # Not now
+            self.open = False
+
+
+def test_notifications_popup_is_dismissed_with_not_now():
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    dev = _PopupScreens()
+    bot = _bot(real, dev)
+    assert bot.screen()[0] == "notify_popup"     # not bb_home, though Battle shows through
+    assert bot.go_home("bb_home") == "bb_home"
+    assert len(dev.taps) == 1 and not dev.open
+
+
+def test_popup_over_a_known_screen_falls_back_to_its_close_x():
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    dev = _PopupScreens()
+    real._cache["btn_not_now"] = []              # as if Not now weren't recognised
+    bot = _bot(real, dev)
+    assert bot.clear_popup(dev.popup)
+    x, y = dev.taps[-1]
+    assert abs(x - 1126) < 15 and abs(y - 243) < 15   # the popup's red X

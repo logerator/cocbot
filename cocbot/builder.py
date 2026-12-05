@@ -395,11 +395,17 @@ class BuilderBase:
         b.tracker.phase("searching")
         b.emit("status", "Builder base: finding a match")
         started = time.monotonic()
-        for _ in range(3):
+        for attempt in range(3):
             b.tap_tpl("bb_btn_attack", "bb_attack_button", wait=1.5)
             img = b.wait_for("bb_match", timeout=6)
             if img is None:
-                if b.screen()[0] == "bb_home":  # the tap was ignored: press Battle again
+                name, shot = b.screen()
+                if name == "notify_popup" or (name == "bb_home" and attempt > 0):
+                    # a popup over the builder base swallows the tap while Battle still shows
+                    # through the dim: Not now / its close X, then Battle again
+                    b.clear_popup(shot)
+                    continue
+                if name == "bb_home":  # the tap was ignored: press Battle again
                     continue
                 raise b.stuck("Pressed Battle on the builder base but the Start Attack "
                               "window didn't show.")
