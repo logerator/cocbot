@@ -141,6 +141,16 @@ def test_detect_insets_finds_play_games_chrome():
     assert detect_insets(_play_games_frame()) == (64, 39, 0, 0)
 
 
+def test_detect_insets_steps_over_a_2px_tinted_border():
+    """Laptop at 200% scaling: the window border is 2px of warm grey, not 1px."""
+    from cocbot.winmath import detect_insets
+    img = _play_games_frame()
+    img[:2, :] = img[:, :2] = (41, 35, 31)
+    assert detect_insets(img) == (64, 39, 0, 0)
+    img[:3, :] = img[:, :3] = (41, 35, 31)
+    assert detect_insets(img) == (64, 39, 0, 0)
+
+
 def test_detect_insets_without_chrome_and_on_dark_screens():
     import numpy as np
     from cocbot.winmath import detect_insets
