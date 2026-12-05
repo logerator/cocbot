@@ -86,6 +86,12 @@ CONFIRM_THRESHOLD = 0.9
 REWARD_CRATE_BELOW = 280
 REWARD_CRATE_TAPS = 4  # taps that open it, done in a row
 
+# "No walls left" needs this many wall passes in a row without a Wall row, and is never
+# concluded while the last Wall row read showed at least WALLS_SEEN_NOT_DONE walls: a
+# missed row once ended wall upgrading with "Wall x 259" still in the list.
+NO_WALL_ROW_PASSES = 3
+WALLS_SEEN_NOT_DONE = 10
+
 # go_home presses a recognised close X on an unknown screen at most this many times
 # before it stops with the stuck screenshot.
 MAX_X_PRESSES = 2
@@ -196,6 +202,7 @@ class Bot:
         self._thread: threading.Thread | None = None
         self._wall_next = "gold"   # walls.resource: alternate
         self._no_wall_rows = 0     # wall passes in a row whose builder menu had no Wall row
+        self._walls_seen = None    # walls left on the last Wall row read ("Wall x 259")
         self._filling = False      # walls are done: farming until the storages are full
         self._fill_last = None     # (gold, elixir) in storage and won so far, last look
         self._fill_full: dict[str, int] = {}  # resource -> looks in a row it didn't grow
@@ -662,14 +669,22 @@ class Bot:
         if n:
             self.emit("log", f"Upgraded {n} wall(s)")
         self._no_wall_rows = self._no_wall_rows + 1 if w.no_wall_row else 0
+        if getattr(w, "walls_count", None) is not None:
+            self._walls_seen = w.walls_count
         self.go_home()
-        if self._no_wall_rows >= 2 and s["walls"].get("stop_when_done", True):
-            # The builder menu only lists what can still be upgraded: no Wall row twice in a
-            # row means every wall is maxed for this Town Hall.
+        if self._no_wall_rows >= NO_WALL_ROW_PASSES and self._walls_seen is not None \
+                and self._walls_seen >= WALLS_SEEN_NOT_DONE and self._no_wall_rows % 3 == 0:
+            self.emit("log", f"Walls: no Wall row found {self._no_wall_rows} times in a row, but "
+                             f"the last one read showed {self._walls_seen} walls left, so the "
+                             "bot keeps upgrading walls")
+        if self._no_wall_rows >= NO_WALL_ROW_PASSES and s["walls"].get("stop_when_done", True) \
+                and (self._walls_seen is None or self._walls_seen < WALLS_SEEN_NOT_DONE):
+            # The builder menu only lists what can still be upgraded: no Wall row three
+            # passes in a row means every wall is maxed for this Town Hall.
             if not s["walls"].get("fill_when_done", True):
                 self.finish("No walls left to upgrade (no Wall row in the builder menu "
-                            "twice in a row), so the bot stops.")
-            self.emit("log", "No walls left to upgrade (no Wall row in the builder menu twice "
+                            "3 times in a row), so the bot stops.")
+            self.emit("log", "No walls left to upgrade (no Wall row in the builder menu 3 times "
                              "in a row). Farming until the gold and elixir storages are full, "
                              "then stopping.")
             self._filling = True

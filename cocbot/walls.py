@@ -28,7 +28,10 @@ BUTTON_SCALES = tuple(round(0.9 + 0.025 * i, 3) for i in range(11))  # 0.9 .. 1.
 SELECT_TIMEOUT = 5.0  # the camera glides to the wall before its label and buttons show
 DIALOG_TIMEOUT = 5.0  # the game can take a few seconds to open a dialog or spend loot
 PANEL_SHIFT = 435     # px the builder panel pushes the resource bars to the left
-ROW_BOTTOM = 750      # a Wall row whose word sits lower than this is cut off by the list's end
+ROW_BOTTOM = 765      # a Wall row whose word sits lower than this is cut off by the list's end
+# Once the list can't scroll any further, rows down to here count: the last row ("Wall x
+# 259" with its word at y=750) sits there for good, and was missed as "cut off".
+ROW_BOTTOM_AT_END = 795
 # How far the builder list gets scrolled looking for a Wall row. The list stops moving at
 # its end, which ends the search sooner. When neither resource covers a wall, the game
 # moves the Wall row from "Suggested upgrades" down into "Other upgrades", below every
@@ -164,7 +167,11 @@ class WallUpgrader:
                 hit, price, img = self._cheapest_wall_row(thr)
                 first = img if first is None else first
                 if not hit and last is not None and self._same_list(last, img):
-                    break    # the last scroll didn't move the list: that end is reached
+                    # the last scroll didn't move the list: that end is reached, so a row
+                    # low in the list won't come up any further. Take it as it is.
+                    hit, price = self._cheapest_in(img, thr, at_end=True)
+                    if not hit:
+                        break
                 last = img
                 if hit:
                     self.row_price = price
@@ -237,10 +244,10 @@ class WallUpgrader:
         ca, cb = crop(a, (x, y, w, h)), crop(b, (x, y, w, h))
         return ca.shape == cb.shape and abs(ca.astype("int16") - cb.astype("int16")).mean() < 2
 
-    def _cheapest_in(self, img, thr: float):
+    def _cheapest_in(self, img, thr: float, at_end: bool = False):
         # A row cut off by the bottom of the list (its "Wall" at y=782) didn't select a
         # wall when tapped. Leave such rows out: the scroll below brings them up.
-        bottom = self.c.scale(0, ROW_BOTTOM)[1]
+        bottom = self.c.scale(0, ROW_BOTTOM_AT_END if at_end else ROW_BOTTOM)[1]
         tpls = self.t.get(self.ui["wall_entry"])
         hits = [h for h in find_all(img, tpls, thr) if h[1] <= bottom]
         if self.ui.get("name_left") and tpls:

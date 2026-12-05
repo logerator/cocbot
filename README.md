@@ -301,7 +301,7 @@ To add a new strategy, write a `plan_*` function in `attack.py` and register it 
 ```yaml
 walls:
   resource: alternate   # gold | elixir | both (gold first) | alternate (gold, elixir, gold...)
-  stop_when_done: true  # stop the bot once no Wall row shows in the builder menu twice in a row
+  stop_when_done: true  # stop the bot once no Wall row shows in the builder menu 3 times in a row
   fill_when_done: true  # ...but first keep farming until the gold and elixir storages are full
 ```
 To stop on its own, set a limit (0 = keep going). Both count from each press of
@@ -315,7 +315,9 @@ stop_after:
 
 `alternate` and `both` skip a resource the wall's price would push below its
 `keep_` amount. The builder menu only lists things that can still be upgraded,
-so if there's no Wall row twice in a row, every wall is maxed for this Town Hall.
+so if there's no Wall row 3 times in a row, every wall is maxed for this Town Hall.
+That's never concluded while the last Wall row the bot read still showed 10 or more
+walls ("Wall x 259"): a missed row then just means it tries again next pass.
 The bot then keeps farming with no more wall passes and stops once the gold and
 elixir storages are full, so they're topped up for the next Town Hall. It can't see
 the storages' capacity, so a storage counts as full when an attack won at least
