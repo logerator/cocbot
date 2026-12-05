@@ -618,9 +618,46 @@ def test_bot_stops_when_no_wall_row_shows_twice_in_a_row(templates, monkeypatch)
     monkeypatch.setattr(botmod, "WallUpgrader", NoWalls)
     bot = _bot(templates, sim.SimDevice(seed=1))
     bot.cfg["walls"]["enabled"] = True
+    bot.cfg["walls"]["fill_when_done"] = False
     bot.walls()                       # once could be a slow menu
     with pytest.raises(BotStopped):
         bot.walls()
+
+
+def test_after_walls_are_done_it_farms_until_the_storages_are_full(templates, monkeypatch):
+    import cocbot.bot as botmod
+    from cocbot.bot import BotStopped
+
+    class NoWalls:
+        def __init__(self, *a, next_resource="gold", **k):
+            self.next_resource, self.no_wall_row = next_resource, True
+        def run(self, **k): return 0
+
+    monkeypatch.setattr(botmod, "WallUpgrader", NoWalls)
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["walls"]["enabled"] = True
+    store = {"home_gold": 9_000_000, "home_elixir": 9_000_000}
+    monkeypatch.setattr(bot, "number", lambda img, region: store[region])
+    won = {"gold": 0, "elixir": 0, "dark": 0}
+    real = bot.tracker.snapshot
+    monkeypatch.setattr(bot.tracker, "snapshot", lambda: {**real(), "won": dict(won)})
+
+    def attack(gold, elixir, fits):  # an attack's loot, and how much of it fits
+        won["gold"] += gold
+        won["elixir"] += elixir
+        store["home_gold"] += min(gold, fits)
+        store["home_elixir"] += min(elixir, fits)
+    bot.walls()
+    bot.walls()                       # no Wall row twice: keeps farming, doesn't stop
+    assert bot._filling
+    attack(500_000, 500_000, 10**9)
+    bot.walls()                       # storages still growing
+    attack(500_000, 500_000, 0)
+    bot.walls()                       # full once: could be a misread
+    attack(500_000, 500_000, 0)
+    with pytest.raises(BotStopped):
+        bot.walls()                   # full twice in a row: stop
+    assert "Storages are full" in bot._stop_reason
 
 
 @pytest.mark.parametrize(
