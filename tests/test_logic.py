@@ -606,7 +606,7 @@ def test_unknown_role_is_refused():
         Army.from_dict({"name": "x", "troops": [{"slot": 0, "count": 1, "role": "heroo"}]})
 
 
-def test_bot_stops_when_no_wall_row_shows_twice_in_a_row(templates, monkeypatch):
+def test_bot_stops_when_no_wall_row_shows_three_times_in_a_row(templates, monkeypatch):
     import cocbot.bot as botmod
     from cocbot.bot import BotStopped
 
@@ -620,8 +620,47 @@ def test_bot_stops_when_no_wall_row_shows_twice_in_a_row(templates, monkeypatch)
     bot.cfg["walls"]["enabled"] = True
     bot.cfg["walls"]["fill_when_done"] = False
     bot.walls()                       # once could be a slow menu
+    bot.walls()
     with pytest.raises(BotStopped):
         bot.walls()
+
+
+def test_missed_wall_rows_dont_end_walls_while_many_were_seen(templates, monkeypatch):
+    """'Wall x 259' was in the list but missed twice, and the bot gave up on walls."""
+    import cocbot.bot as botmod
+
+    class Walls:
+        seen = [259, None, None, None, None, None]
+
+        def __init__(self, *a, next_resource="gold", **k):
+            self.next_resource = next_resource
+            self.walls_count = Walls.seen.pop(0)
+            self.no_wall_row = self.walls_count is None
+        def run(self, **k): return 0
+
+    monkeypatch.setattr(botmod, "WallUpgrader", Walls)
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["walls"]["enabled"] = True
+    for _ in range(6):
+        bot.walls()                   # never stops or switches to filling
+    assert not bot._filling
+
+
+def test_wall_row_at_the_very_end_of_the_list_counts(templates, monkeypatch):
+    import numpy as np
+    from cocbot import walls
+    from cocbot.coords import Coords
+    w = walls.WallUpgrader(sim.SimDevice(seed=1), Coords(), templates, load())
+    tw = templates.get("builder_wall_entry")[0].shape[1]
+    low = (1248 + tw // 2, 752)       # logan's last row: "Wall x 259" just above the tabs
+    monkeypatch.setattr(walls, "find_all", lambda img, t, thr: [(*low, 0.95)])
+    monkeypatch.setattr(walls, "read_number", lambda *a, **k: None)
+    img = np.zeros((900, 1600, 3), np.uint8)
+    assert w._cheapest_in(img, 0.8)[0] == low
+    deep = (low[0], 785)              # cut off while the list can still scroll...
+    monkeypatch.setattr(walls, "find_all", lambda img, t, thr: [(*deep, 0.95)])
+    assert w._cheapest_in(img, 0.8)[0] is None
+    assert w._cheapest_in(img, 0.8, at_end=True)[0] == deep   # ...but taken at the end
 
 
 def test_after_walls_are_done_it_farms_until_the_storages_are_full(templates, monkeypatch):
@@ -648,7 +687,8 @@ def test_after_walls_are_done_it_farms_until_the_storages_are_full(templates, mo
         store["home_gold"] += min(gold, fits)
         store["home_elixir"] += min(elixir, fits)
     bot.walls()
-    bot.walls()                       # no Wall row twice: keeps farming, doesn't stop
+    bot.walls()
+    bot.walls()                       # no Wall row 3 times: keeps farming, doesn't stop
     assert bot._filling
     attack(500_000, 500_000, 10**9)
     bot.walls()                       # storages still growing
@@ -894,6 +934,7 @@ def test_the_whole_builder_list_is_searched_for_the_wall_row(templates, monkeypa
     w.d.tap = lambda *a, **k: None
     w._wall_selected = lambda thr: True
     w._same_list = lambda a, b: a == b
+    w._cheapest_in = lambda img, thr, at_end=False: (None, None)  # nothing extra at the ends
     pos, swipes = [0], []
 
     def setup(start, row, end):
