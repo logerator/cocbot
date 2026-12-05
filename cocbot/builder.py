@@ -353,17 +353,18 @@ class BuilderBase:
         return hit if score >= CART_THRESHOLD else None
 
     def save_miss(self, img) -> str | None:
-        """Keep the last screen the cart wasn't found on: screenshots/cart_not_found.png."""
+        """Keep the screen the cart wasn't found on: screenshots/cart_not_found_<time>.png."""
         return self.save_shot(img, "cart_not_found")
 
     def save_shot(self, img, name: str) -> str | None:
-        """Keep the last such screen as screenshots/<name>.png, to send in."""
+        """Keep the screen as screenshots/<name>_<date>_<time>.png, to send in. Timestamped
+        so a second miss doesn't overwrite the first."""
         try:
             import cv2
             from pathlib import Path
             out = Path(__file__).resolve().parent.parent / "screenshots"
             out.mkdir(exist_ok=True)
-            path = out / f"{name}.png"
+            path = out / f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.png"
             cv2.imwrite(str(path), img)
             return str(path)
         except Exception:
