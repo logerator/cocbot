@@ -32,8 +32,8 @@ def to_absolute(sx: int, sy: int, vx: int, vy: int, vw: int, vh: int) -> tuple[i
     return nx, ny
 
 
-def detect_insets(img, dark: int = 45, frac: float = 0.5, max_frac: float = 0.25
-                  ) -> tuple[int, int, int, int]:
+def detect_insets(img, dark: int = 45, frac: float = 0.5, max_frac: float = 0.25,
+                  border: int = 4) -> tuple[int, int, int, int]:
     """Find the app's own chrome around the game picture: (left, top, right, bottom) pixels.
 
     Google Play Games draws its title bar and sidebar *inside* the window's
@@ -52,9 +52,12 @@ def detect_insets(img, dark: int = 45, frac: float = 0.5, max_frac: float = 0.25
 
     def run(values, limit):
         start = 0
-        # the window's own 1-2px grey border sits outside the chrome: step over it
-        while start < 2 and values[start] < frac and values[start + 1] >= frac:
+        # the window's own grey border (1px, 2-3px with display scaling) sits outside
+        # the chrome: step over it
+        while start < border and values[start] < frac:
             start += 1
+        if values[start] < frac:
+            return 0
         n = start
         while n < limit and values[n] >= frac:
             n += 1
