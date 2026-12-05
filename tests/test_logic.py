@@ -1412,7 +1412,8 @@ def test_cart_found_much_smaller_and_a_miss_says_how_close_it_came(tmp_path):
     real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
     bb = BuilderBase(SimpleNamespace(t=real, c=Coords()))
     for f in ("bb_home_cart.png", "bb_home_full_cart.png", "bb_home_cart_fuller.png",
-              "bb_home_cart_battle_bubble.png", "bb_home_cart_grass.png"):
+              "bb_home_cart_battle_bubble.png", "bb_home_cart_grass.png",
+              "bb_home_cart_small_elixir.png"):
         home = cv2.imread(str(FIXTURES / f))
         for z in (1.0, 0.6, 0.45):
             assert bb.find_cart(cv2.resize(home, None, fx=z, fy=z, interpolation=cv2.INTER_AREA))
@@ -1887,3 +1888,12 @@ def test_star_bonus_templates_match_logans_screens(name, tpl):
     img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.png"))
     t = vision.Templates(Path(__file__).parent.parent / "templates")
     assert find_one(img, t.get(tpl), 0.9)
+
+
+def test_builder_base_star_bonus_popup_gets_its_okay(tmp_path):
+    import cv2
+    from cocbot.vision import find_one
+    img = cv2.imread(str(FIXTURES / "bb_star_bonus.png"))
+    t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    assert find_one(img, t.get("bb_star_bonus"), 0.9)
+    assert find_one(img, t.get("bb_star_bonus_okay"), 0.9)

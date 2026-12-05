@@ -50,6 +50,7 @@ SCREENS = [
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("reward_crate", "reward_tap"),     # star bonus crate: "Tap!" above it until it opens
     ("reward_done", "btn_continue"),    # what the crate held: press Continue
+    ("bb_star_bonus", "bb_star_bonus"), # builder base "Star Bonus!" popup: press its Okay
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
     ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
@@ -576,6 +577,14 @@ class Bot:
                 y += self.c.scale(0, REWARD_CRATE_BELOW)[1]
                 for i in range(REWARD_CRATE_TAPS):  # it takes four taps: no need to look between
                     self.d.tap(x, y, wait=0.35 if i < REWARD_CRATE_TAPS - 1 else 1.0)
+                continue
+            if name == "bb_star_bonus":
+                ok = find_one(img, self.t.get("bb_star_bonus_okay", warn=False), CONFIRM_THRESHOLD)
+                if ok:
+                    self.emit("log", "Builder base Star Bonus collected; pressing Okay")
+                    self.d.tap(*ok, wait=1.2)
+                else:
+                    self.wait(1.0)  # the button pops in after the title
                 continue
             if name == "reward_done":
                 self.emit("log", "Opened the star bonus reward; pressing Continue")

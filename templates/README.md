@@ -34,6 +34,7 @@ recognises, so a missing template means it stops instead of guessing.
 | `btn_surrender.png` | "Surrender" button (same spot, once troops are down) | detecting a battle in progress |
 | `btn_okay.png` | "Okay" on the "Surrender?" dialog (optional) | confirming a surrender |
 | `btn_close_x.png`, `btn_close_x_2.png` | **shipped with the bot**: the game's red close X (builder panel size and My Army size) | **recovery**: on a screen the bot doesn't recognise, it presses a close X it clearly sees (strong match on 2 frames, red around it), at most twice, before stopping |
+| `bb_star_bonus.png`, `bb_star_bonus_okay.png` | **shipped with the bot**: the builder base "Star Bonus!" title and its Okay | the bot presses Okay |
 | `reward_tap.png`, `btn_continue.png` | **shipped with the bot**: the "Tap!" over the star bonus crate, and Continue on what it held | the bot taps the crate below "Tap!" four times in a row, then presses Continue |
 | `confirm_attack.png`, `btn_cancel.png` | **shipped with the bot**: the "Confirm Attack" title and its Cancel button | **safety**: that dialog means a Ranked Battle attack. The bot presses Cancel and closes the army window, never Attack! |
 | `btn_return_home.png` | "Return Home" on the results screen | detecting results |
