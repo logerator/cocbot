@@ -245,6 +245,8 @@ upgrade), because it's an investment, not a loss.
   spell_depth: [0.60, 0.75]    # first spell type lands 60-75% of the way to the centre (default)
   spell_depth_step: [0.12, 0.18]  # each later type (freeze after rage) this much deeper (default)
   hero_spacing: [0.05, 0.10]   # heroes: a spot each, 5-10% of the edge apart (default)
+  drop_areas:                  # optional: change any role's stretch of the edge (see below)
+    main: [0.15, 0.85]
   troops:                      # slot = position in the battle bar, 0 = leftmost
     - {slot: 0, count: 12, role: main}     # balloons
     - {slot: 1, count: 12, role: main}     # dragons
@@ -258,11 +260,19 @@ upgrade), because it's an investment, not a loss.
 ```
 Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero` →
 `cleanup` → `spell`.
+- **Drop areas** (one_side): each role drops on its own stretch of the attacked edge,
+  given as shares of the edge's length (0 = one end, 1 = the other). Defaults:
+  `tank` 0.35-0.65 (three spots), `siege` 0.45-0.55 (a random spot), `support`
+  0.40-0.60, `main` 0.15-0.85, `hero` 0.30-0.70. `cleanup` uses the other edges and
+  spells keep their own spread. Change any of them per army with `drop_areas:`. No
+  stretch reaches the edge's very ends: the bottom-right edge ends under the Shop
+  button, which the bot never taps. If a drop spot still lands in a no-tap zone, it's
+  moved a few pixels toward the base, or skipped, instead of stopping the bot.
 - **Heroes** each drop where the troops go in, on their own spot a random
   `hero_spacing` apart (one_side; with edge_spread each hero gets its own edge). About a second later the bot taps
   their card again, which fires the ability right away (`battle.hero_ability_after`,
   default 1.0 s).
-- **Damage troops** (`main`, one_side) each get their own spot along the edge, around
+- **Damage troops** (`main`, one_side) each get their own spot in their stretch, around
   its middle, a random `spacing` apart (default 2-5% of the edge's length, new gaps
   every attack). With more troops than fit, the extra ones share the spots.
 - **Spells** are cast a few seconds after the troops (`delay`, default 4 s per spell
