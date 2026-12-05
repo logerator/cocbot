@@ -81,18 +81,26 @@ much higher than real ones.
    install Clash of Clans, and start the game. Run it **windowed, not full
    screen**.
 3. **Window:** the bot finds the window whose title contains
-   `connection.window_title` ("Clash of Clans"). On start it resizes the window
-   so the game picture is exactly `game_size` (1600x900). The Play Games title
+   `connection.window_title` ("Clash of Clans"). The window can be any size
+   (maximised is fine): screenshots are scaled to `game_size` (1600x900) and
+   clicks scaled back. It's left alone unless you set
+   `connection.resize_window: true`, which resizes it so the game picture is
+   exactly `game_size` (never while maximised). The Play Games title
    bar, sidebar and any black bars are measured fresh every time you run
    `python main.py` (the same as `--capture --remeasure`), so have the game on
    the home screen when you start it. Play Games changes them with the
    window's state. Only flat black/grey edges count. Pressing Start measures
    again, and so does a screen the bot doesn't recognise, once, before it
    stops; those two keep the last good result (`window_insets.json`) when the
-   new one isn't 16:9. The window is only resized if the size is wrong, and
-   it's never moved.
-   If your screen is too small for 1600x900, set `game_size: [1280, 720]`
-   (it has to stay 16:9).
+   new one isn't 16:9. The window is never moved.
+   **The game has to be 16:9.** Play Games picks the game's shape from your
+   *main display* when the game starts, and never changes it after: on a
+   16:9 monitor that's 16:9, but on a 3:2 laptop screen (2736x1824, Surface)
+   or a 16:10 one the game is 3:2 or 16:10, and resizing the window only adds
+   black bars. The bot then logs "not 16:9". Fix: set the main display to a
+   16:9 resolution (Settings > System > Display, e.g. 1920x1080), quit Play
+   Games fully (tray icon > Quit), start Clash of Clans, then set the display
+   back; the game keeps its 16:9 shape until it's restarted.
 4. **Keep the window visible.** Screenshots are copied from the screen, so
    the game can't be minimised, covered, or hanging off the edge of a
    monitor. It can be on any monitor and doesn't need a screen to itself.
@@ -153,8 +161,9 @@ through `ctypes`:
   columns at the edges count as chrome when most of their pixels are flat,
   neutral near-black, after stepping over the 1px grey window border. Dark game
   areas like the battle troop bar are tinted, so they don't count. Everything else (screenshots, clicks, `resolution()`) uses
-  only the game picture inside. `SetWindowPos` then resizes the window, measures,
-  and corrects until the game picture is exactly `game_size`.
+  only the game picture inside, scaled to `game_size`. With `resize_window: true`,
+  `SetWindowPos` resizes the window, measures, and corrects until the game picture
+  is exactly `game_size`.
 - **Capture:** `GetClientRect` + `ClientToScreen` locate the game picture on
   screen. `BitBlt` copies it from the desktop DC into a bitmap, and `GetDIBits`
   writes the pixels straight into a numpy array (BGRA → BGR). Copying from the

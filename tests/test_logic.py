@@ -160,6 +160,28 @@ def test_detect_insets_letterbox_counts_but_tinted_dark_bar_does_not():
     assert detect_insets(game) == (0, 0, 0, 0)
 
 
+def test_detect_insets_on_a_3_2_game_in_a_16_9_window():
+    """Laptop case: Play Games started the game at 3:2, then the window was made 16:9."""
+    import numpy as np
+    from cocbot.winmath import aspect_name, detect_insets
+    img = _play_games_frame()                           # 1610x910, chrome 64 left / 39 top
+    img[39:, 64:300] = 0                                # black bar left of the game
+    img[39:, 300:] = (60, 160, 90)                      # 1310x871 game picture: about 3:2
+    l, t, r, b = detect_insets(img)
+    assert (l, t, r, b) == (300, 39, 0, 0)
+    gw, gh = 1610 - l - r, 910 - t - b
+    assert not 1.75 <= gw / gh <= 1.805                 # rejected as not 16:9
+    assert aspect_name(gw, gh) == "3:2"
+
+
+def test_aspect_names():
+    from cocbot.winmath import aspect_name
+    assert aspect_name(1600, 900) == "16:9"
+    assert aspect_name(2736, 1824) == "3:2"
+    assert aspect_name(1920, 1200) == "16:10"
+    assert aspect_name(1000, 610) == "1.64:1"
+
+
 def test_bot_surrenders_mid_battle_through_the_dialog(templates):
     import queue
     import threading

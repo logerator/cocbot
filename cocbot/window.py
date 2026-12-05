@@ -14,8 +14,14 @@ Google Play Games doesn't expose ADB, so this backend works at the Windows level
 Google Play Games draws its own title bar and left sidebar *inside* the client
 area, so the bot measures them (`winmath.detect_insets`) and works only with
 the game picture inside. Coordinates are game-picture pixels; `resolution()`
-returns its size, and on connect the window is resized so the game picture
-is exactly `game_size` (1600x900).
+returns its size. Screenshots are scaled to `game_size` (1600x900) and clicks
+scaled back, so the window can be any size. The window is left at the size
+it is, unless `resize_window: true`.
+
+Play Games fixes the game's shape (aspect ratio) when the game starts, from
+the main display: 16:9 on a 16:9 monitor, 3:2 on a 3:2 laptop screen, and
+resizing the window afterwards only adds black bars. The bot's coordinates
+and templates are for a 16:9 game, so it says so when the game isn't 16:9.
 
 Everything here uses plain ctypes, so there's nothing extra to install. Timing
 is fixed, and nothing is randomised.
@@ -80,6 +86,11 @@ class BITMAPINFOHEADER(ctypes.Structure):
                 ("biClrImportant", wintypes.DWORD)]
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+
 # -- Win32 signatures ----------------------------------------------------------------
 # ctypes assumes every argument and return value is a 32-bit C int unless told
 # otherwise. On 64-bit Windows, handles (HWND, HDC, HBITMAP) and pointers are
@@ -99,6 +110,7 @@ _sig(user32, "EnumWindows", BOOL, WNDENUMPROC, wintypes.LPARAM)
 _sig(user32, "IsWindowVisible", BOOL, wintypes.HWND)
 _sig(user32, "IsWindow", BOOL, wintypes.HWND)
 _sig(user32, "IsIconic", BOOL, wintypes.HWND)
+_sig(user32, "IsZoomed", BOOL, wintypes.HWND)
 _sig(user32, "GetWindowTextLengthW", INT, wintypes.HWND)
 _sig(user32, "GetWindowTextW", INT, wintypes.HWND, wintypes.LPWSTR, INT)
 _sig(user32, "ShowWindow", BOOL, wintypes.HWND, INT)
@@ -108,6 +120,8 @@ _sig(user32, "GetWindowRect", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT)
 _sig(user32, "GetClientRect", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.RECT))
 _sig(user32, "ClientToScreen", BOOL, wintypes.HWND, ctypes.POINTER(wintypes.POINT))
 _sig(user32, "SetWindowPos", BOOL, wintypes.HWND, wintypes.HWND, INT, INT, INT, INT, UINT)
+_sig(user32, "MonitorFromWindow", H, wintypes.HWND, wintypes.DWORD)
+_sig(user32, "GetMonitorInfoW", BOOL, H, ctypes.POINTER(MONITORINFO))
 _sig(user32, "GetDC", wintypes.HDC, wintypes.HWND)
 _sig(user32, "ReleaseDC", INT, wintypes.HWND, wintypes.HDC)
 _sig(user32, "SendInput", UINT, UINT, ctypes.POINTER(INPUT), INT)
@@ -125,6 +139,15 @@ _sig(gdi32, "GetDIBits", INT, wintypes.HDC, wintypes.HBITMAP, UINT, UINT, LP,
      ctypes.POINTER(BITMAPINFOHEADER), UINT)
 _sig(gdi32, "DeleteObject", BOOL, wintypes.HGDIOBJ)
 _sig(gdi32, "DeleteDC", BOOL, wintypes.HDC)
+
+
+NOT_16_9 = (
+    "The game picture is %dx%d (%s), not 16:9, and the bot only works with a 16:9 game. "
+    "Play Games picks the game's shape from your main display when the game starts and "
+    "never changes it after, so resizing the window can't fix it. Set the main display to a "
+    "16:9 resolution (Settings > System > Display, e.g. 1920x1080), quit Play Games fully "
+    "(tray icon > Quit), start Clash of Clans again, then you can set the display back. "
+    "If the game is on a dark screen, go to the home screen and run --capture --remeasure.")
 
 
 class WindowError(RuntimeError):
@@ -168,13 +191,14 @@ class WindowDevice:
     def __init__(self, title: str = "Clash of Clans", action_delay: float = 0.4,
                  game_size: tuple[int, int] | None = (1600, 900),
                  insets: tuple[int, int, int, int] | None = None,
-                 cache_path: str | Path | None = None):
+                 cache_path: str | Path | None = None, resize: bool = False):
         self.title = title
         self.action_delay = action_delay
         self.game_size = tuple(game_size) if game_size else None
         self.fixed_insets = tuple(insets) if insets else None
         self.insets = self.fixed_insets or (0, 0, 0, 0)
         self.cache_path = Path(cache_path) if cache_path else None
+        self.resize = bool(resize)
         self.hwnd: int | None = None
         self._last_cursor: tuple[int, int] | None = None
 
@@ -186,8 +210,12 @@ class WindowDevice:
         Games changes its chrome (the title bar shrinks, black bars appear)
         depending on the window's state. A measurement that isn't 16:9 is
         rejected and the last good one (window_insets.json) is used instead.
-        Nothing here brings the window to the front, and resizing keeps the
-        window where it is. It only happens when the size is actually wrong.
+        Nothing here brings the window to the front, and it's never moved.
+
+        The window is only resized with resize=True (connection.resize_window),
+        and never while it's maximised or full screen. Screenshots are scaled
+        to game_size anyway, so any 16:9 size works. Resizing doesn't change
+        the game's shape: Play Games fixes that when the game starts.
         """
         self.hwnd = find_window(self.title)
         if user32.IsIconic(self.hwnd):
@@ -195,15 +223,45 @@ class WindowDevice:
             time.sleep(0.5)
         if self.fixed_insets:
             self.insets = self.fixed_insets
-            if self.game_size and self.actual_size() != self.game_size:
+            if self._wants_resize():
                 self._fit_game()
+            self._log_size()
             return
-        self._update_insets(use_cache=not remeasure)
+        ok = self._update_insets(use_cache=not remeasure)
         for _ in range(3):  # resizing can change the chrome, so measure again after each fit
-            if not self.game_size or self.actual_size() == self.game_size:
+            if not ok or not self._wants_resize():
                 break
             self._fit_game()
-            self._update_insets(use_cache=False)
+            ok = self._update_insets(use_cache=False)
+        self._log_size()
+
+    def _wants_resize(self) -> bool:
+        if not self.resize or not self.game_size or self.actual_size() == self.game_size:
+            return False
+        if self._maximised():
+            log.info("The game window is maximised or full screen, so it isn't resized.")
+            return False
+        return True
+
+    def _maximised(self) -> bool:
+        """Maximised, or covering its whole monitor (Play Games' full screen mode)."""
+        hwnd = self._hwnd()
+        if user32.IsZoomed(hwnd):
+            return True
+        wr = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(wr))
+        mon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+        mi = MONITORINFO(ctypes.sizeof(MONITORINFO))
+        if not mon or not user32.GetMonitorInfoW(mon, ctypes.byref(mi)):
+            return False
+        m = mi.rcMonitor
+        return (wr.left <= m.left and wr.top <= m.top and wr.right >= m.right
+                and wr.bottom >= m.bottom)
+
+    def _log_size(self) -> None:
+        w, h = self.actual_size()
+        log.info("Game picture is %dx%d on screen (border %s), scaled to %s.", w, h,
+                 self.insets, "x".join(map(str, self.game_size)) if self.game_size else "itself")
 
     def remeasure(self) -> None:
         """Measure the game picture again: on Start, and when a screen isn't recognised."""
@@ -213,22 +271,27 @@ class WindowDevice:
         l, t, r, b = self.insets
         self.fit_client(self.game_size[0] + l + r, self.game_size[1] + t + b)
 
-    def _update_insets(self, use_cache: bool) -> None:
+    def _update_insets(self, use_cache: bool) -> bool:
+        """Measure the border; True if it leaves a 16:9 game picture (or a saved one was used)."""
         raw, ok = self._measure()
         if ok:
             self.insets = raw
             self._save_cache()
-        elif use_cache and self._load_cache():
+            return True
+        if use_cache and self._load_cache():
             x, y, w, h = self.client_rect()
             log.warning("Measured border %s on a %dx%d window isn't a 16:9 game picture; using "
                         "the saved border %s.", raw, w, h, self.insets)
+            return True
         else:
-            # Not 16:9 yet (window shape is off, or a dark screen). Use it for now; the
-            # resize that follows makes it 16:9 and the next measurement confirms it.
+            # Not 16:9: usually the game itself isn't 16:9 (Play Games picked the shape of a
+            # 3:2 or 16:10 main display when the game started), sometimes just a dark screen.
             self.insets = raw
-            log.warning("Game picture measured as %s from the window edges, not 16:9 yet. If "
-                        "screenshots look wrong, run --capture --remeasure on the home screen.",
-                        raw)
+            x, y, w, h = self.client_rect()
+            l, t, r, b = raw
+            gw, gh = w - l - r, h - t - b
+            log.error(NOT_16_9, gw, gh, aspect_name(gw, gh))
+            return False
 
     def _measure(self) -> tuple[tuple[int, int, int, int], bool]:
         """Chrome/black bars around the game, and whether what's left is a 16:9 picture."""
@@ -475,4 +538,4 @@ def virtual_screen() -> tuple[int, int, int, int]:
 
 
 # Pure helpers live in winmath.py so they can be unit tested on any OS.
-from .winmath import client_to_screen, detect_insets, to_absolute  # noqa: E402
+from .winmath import aspect_name, client_to_screen, detect_insets, to_absolute  # noqa: E402

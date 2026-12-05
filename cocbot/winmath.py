@@ -9,6 +9,18 @@ def client_to_screen(x: float, y: float, left: int, top: int, w: int, h: int) ->
     return left + cx, top + cy
 
 
+def aspect_name(w: int, h: int) -> str:
+    """'16:9', '3:2', '16:10'... for a picture size, or '1.62:1' if it's none of the usual ones."""
+    if w <= 0 or h <= 0:
+        return "?"
+    r = w / h
+    for name, v in (("16:9", 16 / 9), ("3:2", 1.5), ("16:10", 1.6), ("4:3", 4 / 3),
+                    ("21:9", 21 / 9), ("2:1", 2.0)):
+        if abs(r - v) < 0.02:
+            return name
+    return f"{r:.2f}:1"
+
+
 def to_absolute(sx: int, sy: int, vx: int, vy: int, vw: int, vh: int) -> tuple[int, int]:
     """Screen pixel -> SendInput absolute units (0..65535 across the whole virtual desktop).
 
