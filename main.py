@@ -57,7 +57,8 @@ def window_device(cfg: dict):
     insets = c.get("game_insets")
     return WindowDevice(c.get("window_title", "Clash of Clans"), float(c.get("action_delay", 0.4)),
                         tuple(size) if size else None, tuple(insets) if insets else None,
-                        cache_path=ROOT / "window_insets.json")
+                        cache_path=ROOT / "window_insets.json",
+                        resize=bool(c.get("resize_window", False)))
 
 
 def capture(remeasure: bool = False) -> None:
@@ -71,8 +72,12 @@ def capture(remeasure: bool = False) -> None:
     w, h = d.resolution()
     aw, ah = d.actual_size()
     l, t, r, b = d.insets
-    print(f"Saved {path} ({w}x{h}; game picture on screen is {aw}x{ah}; cut off Play Games "
-          f"chrome: left {l}, top {t}, right {r}, bottom {b} px)")
+    from cocbot.winmath import aspect_name
+    print(f"Saved {path} ({w}x{h}; game picture on screen is {aw}x{ah}, "
+          f"{aspect_name(aw, ah)}; cut off Play Games chrome: left {l}, top {t}, right {r}, "
+          f"bottom {b} px)")
+    if aspect_name(aw, ah) != "16:9":
+        print("The game picture isn't 16:9, so the bot won't work: see the error above.")
 
 
 def headless(bot, tracker, events, cycles: int) -> None:
