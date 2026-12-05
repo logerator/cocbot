@@ -1971,3 +1971,16 @@ def test_popup_over_a_known_screen_falls_back_to_its_close_x():
     assert bot.clear_popup(dev.popup)
     x, y = dev.taps[-1]
     assert abs(x - 1126) < 15 and abs(y - 243) < 15   # the popup's red X
+
+
+def test_my_army_window_with_recipe_tabs_is_recognised_and_its_attack_found():
+    """logan's laptop account: My Army sits in a tab row (Saved Recipes, Cookbook) with a
+    download icon over the old train_window crop, which then scored 0.79."""
+    import cv2
+    from types import SimpleNamespace
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    img = cv2.imread(str(FIXTURES / "my_army_tabs.jpg"))
+    bot = _bot(real, SimpleNamespace(resolution=lambda: (1600, 900), screenshot=lambda: img))
+    assert bot.screen()[0] == "train"
+    x, y = vision.find_one(img, real.get("btn_army_attack"), bot.thr())
+    assert abs(x - 1365) < 30 and abs(y - 771) < 20

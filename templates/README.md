@@ -41,7 +41,8 @@ recognises, so a missing template means it stops instead of guessing.
 | `confirm_attack.png`, `btn_cancel.png` | **shipped with the bot**: the "Confirm Attack" title and its Cancel button | **safety**: that dialog means a Ranked Battle attack. The bot presses Cancel and closes the army window, never Attack! |
 | `btn_return_home.png` | "Return Home" on the results screen | detecting results |
 | `shop_window.png` | **shipped with the bot**: two tabs of the Shop's top tab row | **safety**: if the Shop ever opens, the bot closes it instead of stopping there |
-| `train_window.png` | title area of the Army/Train window | closing it if stuck |
+| `train_window.png`, `train_window_2.png` | title area of the Army/Train window (`_2`: just the words "My Army", for the version with Saved Recipes / Cookbook tabs) | pressing its Attack! after Find a Match; closing it if stuck |
+| `btn_army_attack.png` | **shipped with the bot**: the green "Attack!" in My Army | pressing it after Find a Match (else `coords.attack_confirm`) |
 | `builder_window.png` | "Buildings & Heroes" title of the builder panel | closing it if stuck |
 | `star_earned.png` | the first filled star in the bottom-right during a battle (optional) | ending the battle at the first star (`battle.end_on_star`) |
 
