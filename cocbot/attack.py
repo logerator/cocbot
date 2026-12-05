@@ -105,6 +105,17 @@ def spaced_points(a: Point, b: Point, n: int, gap: tuple[float, float],
             for t in ts]
 
 
+def _stretch(a: Point, b: Point, area: tuple[float, float]) -> tuple[Point, Point]:
+    """The part of edge a-b between shares area[0] and area[1] of its length."""
+    return _toward(a, b, area[0]), _toward(a, b, area[1])
+
+
+def _gap_in(gap: tuple[float, float], area: tuple[float, float]) -> tuple[float, float]:
+    """A gap given as a share of the whole edge, as a share of the stretch `area`."""
+    w = max(area[1] - area[0], 1e-6)
+    return gap[0] / w, gap[1] / w
+
+
 def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str],
                  depth_range: tuple[float, float], rng: random.Random,
                  depth_step: tuple[float, float] = (0.12, 0.18)) -> list[DropStep]:
@@ -204,28 +215,34 @@ def plan_one_side(army: Army, coords: Coords, side: str, rng: random.Random,
     a, b = coords.edge(edge)
     steps = []
     heroes = [t for t in army.troops if t.role == "hero"]
-    # Heroes each get their own spot along the edge, a random hero_spacing apart.
-    hero_spots = iter(spaced_points(a, b, len(heroes), army.hero_spacing, rng))
+    # Each role drops on its own stretch of the edge (Army.area / drop_areas).
+    ha, hb = _stretch(a, b, army.area("hero"))
+    # Heroes each get their own spot in their stretch, a random hero_spacing apart.
+    hero_spots = iter(spaced_points(ha, hb, len(heroes),
+                                    _gap_in(army.hero_spacing, army.area("hero")), rng, margin=0))
     for t in _ordered(army):
         if t.role == "spell":
             continue
+        sa, sb = _stretch(a, b, army.area(t.role)) if t.role != "cleanup" else (a, b)
         if t.role == "siege":
-            steps.append(DropStep(t.slot, [(points_on_edge(a, b, 1)[0], t.count)],
-                                  pause_after=1.0))
+            spot = _toward(sa, sb, rng.random())
+            steps.append(DropStep(t.slot, [(spot, t.count)], pause_after=1.0))
             continue
         if t.role == "hero":
             steps.append(DropStep(t.slot, [(next(hero_spots), t.count)], pause_after=0.3,
                                   ability_after=hero_ability_after))
             continue
         if t.role == "tank":
-            pts, pause = points_on_edge(a, b, 3, margin=0.35), 3.0
+            pts, pause = points_on_edge(sa, sb, 3, margin=0), 3.0
         elif t.role == "support":
-            pts, pause = points_on_edge(a, b, 2, margin=0.4), 1.0
+            pts, pause = points_on_edge(sa, sb, 2, margin=0), 1.0
         elif t.role == "cleanup":
             pts, pause = [p for e in EDGE_NAMES if e != edge
                           for p in points_on_edge(*coords.edge(e), 2)], 0.5
         else:
-            pts, pause = spaced_points(a, b, t.count, army.spacing, rng), 0.5
+            pts = spaced_points(sa, sb, t.count, _gap_in(army.spacing, army.area(t.role)), rng,
+                                margin=0)
+            pause = 0.5
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=pause))
     return steps + _spell_steps([t for t in _ordered(army) if t.role == "spell"], coords,
                                 [edge], army.spell_depth, rng,
@@ -248,6 +265,22 @@ def plan_attack(army: Army, coords: Coords, attack_no: int = 0,
     return STRATEGIES[army.strategy](army, coords, side, rng, hero_ability_after)
 
 
+def clear_of_zones(point: Point, safe, centre: Point, limit: float = 0.25) -> Point | None:
+    """`point` if a tap there is allowed, else the nearest allowed spot on the way to the
+    base's centre (at most `limit` of the way in), or None.
+
+    The bottom-right edge ends inside the Shop button's no-tap zone, so a long row of
+    troops (30 Ice Golems a few % apart) reached into it and the refused tap stopped
+    the bot. A few pixels inward is still on the drop line."""
+    if safe(*point):
+        return point
+    for i in range(1, 51):
+        p = _toward(point, centre, limit * i / 50)
+        if safe(*p):
+            return p
+    return None
+
+
 def execute(device, coords: Coords, steps: list[DropStep], stop=None,
             tap_interval: tuple[float, float] = TAP_INTERVAL,
             rng: random.Random | None = None) -> int:
@@ -261,10 +294,26 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
         time.sleep(step.pause_before)
         device.tap(*coords.troop_slot(step.slot), wait=0.2)
         for point, n in step.drops:
+            if hasattr(device, "safe"):
+                moved = clear_of_zones(point, device.safe, coords.centre())
+                if moved is None:
+                    log.warning("Skipped %d drop(s) at %d,%d: inside a no-tap zone", n, *point)
+                    continue
+                if moved != point:
+                    log.info("Drop at %d,%d moved to %d,%d, out of the gems/Shop zone",
+                             *point, *moved)
+                point = moved
             log.debug("drop %d at %d,%d", n, point[0], point[1])
             for _ in range(n):
-                device.tap_many(point[0], point[1], 1, gap=_pick(rng, tap_interval))
-            dropped += n
+                try:
+                    device.tap_many(point[0], point[1], 1, gap=_pick(rng, tap_interval))
+                except RuntimeError as e:  # UnsafeTap: nothing was tapped, so skip the drop
+                    if type(e).__name__ != "UnsafeTap":
+                        raise
+                    log.warning("Skipped a drop: %s", e)
+                    break
+            else:
+                dropped += n
         if step.ability_after is not None:
             # Tapping a deployed hero's card again fires its ability.
             time.sleep(step.ability_after)

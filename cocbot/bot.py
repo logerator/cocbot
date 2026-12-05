@@ -130,6 +130,11 @@ class GuardedDevice:
     def __getattr__(self, name):
         return getattr(self._d, name)
 
+    def safe(self, x: int, y: int) -> bool:
+        """Whether a tap at x,y is outside every no-tap zone."""
+        return not any(zx <= x <= zx + zw and zy <= y <= zy + zh
+                       for zx, zy, zw, zh in self._zones)
+
     def _check(self, x: int, y: int) -> None:
         for zx, zy, zw, zh in self._zones:
             if zx <= x <= zx + zw and zy <= y <= zy + zh:

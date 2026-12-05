@@ -1652,3 +1652,55 @@ def test_a_refused_wall_tap_skips_the_pass_instead_of_stopping(templates, monkey
     monkeypatch.setattr(botmod.WallUpgrader, "run", refuse)
     b.walls()   # no exception
     assert any("skipped this pass" in line[1] for line in b.tracker.snapshot()["log"])
+
+
+def test_drops_in_the_shop_zone_move_inward_instead_of_stopping():
+    """30 Ice Golems a few % apart reached (1474, 458) on the bottom-right edge, inside the
+    Shop button's no-tap zone, and the refused tap stopped the bot."""
+    import random
+    from cocbot.bot import GuardedDevice
+    from cocbot.coords import Coords
+    dev = sim.SimDevice(seed=1)
+    taps = []
+    dev.tap_many = lambda x, y, count, gap=0.08: taps.append((x, y))
+    c = Coords()
+    g = GuardedDevice(dev, c)
+    steps = [attack.DropStep(2, [((1474, 458), 2), ((1300, 580), 1)])]
+    assert attack.execute(g, c, steps, rng=random.Random(1), tap_interval=(0, 0)) == 3
+    assert all(g.safe(*p) for p in taps) and taps[0] != (1474, 458) and taps[2] == (1300, 580)
+    assert abs(taps[0][0] - 1474) < 30          # moved just out of the zone, not far in
+    # and a whole one_side plan with 30 of one troop on that edge never leaves the safe area
+    from cocbot.config import Army, TroopDrop
+    army = Army("t", 1, "one_side", troops=[TroopDrop(0, 30, "main")], spacing=(0.04, 0.05))
+    for seed in range(20):
+        for st in attack.plan_attack(army, c, side="bottom_right", rng=random.Random(seed)):
+            for p, _ in st.drops:
+                assert g.safe(*p)                 # main's stretch stops short of the Shop
+
+
+def test_each_role_has_its_own_stretch_of_the_edge():
+    import random
+    from cocbot.config import Army, TroopDrop
+    from cocbot.coords import Coords
+    c = Coords()
+    a, b = c.edge("bottom_left")
+
+    def share(p):  # how far along the edge a point is
+        return ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / (
+            (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
+    army = Army.from_dict({"name": "t", "strategy": "one_side", "side": "bottom_left",
+                           "drop_areas": {"main": [0.5, 0.9]},
+                           "troops": [{"slot": 0, "count": 3, "role": "tank"},
+                                      {"slot": 1, "count": 20, "role": "main"},
+                                      {"slot": 2, "count": 1, "role": "siege"},
+                                      {"slot": 3, "count": 1, "role": "hero"},
+                                      {"slot": 4, "count": 1, "role": "hero"}]})
+    for seed in range(10):
+        for st in attack.plan_attack(army, c, rng=random.Random(seed)):
+            role = next(t.role for t in army.troops if t.slot == st.slot)
+            lo, hi = army.area(role)
+            for p, _ in st.drops:
+                assert lo - 0.02 <= share(p) <= hi + 0.02, (role, share(p))
+    assert army.area("main") == (0.5, 0.9) and army.area("tank") == (0.35, 0.65)
+    with pytest.raises(ValueError):
+        Army.from_dict({"name": "t", "strategy": "one_side", "drop_areas": {"wizard": [0, 1]}})

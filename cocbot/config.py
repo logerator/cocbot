@@ -68,6 +68,12 @@ class Army:
     hero_spacing: tuple[float, float] = (0.05, 0.10)
     # spells: how much deeper each later spell type lands than the one before (random)
     spell_depth_step: tuple[float, float] = (0.12, 0.18)
+    # one_side: the stretch of the attacked edge each role drops on, 0 = one end, 1 = the
+    # other (defaults in DROP_AREAS; an army's drop_areas overrides any of them)
+    drop_areas: dict = field(default_factory=dict)
+
+    def area(self, role: str) -> tuple[float, float]:
+        return self.drop_areas.get(role, DROP_AREAS.get(role, (0.15, 0.85)))
 
     @classmethod
     def from_dict(cls, d: dict) -> "Army":
@@ -87,7 +93,31 @@ class Army:
             spell_depth=range_setting(d, "spell_depth", (0.60, 0.75)),
             hero_spacing=range_setting(d, "hero_spacing", (0.05, 0.10)),
             spell_depth_step=range_setting(d, "spell_depth_step", (0.12, 0.18)),
+            drop_areas=_drop_areas(d),
         )
+
+
+# Where on the attacked edge each role drops (one_side), as a share of the edge's length.
+# Tanks and the siege go in the middle where the troops behind them follow; damage troops
+# get the widest stretch but stop short of the ends: the bottom-right edge ends inside the
+# Shop button's no-tap zone, and a row of 30 Ice Golems reached it.
+DROP_AREAS = {
+    "tank": (0.35, 0.65),
+    "siege": (0.45, 0.55),
+    "support": (0.40, 0.60),
+    "main": (0.15, 0.85),
+    "hero": (0.30, 0.70),
+}
+
+
+def _drop_areas(d: dict) -> dict:
+    out = {}
+    for role, v in (d.get("drop_areas") or {}).items():
+        if role not in DROP_AREAS:
+            raise ValueError(f"Army '{d.get('name')}': drop_areas has '{role}'; use any of "
+                             f"{sorted(DROP_AREAS)}")
+        out[role] = range_setting({"name": d.get("name"), role: v}, role, (0.15, 0.85))
+    return out
 
 
 def range_setting(d: dict, key: str, default: tuple[float, float],
