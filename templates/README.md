@@ -79,7 +79,7 @@ mode needs the first four; the bot names any that are missing once it sees the b
 | `bb_btn_return_home.png` | "Return Home" on the builder base results | leaving the results |
 | `bb_stage2.png` | "Battle starts in:" at the top | spotting stage 2 |
 | `bb_btn_surrender.png` | "End Battle" on a builder base battle | ending at the time limit |
-| `bb_elixir_cart.png` .. `bb_elixir_cart_4.png` | the Elixir Cart: empty, with its bubble, fuller with a drop bubble (logan's cart_not_found.png), and that fuller cart without the bubble | opening it to collect |
+| `bb_elixir_cart.png` .. `bb_elixir_cart_8.png` | the Elixir Cart: empty, with its bubble, fuller with a drop bubble (logan's cart_not_found.png), and that fuller cart without the bubble | opening it to collect; _7 and _8 are the open cart with spilled bottles on logan's second account (laptop, 2026-12-05) |
 | `bb_cart_window.png` | the "Elixir Cart" window title | knowing its window is open |
 | `bb_builder_window.png` | "Buildings & Heroes" title on the builder base | builder base walls |
 | `bb_wall_entry.png` | the word "Wall" on a builder base Wall row | builder base walls |
