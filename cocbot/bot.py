@@ -103,6 +103,12 @@ def _red_around(img, centre, r: int = 14) -> bool:
     return red >= 3
 
 
+# Storages count as full after walls are done (check_storages_full) when an attack won at
+# least FILL_MIN_LOOT of a resource but the storage grew by less than FILL_GROWTH of it.
+FILL_MIN_LOOT = 50_000
+FILL_GROWTH = 0.2
+
+
 class BotStopped(Exception):
     pass
 
@@ -189,6 +195,9 @@ class Bot:
         self._thread: threading.Thread | None = None
         self._wall_next = "gold"   # walls.resource: alternate
         self._no_wall_rows = 0     # wall passes in a row whose builder menu had no Wall row
+        self._filling = False      # walls are done: farming until the storages are full
+        self._fill_last = None     # (gold, elixir) in storage and won so far, last look
+        self._fill_full: dict[str, int] = {}  # resource -> looks in a row it didn't grow
         self._attacks: dict[str, int] = {}  # army name -> attacks so far (side: rotate)
         self._started = time.monotonic()
         self._walls_at_start = 0
@@ -396,6 +405,7 @@ class Bot:
         self._walls_at_start = self.tracker.walls_upgraded
         self.emit("status", "Running")
         self._stop_reason = None
+        self._filling, self._fill_last, self._fill_full = False, None, {}
         try:
             while not self.stop.is_set():
                 self.cycle()
@@ -629,6 +639,9 @@ class Bot:
         s = self.settings()
         if not s["walls"].get("enabled"):
             return
+        if self._filling:  # no walls left to open the builder menu for
+            self.check_storages_full()
+            return
         left = self.walls_left()
         if left is not None:  # don't go past the limit inside one pass either
             s["walls"]["max_per_cycle"] = min(int(s["walls"].get("max_per_cycle", 5)), left)
@@ -649,10 +662,42 @@ class Bot:
         self.go_home()
         if self._no_wall_rows >= 2 and s["walls"].get("stop_when_done", True):
             # The builder menu only lists what can still be upgraded: no Wall row twice in a
-            # row means every wall is maxed for this Town Hall, so there's nothing to farm for.
-            self.finish("No walls left to upgrade (no Wall row in the builder menu "
-                        "twice in a row), so the bot stops.")
+            # row means every wall is maxed for this Town Hall.
+            if not s["walls"].get("fill_when_done", True):
+                self.finish("No walls left to upgrade (no Wall row in the builder menu "
+                            "twice in a row), so the bot stops.")
+            self.emit("log", "No walls left to upgrade (no Wall row in the builder menu twice "
+                             "in a row). Farming until the gold and elixir storages are full, "
+                             "then stopping.")
+            self._filling = True
+            self.check_storages_full()
         self.check_stop_after()
+
+    def check_storages_full(self) -> None:
+        """On the home screen, after walls are done: stop once gold and elixir are full.
+
+        The bot doesn't know the storages' capacity, so "full" means an attack won a fair
+        amount of a resource but the storage barely grew (the game throws away what
+        doesn't fit). Twice in a row for each, so one misread number can't stop it.
+        """
+        img = self.d.screenshot()
+        have = {"gold": self.number(img, "home_gold"), "elixir": self.number(img, "home_elixir")}
+        won = self.tracker.snapshot()["won"]
+        now = {k: (have[k], int(won[k])) for k in have}
+        last, self._fill_last = self._fill_last, now
+        if last is None:
+            return
+        for k in have:
+            gained, looted = now[k][0] - last[k][0], now[k][1] - last[k][1]
+            if looted < FILL_MIN_LOOT or not now[k][0]:
+                continue  # too little won (or an unreadable number) to tell anything
+            if gained < looted * FILL_GROWTH:
+                self._fill_full[k] = self._fill_full.get(k, 0) + 1
+            else:
+                self._fill_full[k] = 0
+        if all(self._fill_full.get(k, 0) >= 2 for k in have):
+            self.finish(f"Storages are full ({have['gold']:,} gold, {have['elixir']:,} elixir) "
+                        "and no walls are left, so the bot stops.")
 
     def builder_walls(self) -> None:
         """Builder base walls, with builder base gold/elixir above builder_base.walls' keep
