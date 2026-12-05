@@ -54,6 +54,7 @@ SCREENS = [
     ("reward_crate", "reward_tap"),     # star bonus crate: "Tap!" above it until it opens
     ("reward_done", "btn_continue"),    # what the crate held: press Continue
     ("bb_star_bonus", "bb_star_bonus"), # builder base "Star Bonus!" popup: press its Okay
+    ("notify_popup", "notify_popup"),   # "Notifications" (All Builders are busy...): Not now
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
     ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
@@ -496,7 +497,21 @@ class Bot:
                         bool(self.cfg["connection"].get("zoom_with_ctrl", False)))
 
     # -- the cycle -----------------------------------------------------------------
-    def press_close_x(self, img) -> bool:
+    def clear_popup(self, img=None) -> bool:
+        """A popup over a screen the bot knows (its button still shows through the dim):
+        press Not now on the "Notifications" popup, else a recognised red close X.
+
+        Used when a tap on Battle did nothing, before giving up. Never a guessed spot."""
+        img = self.d.screenshot() if img is None else img
+        if find_one(img, self.t.get("notify_popup", warn=False), CONFIRM_THRESHOLD):
+            hit = find_one(img, self.t.get("btn_not_now", warn=False), CONFIRM_THRESHOLD)
+            if hit:
+                self.emit("log", "Notifications popup (All Builders are busy): pressing Not now")
+                self.d.tap(*hit, wait=1.2)
+                return True
+        return self.press_close_x(img, why="A popup was in the way")
+
+    def press_close_x(self, img, why: str = "Unknown screen") -> bool:
         """On a screen the bot doesn't know: press a red close X if one is clearly there.
 
         Only a strong match of btn_close_x*.png (cut from the game's own X buttons) on 2
@@ -520,7 +535,7 @@ class Bot:
                     break
         if strong < 2:
             return False
-        self.emit("log", f"Unknown screen: pressed its close X at {hit[0]},{hit[1]}")
+        self.emit("log", f"{why}: pressed its close X at {hit[0]},{hit[1]}")
         self.d.tap(*hit, wait=1.2, allow=True)
         return True
 
@@ -580,6 +595,14 @@ class Bot:
                 y += self.c.scale(0, REWARD_CRATE_BELOW)[1]
                 for i in range(REWARD_CRATE_TAPS):  # it takes four taps: no need to look between
                     self.d.tap(x, y, wait=0.35 if i < REWARD_CRATE_TAPS - 1 else 1.0)
+                continue
+            if name == "notify_popup":
+                if not self.clear_popup(img):
+                    unknown += 1
+                    if unknown >= 4:
+                        raise self.stuck("A Notifications popup is open but neither Not now nor "
+                                         "its close X was found.", img)
+                    self.wait(1.0)
                 continue
             if name == "bb_star_bonus":
                 ok = find_one(img, self.t.get("bb_star_bonus_okay", warn=False), CONFIRM_THRESHOLD)
@@ -769,10 +792,15 @@ class Bot:
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
         if the game ended up back on the village (a press it ignored)."""
         img = None
-        for _ in range(3):  # a tap right after the builder menu closes is sometimes ignored
+        for attempt in range(3):  # a tap right after the builder menu closes is sometimes ignored
             self.tap_tpl("btn_attack", "attack_button", wait=1.5)
             img = self.wait_for("multiplayer", timeout=6)
-            if img is not None or self.screen()[0] != "home":
+            if img is not None:
+                break
+            name, shot = self.screen()
+            if name == "notify_popup" or (name == "home" and attempt > 0):
+                self.clear_popup(shot)   # a popup over the village can swallow the tap
+            elif name != "home":
                 break
         if img is None:
             raise self.stuck("Pressed Battle but the Multiplayer screen didn't show.")
