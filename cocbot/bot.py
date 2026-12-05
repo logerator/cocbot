@@ -48,6 +48,8 @@ SCREENS = [
     ("bb_upgrade", "bb_upgrade_window"),  # builder base wall dialog ("Upgrade to level N?")
     ("bb_builder", "bb_builder_window"),  # builder base Buildings & Heroes
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
+    ("reward_crate", "reward_tap"),     # star bonus crate: "Tap!" above it until it opens
+    ("reward_done", "btn_continue"),    # what the crate held: press Continue
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
     ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
@@ -78,6 +80,27 @@ NO_TAP_ZONES = [
 CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match", "bb_cart", "bb_upgrade",
                 "bb_builder")
 CONFIRM_THRESHOLD = 0.9
+
+
+# The star bonus crate's middle, this many px (1600x900) below its "Tap!" label.
+REWARD_CRATE_BELOW = 280
+
+# go_home presses a recognised close X on an unknown screen at most this many times
+# before it stops with the stuck screenshot.
+MAX_X_PRESSES = 2
+
+
+def _red_around(img, centre, r: int = 14) -> bool:
+    """Whether the ring around `centre` is mostly red, like the game's close X buttons."""
+    x, y = centre
+    h, w = img.shape[:2]
+    pts = [(x + dx, y + dy) for dx, dy in ((-r, 0), (r, 0), (0, -r), (0, r))]
+    red = 0
+    for px, py in pts:
+        if 0 <= px < w and 0 <= py < h:
+            b, g, rr = (int(v) for v in img[py, px][:3])
+            red += rr > 120 and rr > g + 50 and rr > b + 50
+    return red >= 3
 
 
 # Storages count as full after walls are done (check_storages_full) when an attack won at
@@ -461,6 +484,34 @@ class Bot:
                         bool(self.cfg["connection"].get("zoom_with_ctrl", False)))
 
     # -- the cycle -----------------------------------------------------------------
+    def press_close_x(self, img) -> bool:
+        """On a screen the bot doesn't know: press a red close X if one is clearly there.
+
+        Only a strong match of btn_close_x*.png (cut from the game's own X buttons) on 2
+        of up to 4 frames, red around its edge, counts; never a guessed spot. The X
+        buttons sit inside the gem bar's no-tap zone, so this is one of the few taps
+        allowed there, and only because the X itself was recognised."""
+        tpls = self.t.get("btn_close_x", warn=False)
+        if not tpls:
+            return False
+        hit = None
+        strong = 0
+        for i in range(4):
+            shot = img if i == 0 else self.d.screenshot()
+            if i:
+                self.wait(0.3)
+            found = find_one(shot, tpls, CONFIRM_THRESHOLD)
+            if found and _red_around(shot, found):
+                strong += 1
+                hit = found
+                if strong >= 2:
+                    break
+        if strong < 2:
+            return False
+        self.emit("log", f"Unknown screen: pressed its close X at {hit[0]},{hit[1]}")
+        self.d.tap(*hit, wait=1.2, allow=True)
+        return True
+
     def go_home(self, target: str | tuple = "home") -> str:
         """Get back to the village (target "home"), the builder base ("bb_home") or either
         (a tuple of both), acting only on screens the bot recognises. Returns where it is.
@@ -472,7 +523,7 @@ class Bot:
         one to farm.
         """
         targets = (target,) if isinstance(target, str) else tuple(target)
-        unknown, remeasured = 0, False
+        unknown, remeasured, x_presses = 0, False, 0
         for _ in range(20):
             name, img = self.screen()
             if name in targets:
@@ -489,6 +540,10 @@ class Bot:
                     # a wrong game-picture measurement crops every screenshot: try once more
                     self.emit("log", "Screen not recognised; measured the game window again")
                     unknown, remeasured = 0, True
+                    continue
+                if unknown >= 4 and x_presses < MAX_X_PRESSES and self.press_close_x(img):
+                    x_presses += 1
+                    unknown = 0
                     continue
                 if unknown >= 4:
                     raise self.stuck("Couldn't recognise the screen, so couldn't get home.", img)
@@ -507,6 +562,15 @@ class Bot:
                 unknown = 0
                 continue
             unknown = 0
+            if name == "reward_crate":
+                # the crate sits below its "Tap!" label; a few taps open it
+                x, y = find_one(img, self.t.get("reward_tap"), self.thr())
+                self.d.tap(x, y + self.c.scale(0, REWARD_CRATE_BELOW)[1], wait=0.8)
+                continue
+            if name == "reward_done":
+                self.emit("log", "Opened the star bonus reward; pressing Continue")
+                self.d.tap(*find_one(img, self.t.get("btn_continue"), self.thr()), wait=1.5)
+                continue
             if name == "results":
                 hit = find_one(img, self.t.get("bb_btn_return_home", warn=False), self.thr())
                 if hit:
