@@ -30,6 +30,8 @@ CART_THRESHOLD = 0.75      # the cart is a 3D object on varying ground: matched 
 # The cart's size depends on the zoom: the templates were cut zoomed out, and at other
 # zooms it measured 0.65-0.8 of that. Every size from 1.3 down to 0.4 is tried.
 CART_SCALES = tuple(round(1.3 - i * 0.05, 2) for i in range(19))
+# The cart pictures are matched from this share of their height down: the cart's body.
+CART_BODY_FROM = 0.45
 REDEPLOY_SECONDS = 8       # after a stage's drop, keep dropping cards that turn up in
                            # colour this long (the troop bar can still be sliding in)
 DAMAGE_CHANGE = 25         # pixels of the "38%" that must differ to count as a change
@@ -329,22 +331,24 @@ class BuilderBase:
         b.go_home("bb_home")   # closes the window (its X, once it's surely the cart)
 
     def cart_match(self, img) -> tuple[float, tuple[int, int] | None]:
-        """The best match of the cart pictures at every size: (score, centre)."""
+        """The best match of the cart's body at every size: (score, centre of the body).
+
+        Only the lower part of each cart picture is matched (CART_BODY_FROM down): the
+        bubble above the cart changes (elixir drop, axes, none) and so does the ground
+        around it, and whole pictures kept missing a cart in plain view (0.65, 0.72)."""
         import cv2
         best = (0.0, None)
         for tpl in self.bot.t.get("bb_elixir_cart", warn=False):
+            body = tpl[int(tpl.shape[0] * CART_BODY_FROM):]
             for s in CART_SCALES:
-                t = tpl if s == 1.0 else cv2.resize(
-                    tpl, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+                t = body if s == 1.0 else cv2.resize(
+                    body, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
                 th, tw = t.shape[:2]
-                if th < 10 or th > img.shape[0] or tw > img.shape[1]:
+                if th < 8 or th > img.shape[0] or tw > img.shape[1]:
                     continue
                 _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(img, t, cv2.TM_CCOEFF_NORMED))
                 if score > best[0]:
-                    # Tap the cart's body, below the middle: some pictures include the
-                    # bubble above it, and a bubble isn't the cart (the axes one may
-                    # not open the cart's window).
-                    best = (float(score), (x + tw // 2, y + th * 7 // 10))
+                    best = (float(score), (x + tw // 2, y + th // 2))
         return best
 
     def find_cart(self, img):
