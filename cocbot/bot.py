@@ -43,10 +43,13 @@ SCREENS = [
     ("battle", "bb_battle"),           # builder base: the "Defender" label, every stage
     ("ranked_confirm", "confirm_attack"),  # "Confirm Attack": a Ranked Battle. Always Cancel
     ("train", "train_window"),
-    ("upgrade", "upgrade_window"), # an "Upgrade X to Level N?" dialog: closed, never confirmed
-    ("builder", "builder_window"),
+    # Builder base versions first: the village builder_window matches the builder base
+    # panel too (same title), and it shows behind the builder base wall dialog, whose X is
+    # elsewhere. bb_upgrade_window matched none of logan's village screens.
     ("bb_upgrade", "bb_upgrade_window"),  # builder base wall dialog ("Upgrade to level N?")
-    ("bb_builder", "bb_builder_window"),  # builder base Buildings & Heroes
+    ("upgrade", "upgrade_window"), # an "Upgrade X to Level N?" dialog: closed, never confirmed
+    ("bb_builder", "bb_builder_window"),  # Buildings & Heroes (either village: same title, same X)
+    ("builder", "builder_window"),
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("reward_crate", "reward_tap"),     # star bonus crate: "Tap!" above it until it opens
     ("reward_done", "btn_continue"),    # what the crate held: press Continue

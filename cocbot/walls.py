@@ -66,8 +66,9 @@ BUILDER_UI = {
     "upgrade_confirm": "bb_upgrade_confirm",
     "title_area": (300, 90, 1000, 150),     # the title and the "Wall" under it -- MEASURED
     "price_area": (690, 712, 860, 755),     # "400 000" on the Confirm button -- MEASURED
-    # the row prices read right with the shipped scouting digits (600 000, 400 000)
-    "row_digits": ("digit", "scout_digit"),
+    # the row prices read right with the shipped scouting digits (600 000, 400 000). They
+    # come first: the village digit set (digit_*) is complete too and misreads these rows
+    "row_digits": ("scout_digit", "digit"),
 }
 
 

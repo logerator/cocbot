@@ -3,7 +3,8 @@
 The bot finds buttons and buildings by matching small PNG crops ("templates")
 against the screen. These have to come from **your own screenshots**, because
 they depend on your game language, window size and graphics settings.
-Most aren't shipped (the builder base ones and a few others are; see below). The simulator (`python main.py --sim`) generates its own set
+All of logan's templates are shipped (the village ones were added from logan's desktop
+on 2026-12-05), so a fresh clone runs. Replace one only if it stops matching. The simulator (`python main.py --sim`) generates its own set
 in `sim_templates/` so you can see what they look like.
 
 ## How to make one

@@ -107,8 +107,9 @@ much higher than real ones.
    Clicks move your real mouse, so don't use the PC while the bot runs.
 5. **Tesseract** (only if you skip digit templates): install it from
    github.com/UB-Mannheim/tesseract/wiki and set `connection.tesseract_cmd`.
-6. **Templates:** capture your own (see `templates/README.md`). The bot can't
-   recognize anything until you do.
+6. **Templates:** they ship in `templates/` (cut from logan's 1600x900 screenshots),
+   so a fresh clone runs. Replace one with your own crop only if it stops matching
+   (see `templates/README.md`).
 7. **Coordinates:** run `python main.py --capture` on each screen, check the
    points in `cocbot/coords.py` against the screenshot, and fix any that are off.
    You can also override them in `config.yaml` under `coords:`.
@@ -138,7 +139,7 @@ process into an elevated window.
 | Dark elixir rows | `cocbot/coords.py` (marked GUESS) | Everything else was measured from real screenshots |
 | Window title | `config.yaml` `window_title` | Check that it matches the title Google Play Games actually gives the game window |
 | Deployment edge lines | `coords.py` `EDGES` | Measured fully zoomed out. The bot scrolls the wheel down on every base (`battle.zoom_out`). If scrolling doesn't zoom in your Play Games, set `connection.zoom_with_ctrl: true` |
-| All templates | `templates/` | Have to come from your screenshots |
+| All templates | `templates/` | Shipped from logan's screenshots; recapture one if it stops matching |
 | Training | `battle.quick_train` | Off: current versions refill your army instantly. Turn it on only if yours queues training |
 | End-battle point | `coords.py` `end_battle` | Assumes "End Battle" sits bottom-left during a battle |
 
@@ -441,6 +442,6 @@ cocbot/loot.py       loot tracking and dashboard stats
 cocbot/bot.py        state machine and thread
 cocbot/dashboard.py  Tk dashboard
 cocbot/web.py        phone view (read-only page on the local network)
-templates/           your captured templates (see README inside)
+templates/           the templates the bot matches (see README inside)
 tests/               unit tests (run against the simulator)
 ```
