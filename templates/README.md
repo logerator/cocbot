@@ -34,7 +34,7 @@ recognises, so a missing template means it stops instead of guessing.
 | `btn_end_battle.png` | "End Battle" button while scouting | detecting scouting/battle |
 | `btn_surrender.png` | "Surrender" button (same spot, once troops are down) | detecting a battle in progress |
 | `btn_okay.png` | "Okay" on the "Surrender?" dialog (optional) | confirming a surrender |
-| `btn_close_x.png`, `btn_close_x_2.png` | **shipped with the bot**: the game's red close X (builder panel size and My Army size) | **recovery**: on a screen the bot doesn't recognise, it presses a close X it clearly sees (strong match on 2 frames, red around it), at most twice, before stopping |
+| `btn_close_x.png` .. `btn_close_x_3.png` | **shipped with the bot**: the game's red close X (builder panel size, My Army size, and the darker rimmed X on Settings) | **recovery**: on a screen the bot doesn't recognise, it presses a close X it clearly sees (strong match on 2 frames, red around it), at most twice, before stopping |
 | `notify_popup.png`, `btn_not_now.png` | **shipped with the bot**: the "Notifications" title of the "All Builders are busy" popup and its Not now button | the bot presses Not now (or the popup's red X) |
 | `bb_star_bonus.png`, `bb_star_bonus_okay.png` | **shipped with the bot**: the builder base "Star Bonus!" title and its Okay | the bot presses Okay |
 | `reward_tap.png`, `btn_continue.png` | **shipped with the bot**: the "Tap!" over the star bonus crate, and Continue on what it held | the bot taps the crate below "Tap!" four times in a row, then presses Continue |

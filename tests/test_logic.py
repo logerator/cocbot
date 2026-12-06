@@ -1984,3 +1984,29 @@ def test_my_army_window_with_recipe_tabs_is_recognised_and_its_attack_found():
     assert bot.screen()[0] == "train"
     x, y = vision.find_one(img, real.get("btn_army_attack"), bot.thr())
     assert abs(x - 1365) < 30 and abs(y - 771) < 20
+
+
+def test_settings_window_over_the_village_is_closed_with_its_x():
+    """logan's laptop: something opened Settings; Attack! still matched through the dim,
+    and its X (a darker red, with a rim) scored 0.86 against btn_close_x_2."""
+    import cv2
+
+    class Dev:
+        def __init__(self):
+            self.img, self.taps = cv2.imread(str(FIXTURES / "settings_window.jpg")), []
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return self.img
+
+        def tap(self, x, y, wait=None, allow=False):
+            self.taps.append((x, y))
+
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    dev = Dev()
+    bot = _bot(real, dev)
+    assert bot.clear_popup(dev.img)
+    x, y = dev.taps[-1]
+    assert abs(x - 1357) < 12 and abs(y - 105) < 12
