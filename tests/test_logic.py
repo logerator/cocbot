@@ -2519,7 +2519,32 @@ class ReplayGame:
                 self.state = "upg_mortar_selected"
 
 
-def _upgrader(dev, priority):
+class FlowGame(ReplayGame):
+    """Like ReplayGame with its own screens and tap targets: {state: [(x, y, r, next)]}.
+    next "HAMMER" counts a Hammer tap, "CONFIRM" a confirm (and goes to upg_home)."""
+
+    def __init__(self, screens, flow):
+        import cv2
+        self.img = {n: cv2.imread(str(self.FIX / f"{n}.jpg")) for n in screens}
+        self.flow = flow
+        self.state = screens[0]
+        self.taps, self.hammer_taps, self.confirmed = [], 0, 0
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((self.state, x, y))
+        for tx, ty, r, nxt in self.flow.get(self.state, []):
+            if abs(x - tx) <= r and abs(y - ty) <= r:
+                if nxt == "HAMMER":
+                    self.hammer_taps += 1
+                elif nxt == "CONFIRM":
+                    self.confirmed += 1
+                    self.state = "upg_home"
+                else:
+                    self.state = nxt
+                return
+
+
+def _upgrader(dev, priority, panel="builders"):
     from cocbot import vision
     from cocbot.coords import Coords
     from cocbot.upgrades import BuildingUpgrader
@@ -2527,7 +2552,8 @@ def _upgrader(dev, priority):
     t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
     from cocbot.bot import GuardedDevice
     c = Coords(1600, 900, {})
-    up = BuildingUpgrader(GuardedDevice(dev, c), c, t, cfg, priority, wait=lambda s: None)
+    up = BuildingUpgrader(GuardedDevice(dev, c), c, t, cfg, priority, wait=lambda s: None,
+                          panel=panel)
     up._settled_screenshot = lambda tries=6: dev.screenshot()
     return up
 
@@ -2563,3 +2589,30 @@ def test_storage_full_from_the_bars():
     assert storage_full(cv2.imread(str(fix / "home_storages_full.jpg"))) == \
         {"gold": True, "elixir": True}
     assert storage_full(cv2.imread(str(fix / "upg_home.jpg"))) == {"gold": False, "elixir": False}
+
+
+def test_upgrades_a_hero_whose_row_opens_the_dialog():
+    dev = FlowGame(["upg_home", "upg_heroes_panel", "upg_king_dialog"], {
+        "upg_home": [(1517, 726, 40, "upg_heroes_panel")],
+        "upg_heroes_panel": [(1577, 29, 25, "upg_home"), (1300, 459, 30, "upg_king_dialog")],
+        "upg_king_dialog": [(1124, 790, 100, "CONFIRM"), (870, 790, 100, "HAMMER"),
+                            (1417, 68, 40, "upg_heroes_panel")]})
+    up = _upgrader(dev, ["barbarian_king", "town_hall"])
+    seen = []
+    up.run_pass(on_upgrade=lambda slug, cost: seen.append(slug))
+    assert seen and seen[0] == "barbarian_king" and dev.hammer_taps == 0
+    assert up.builders.free == 4 and len(up.builders.busy) == 2
+
+
+def test_lab_research_never_uses_the_hammer_of_fighting():
+    dev = FlowGame(["upg_home", "upg_heroes_panel", "upg_lab_panel", "upg_witch_dialog"], {
+        "upg_home": [(1517, 726, 40, "upg_heroes_panel")],
+        "upg_heroes_panel": [(1335, 860, 30, "upg_lab_panel"), (1577, 29, 25, "upg_home")],
+        "upg_lab_panel": [(1577, 29, 25, "upg_home"), (1300, 165, 30, "upg_witch_dialog")],
+        "upg_witch_dialog": [(1124, 790, 100, "CONFIRM"), (870, 790, 100, "HAMMER"),
+                             (1417, 68, 40, "upg_lab_panel")]})
+    up = _upgrader(dev, ["witch", "golem"], panel="lab")
+    up.run_pass()
+    # the lab shows 0/1 (Freeze Spell under way), so nothing is started
+    assert dev.confirmed == 0 and dev.hammer_taps == 0
+    assert up.builders.free == 0 and up.builders.busy and up.builders.busy[0] == 16 * 3600 + 19 * 60

@@ -63,28 +63,37 @@ def _trim(g: np.ndarray) -> np.ndarray:
     return g[rows[0]:rows[-1] + 1] if len(rows) else g
 
 
-def _feature(g: np.ndarray):
-    h, w = g.shape
-    return cv2.resize(g.astype(np.float32), (10, 12), interpolation=cv2.INTER_AREA).ravel(), h, w
+GLYPH_CANVAS = (16, 14)    # h, w: every glyph sits bottom-left on one of these to compare
+
+
+def _canvas(g: np.ndarray) -> np.ndarray:
+    """The glyph on a fixed canvas, bottom aligned (the text's baseline)."""
+    c = np.zeros(GLYPH_CANVAS, np.float32)
+    h, w = min(g.shape[0], GLYPH_CANVAS[0] - 2), min(g.shape[1], GLYPH_CANVAS[1] - 1)
+    top = GLYPH_CANVAS[0] - h - 2
+    c[top:top + h, 1:1 + w] = g[g.shape[0] - h:, :w]
+    return c
 
 
 class Glyphs:
-    """Glyph masks from templates/timer/<char>_<n>.png."""
+    """Glyph masks from templates/timer/<char>_<n>.png. A glyph is the sample it lines up
+    with best (normalised correlation, up to 2 px off): no wrong guess left out of 155
+    samples, where a shrunk-picture comparison mixed up 5, 6 and 9."""
 
     def __init__(self, folder: Path = GLYPH_DIR):
-        self.samples: list[tuple[str, np.ndarray, int, int]] = []
+        self.samples: list[tuple[str, np.ndarray]] = []
         for p in sorted(Path(folder).glob("*.png")):
             img = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
             if img is None:
                 continue
-            f, h, w = _feature((img > 127).astype(np.uint8))
-            self.samples.append((p.stem.split("_")[0], f, h, w))
+            self.samples.append((p.stem.split("_")[0], _canvas(_trim((img > 127).astype(np.uint8)))))
 
-    def classify(self, g: np.ndarray) -> tuple[str, float]:
-        f, h, w = _feature(_trim(g))
+    def classify(self, g: np.ndarray) -> tuple[str | None, float]:
+        """(character, distance): distance is 1 - the correlation, 0 = a perfect match."""
+        a = np.pad(_canvas(_trim(g)), 2)
         best = (None, 1e9)
-        for ch, fs, hs, ws in self.samples:
-            d = float(np.abs(f - fs).mean()) + 0.05 * abs(h - hs) + 0.05 * abs(w - ws)
+        for ch, c in self.samples:
+            d = 1.0 - float(cv2.matchTemplate(a, c, cv2.TM_CCOEFF_NORMED).max())
             if d < best[1]:
                 best = (ch, d)
         return best
@@ -202,6 +211,27 @@ COUNT_WORD_WIDTH = 16      # "x" and the digits of "x 4": no name word is this n
 PRICE_X = (1430, 1572)     # the row's price, on the line under the name
 
 
+# Which list each name shows in. Names in the other list are never compared (Skeleton Trap
+# and Skeleton Spell look alike: 0.85).
+HERO_SLUGS = ("barbarian_king", "archer_queen", "grand_warden", "royal_champion",
+              "minion_prince", "dragon_duke")
+LAB_SLUGS = (
+    "angry_spell", "apprentice_warden", "archer", "baby_dragon", "bat_spell", "battle_blimp",
+    "battle_drill", "bowler", "clone_spell", "dragon_rider", "druid", "earthquake_spell",
+    "electro_dragon", "electro_titan", "freeze_spell", "furnace", "giant", "goblin", "golem",
+    "haste_spell", "headhunter", "healer", "healing_spell", "heroic_spell", "hog_rider",
+    "ice_block_spell", "ice_golem", "lava_hound", "lightning_spell", "log_launcher",
+    "meteor_golem", "miner", "minion", "overgrowth_spell", "pekka", "poison_spell",
+    "rage_spell", "recall_spell", "revive_spell", "ruin_witch", "siege_barracks",
+    "skeleton_spell", "sky_wagon", "stone_slammer", "thrower", "totem_spell",
+    "troop_launcher", "valkyrie", "wall_breaker", "wall_wrecker", "witch", "wizard", "yeti")
+
+
+def panel_of(slug: str) -> str:
+    """"lab" for Army Upgrades names, else "builders" (buildings and heroes)."""
+    return "lab" if slug in LAB_SLUGS else "builders"
+
+
 def name_slug(name: str) -> str:
     return name.lower().replace("'", "").replace(" ", "_").replace("-", "_")
 
@@ -233,8 +263,10 @@ class Names:
             if img is not None:
                 self.masks[p.stem] = (img > 127).astype(np.uint8)
 
-    def known(self) -> list[str]:
-        return list(self.masks)
+    def known(self, panel: str | None = None) -> list[str]:
+        """Slugs the bot can find, optionally only those of one panel ("builders"/"lab")."""
+        out = sorted({s.split("__")[0] for s in self.masks})
+        return [s for s in out if panel is None or panel_of(s) == panel]
 
     def best(self, mask: np.ndarray, only=None) -> tuple[str | None, float]:
         """The name whose template matches `mask` (one row's name, trimmed) best."""

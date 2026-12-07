@@ -30,9 +30,11 @@ log = logging.getLogger(__name__)
 TITLE_AREA = (300, 35, 1000, 55)     # "Upgrade Mortar to Level 16?" (white words + yellow)
 TITLE_WORD_GAP = 10
 TITLE_MIN_SCORE = 0.75               # measured: right name 0.85-0.86, best wrong one 0.66
-COIN_AREA = (1150, 740, 150, 120)    # where the gold Confirm's coin sits in the dialog
-COIN_AT = (1220, 801)                # ...its middle, measured on two dialogs
-COIN_TOL = 30
+# The green Confirm's left part (the price and "Confirm", not the coin), measured on the
+# Mortar, Wizard Tower, Barbarian King and Witch dialogs.
+CONFIRM_AREA = (1010, 742, 170, 30)
+LAB_TAB_TAP = (1335, 862)            # the tabs along the bottom of the panel
+BUILDERS_TAB_TAP = (1228, 862)
 ROW_TAP_X = 1275                     # a row is tapped on its name
 SAVE_FOR_SECONDS = 2 * 3600          # save loot (no walls) for an upgrade a builder frees
                                      # up for within this long
@@ -74,11 +76,13 @@ class BuildingUpgrader(WallUpgrader):
     the Shop guard). Priority: slugs in templates/names/, best first."""
 
     def __init__(self, device, coords, templates, cfg, priority: list[str], note=None,
-                 wait=None, glyphs=None, names=None):
+                 wait=None, glyphs=None, names=None, panel: str = "builders"):
         super().__init__(device, coords, templates, cfg, note=note, wait=wait)
-        self.priority = [p for p in priority]
+        self.panel = panel   # "builders" (Buildings & Heroes) or "lab" (Army Upgrades)
+        self.priority = [p for p in priority if bm.panel_of(p) == panel]
         self.glyphs = glyphs or bm.Glyphs()
         self.names = names or bm.Names()
+        self.compare = self.names.known(panel)   # names this panel can show
         self.builders = Builders()
         self.saving_for: str | None = None   # a wanted upgrade whose price was red
         self.upgraded: list[str] = []
@@ -96,8 +100,9 @@ class BuildingUpgrader(WallUpgrader):
 
     def read_builders(self, img) -> Builders:
         busy = bm.read_busy(img, self.glyphs)
-        self.builders = Builders(bm.free_count(img, self.glyphs), [b.seconds for b in busy],
-                                 time.monotonic())
+        tab = bm.LAB_TAB if self.panel == "lab" else bm.BUILDERS_TAB
+        self.builders = Builders(bm.free_count(img, self.glyphs, tab),
+                                 [b.seconds for b in busy], time.monotonic())
         return self.builders
 
     def _rank(self, slug: str) -> int:
@@ -105,7 +110,8 @@ class BuildingUpgrader(WallUpgrader):
 
     def _best_on(self, img) -> tuple[bm.Row | None, bm.Row | None]:
         """(best row it can upgrade, best wanted row that's too expensive) on this page."""
-        rows = bm.read_rows(img, self.names, only=self.priority)
+        rows = [r for r in bm.read_rows(img, self.names, only=self.compare)
+                if r.slug in self.priority]
         ok = [r for r in rows if not r.busy and not r.red]
         red = [r for r in rows if not r.busy and r.red]
         pick = min(ok, key=lambda r: self._rank(r.slug)) if ok else None
@@ -152,15 +158,58 @@ class BuildingUpgrader(WallUpgrader):
             self._close_builder(thr)
         return done
 
+    def _panel_shown(self, thr: float, img=None) -> bool:
+        img = self.d.screenshot() if img is None else img
+        tpl = "lab_window" if self.panel == "lab" else self.ui["builder_window"]
+        return bool(find_one(img, self.t.get(tpl, warn=False), thr))
+
     def _open_panel(self, thr: float) -> bool:
+        """Open Buildings & Heroes, and for the lab its Army Upgrades tab."""
+        if self._panel_shown(thr):
+            return True
         for _ in range(2):
-            if find_one(self.d.screenshot(), self.t.get(self.ui["builder_window"]), thr):
-                return True
+            img = self.d.screenshot()
+            if find_one(img, self.t.get(self.ui["builder_window"]), thr) or \
+                    find_one(img, self.t.get("lab_window", warn=False), thr):
+                break
             self.d.tap(*self.c.p(self.ui["builder_button"]), wait=0.8)
             if self._wait_for_builder(thr):
+                break
+        else:
+            self.note("Upgrades: the builder menu didn't open")
+            return False
+        if self.panel == "lab" and not self._panel_shown(thr):
+            # the lab's tab along the bottom ("0/1"), only once the panel is surely open
+            self.d.tap(*self.c.scale(*LAB_TAB_TAP), wait=0.8)
+            if not self._poll(lambda: self._panel_shown(thr), 3.0):
+                self.note("Upgrades: the lab's Army Upgrades tab didn't open")
+                return False
+        elif self.panel == "builders" and not self._panel_shown(thr):
+            self.d.tap(*self.c.scale(*BUILDERS_TAB_TAP), wait=0.8)
+            if not self._poll(lambda: self._panel_shown(thr), 3.0):
+                return False
+        return True
+
+    def _close_builder(self, thr: float) -> None:
+        """Close the panel (either tab) with its X, only while it's surely open: once it's
+        gone the X's spot is on the gold bar."""
+        for _ in range(2):
+            img = self.d.screenshot()
+            if not (find_one(img, self.t.get(self.ui["builder_window"]), thr)
+                    or find_one(img, self.t.get("lab_window", warn=False), thr)):
+                return
+            self.d.tap(*self.c.p("builder_close"), wait=1.0, allow=True)
+
+    def _wait_for_builder(self, thr: float, timeout: float = 3.0) -> bool:
+        end = time.monotonic() + timeout
+        while True:
+            img = self.d.screenshot()
+            if find_one(img, self.t.get(self.ui["builder_window"]), thr) or \
+                    find_one(img, self.t.get("lab_window", warn=False), thr):
                 return True
-        self.note("Upgrades: the builder menu didn't open")
-        return False
+            if time.monotonic() >= end:
+                return False
+            self._wait(0.4)
 
     def _find_target(self, top, thr: float) -> str | None:
         """Look down the whole list for the best-ranked upgrade it can afford, then bring
@@ -188,7 +237,7 @@ class BuildingUpgrader(WallUpgrader):
         # the row was seen on the way down: go back up until it shows again
         for _ in range(pages + 2):
             if any(r.slug == best and not r.busy and not r.red
-                   for r in bm.read_rows(img, self.names, only=[best])):
+                   for r in bm.read_rows(img, self.names, only=self.compare)):
                 return best
             self._scroll_list(-1)
             img = self._settled_screenshot()
@@ -197,18 +246,23 @@ class BuildingUpgrader(WallUpgrader):
 
     def _upgrade(self, slug: str, thr: float) -> bool:
         img = self._settled_screenshot()
-        row = next((r for r in bm.read_rows(img, self.names, only=[slug])
-                    if not r.busy and not r.red), None)
+        row = next((r for r in bm.read_rows(img, self.names, only=self.compare)
+                    if r.slug == slug and not r.busy and not r.red), None)
         if row is None:
             return False
         # On the name, left of x=1300: the no-tap zone by the gem bar starts there, and a
         # row near the top of the list sits inside it.
         self.d.tap(*self.c.scale(ROW_TAP_X, row.y), wait=1.0)
-        btn = self._brown_upgrade(thr)
-        if btn is None:
-            self.note(f"Upgrades: tapped {pretty(slug)} but its Upgrade button didn't show")
-            return False
-        self.d.tap(*btn, wait=1.0)
+        # Heroes and lab rows open their "Upgrade X to Level N?" dialog straight away; a
+        # building gets selected first and shows its brown Upgrade button.
+        opened = self._poll(lambda: self.title_names(slug) or self._dialog_open(thr), 3.0)
+        if not opened:
+            btn = self._brown_upgrade(thr)
+            if btn is None:
+                self.note(f"Upgrades: tapped {pretty(slug)} but no Upgrade button or dialog "
+                          "showed")
+                return False
+            self.d.tap(*btn, wait=1.0)
         if not self._poll(lambda: self.title_names(slug), 5.0):
             self.note(f"Upgrades: the dialog after Upgrade isn't for {pretty(slug)}, so "
                       "nothing was confirmed")
@@ -219,10 +273,9 @@ class BuildingUpgrader(WallUpgrader):
             self.note(f"Upgrades: not enough loot for {pretty(slug)} (its price is red)")
             self._close_dialog()
             return False
-        coin = self._gold_confirm()
-        if coin is None:
-            self.note("Upgrades: the gold Confirm button wasn't found, so nothing was "
-                      "confirmed")
+        if not self._green_confirm():
+            self.note("Upgrades: the green Confirm button wasn't where it should be, so "
+                      "nothing was confirmed")
             self._close_dialog()
             return False
         before = self._storage_quiet()
@@ -274,20 +327,17 @@ class BuildingUpgrader(WallUpgrader):
         best = max(scores, key=scores.get)
         return best == slug and scores[best] >= TITLE_MIN_SCORE
 
-    def _gold_confirm(self):
-        """Where the gold Confirm's coin is, if it's at its usual place."""
-        tpl = self.t.get("btn_confirm_gold", warn=False)
-        if not tpl:
-            return None
-        x, y = self.c.scale(*COIN_AREA[:2])
-        w, h = self.c.scale(*COIN_AREA[2:])
-        hit = find_one(crop(self.d.screenshot(), (x, y, w, h)), tpl, 0.85)
-        if not hit:
-            return None
-        cx, cy = hit[0] + x, hit[1] + y
-        ex, ey = self.c.scale(*COIN_AT)
-        tol = self.c.scale(COIN_TOL, 0)[0]
-        return (cx, cy) if abs(cx - ex) <= tol and abs(cy - ey) <= tol else None
+    def _green_confirm(self, img=None) -> bool:
+        """Whether the green Confirm (paid with gold, elixir or dark elixir) is at its
+        spot. The Hammer/Book Confirm beside it is blue or grey and never pressed; the
+        tap goes to the middle of the green one (coords upgrade_confirm)."""
+        img = self.d.screenshot() if img is None else img
+        x, y = self.c.scale(*CONFIRM_AREA[:2])
+        w, h = self.c.scale(*CONFIRM_AREA[2:])
+        hsv = cv2.cvtColor(crop(img, (x, y, w, h)), cv2.COLOR_BGR2HSV)
+        green = ((hsv[..., 0] >= 30) & (hsv[..., 0] <= 75) & (hsv[..., 1] > 80)
+                 & (hsv[..., 2] > 120)).mean()
+        return green > 0.45
 
     def _dialog_open(self, thr: float) -> bool:
         return bool(find_one_scaled(self.d.screenshot(),
