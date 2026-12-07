@@ -2445,3 +2445,26 @@ def test_builder_menu_reads_timers_and_free_builders(name, busy, free, lab_free)
 def test_parse_duration(text, secs):
     from cocbot.buildermenu import parse_duration
     assert parse_duration(text) == secs
+
+
+@pytest.mark.parametrize("name,expect", [
+    ("builders_2busy", [("town_hall", "busy"), ("dark_barracks", "busy"), ("archer_queen", "ok"),
+                        ("grand_warden", "ok"), ("x_bow", "ok"), ("barbarian_king", "ok"),
+                        ("royal_champion", "ok"), ("minion_prince", "ok")]),
+    ("builders_list_counts", [("archer_tower", "ok"), ("cannon", "ok"), ("giant_bomb", "ok"),
+                              ("air_bomb", "ok"), ("giant_bomb", "ok"), ("bomb", "ok"),
+                              ("spring_trap", "ok")]),     # "Bomb x 7" is Bomb, not Bomb Tower
+    ("builders_list_red", [("mortar", "red"), ("town_hall", "red"), ("giga_bomb", "red"),
+                           ("skeleton_trap", "red"), ("seeking_air_mine", "red"), ("bomb", "red"),
+                           ("spring_trap", "red"), ("giant_bomb", "red"), ("air_bomb", "red")]),
+    ("lab_busy", [("rage_spell", "busy"), ("golem", "ok"), ("sky_wagon", "ok"),
+                  ("earthquake_spell", "red"), ("headhunter", "red"), ("ice_golem", "red"),
+                  ("ruin_witch", "red"), ("furnace", "red"), ("ice_block_spell", "red"),
+                  ("poison_spell", "red")]),
+])
+def test_builder_menu_rows_by_name(name, expect):
+    import cv2
+    from cocbot import buildermenu as bm
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.png"))
+    rows = bm.read_rows(img, bm.Names(), left=0)
+    assert [(r.slug, "busy" if r.busy else "red" if r.red else "ok") for r in rows] == expect

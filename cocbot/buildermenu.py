@@ -189,3 +189,139 @@ def free_count(img, glyphs: Glyphs, tab=BUILDERS_TAB, left: int = PANEL_LEFT) ->
     if ch is not None and ch.isdigit() and d < 0.45:
         return int(ch)
     return 1
+
+
+# -- rows by name ---------------------------------------------------------------------
+NAME_DIR = ROOT / "templates" / "names"
+NAME_X = (1188, 1440)      # where row names are (green rows start at ~1195, others ~1250)
+NAME_LEFTS = (1195, 1251)  # a name starts at one of these (green row, other row)
+NAME_LEFT_TOL = 6
+WORD_GAP = 6               # px between letters that start a new word
+NAME_MIN_SCORE = 0.85       # right names scored 0.89+, the best wrong one 0.71
+COUNT_WORD_WIDTH = 16      # "x" and the digits of "x 4": no name word is this narrow
+PRICE_X = (1430, 1572)     # the row's price, on the line under the name
+
+
+def name_slug(name: str) -> str:
+    return name.lower().replace("'", "").replace(" ", "_").replace("-", "_")
+
+
+def _words(mask: np.ndarray) -> list[list[int]]:
+    cols = mask.sum(0) > 0
+    runs, x, w = [], 0, len(cols)
+    while x < w:
+        if cols[x]:
+            s = x
+            while x < w and cols[x]:
+                x += 1
+            if runs and s - runs[-1][1] < WORD_GAP:
+                runs[-1][1] = x
+            else:
+                runs.append([s, x])
+        else:
+            x += 1
+    return runs
+
+
+class Names:
+    """Row names cut from logan's screenshots (templates/names/<slug>.png, white text)."""
+
+    def __init__(self, folder: Path = NAME_DIR):
+        self.masks: dict[str, np.ndarray] = {}
+        for p in sorted(Path(folder).glob("*.png")):
+            img = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+            if img is not None:
+                self.masks[p.stem] = (img > 127).astype(np.uint8)
+
+    def known(self) -> list[str]:
+        return list(self.masks)
+
+    def best(self, mask: np.ndarray, only=None) -> tuple[str | None, float]:
+        """The name whose template matches `mask` (one row's name, trimmed) best."""
+        h, w = mask.shape
+        pad = 3
+        row = cv2.GaussianBlur(np.pad(mask, pad).astype(np.float32), (3, 3), 0)
+        best = (None, 0.0)
+        for slug, tpl in self.masks.items():
+            if only is not None and slug.split("__")[0] not in only:
+                continue
+            th, tw = tpl.shape
+            if abs(tw - w) > 4 or abs(th - h) > 4:
+                continue  # a different length of name ("Bomb" against "Bomb Tower")
+            t = cv2.GaussianBlur(tpl.astype(np.float32), (3, 3), 0)
+            if t.shape[0] > row.shape[0] or t.shape[1] > row.shape[1]:
+                t = cv2.resize(t, (min(tw, row.shape[1]), min(th, row.shape[0])))
+            score = float(cv2.matchTemplate(row, t, cv2.TM_CCOEFF_NORMED).max())
+            if score > best[1]:
+                best = (slug.split("__")[0], score)
+        return best
+
+
+@dataclass
+class Row:
+    slug: str
+    y: int            # the name line's middle (full-screenshot px)
+    busy: bool        # a green row: under way
+    red: bool         # its price is red: not enough loot
+    score: float
+
+
+def _name_lines(mask: np.ndarray, min_height: int = 9) -> list[tuple[int, int]]:
+    rows = mask.sum(1) > 0
+    out, y, h = [], 0, len(rows)
+    while y < h:
+        if rows[y]:
+            s = y
+            while y < h and rows[y]:
+                y += 1
+            if y - s >= min_height:
+                out.append((s, y))
+        else:
+            y += 1
+    return out
+
+
+def _red_price(img, y: int, left: int) -> bool:
+    x0, x1 = PRICE_X[0] - PANEL_LEFT + left, PRICE_X[1] - PANEL_LEFT + left
+    roi = img[y + 8:y + 32, x0:x1].astype(np.int16)
+    b, g, r = roi[..., 0], roi[..., 1], roi[..., 2]
+    red = ((r > 170) & (r - g > 70) & (r - b > 70)).mean()
+    return red > 0.04
+
+
+def read_rows(img, names: Names, left: int = PANEL_LEFT, only=None) -> list[Row]:
+    """Every row whose name is one the bot knows, top to bottom."""
+    x0, x1 = NAME_X[0] - PANEL_LEFT + left, NAME_X[1] - PANEL_LEFT + left
+    region = img[LIST_TOP:LIST_BOTTOM, x0:x1]
+    mask = white_mask(region)
+    busy = busy_rows(img, left)
+    busy_ys = [b.y for b in busy]
+    # The row pictures (left of the names) have white bits that would join the name
+    # lines: blank them out, except on green rows, whose names start further left.
+    keep = np.zeros(mask.shape[0], bool)
+    for by in busy_ys:
+        keep[max(0, by - 18 - LIST_TOP):by + 18 - LIST_TOP] = True
+    icon_w = NAME_LEFTS[1] - NAME_LEFT_TOL - NAME_X[0]
+    mask[~keep, :icon_w] = 0
+    out = []
+    for a, b in _name_lines(mask):
+        line = mask[a:b]
+        words = _words(line)
+        if not words:
+            continue
+        start = words[0][0] + NAME_X[0]
+        if not any(abs(start - n) <= NAME_LEFT_TOL for n in NAME_LEFTS):
+            continue
+        # drop a trailing count: "x" then a number ("Wall x 274", "Mortar x 4")
+        while len(words) > 1 and (words[-1][1] - words[-1][0]) <= COUNT_WORD_WIDTH:
+            words = words[:-1]
+        part = line[:, words[0][0]:words[-1][1]]
+        rows = np.where(part.sum(1) > 0)[0]
+        part = part[rows[0]:rows[-1] + 1]
+        slug, score = names.best(part, only)
+        if slug is None or score < NAME_MIN_SCORE:
+            continue
+        y = LIST_TOP + (a + b) // 2
+        busy = any(abs(y - by) <= 18 for by in busy_ys)
+        out.append(Row(slug, y, busy, (not busy) and _red_price(img, y, left), score))
+    return out
