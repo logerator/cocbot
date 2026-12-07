@@ -945,23 +945,38 @@ class Bot:
         fitted, notes = attack.fit_to_bar(army, cards)
         for line in notes:
             self.emit("log", line)
+        if any(t.slot >= len(cards) for t in army.troops):
+            self._save_once(self.d.screenshot(), "troop_bar_short",
+                            "The troop bar had fewer cards than the army lists")
         by_slot = {c.index: c for c in cards}
         spots = {c.index: troopbar.tap_point(c, self.c) for c in cards}
         empty = None
         if b.get("drop_until_empty", True):
-            gone = []
+            said = set()
 
-            def empty(slot: int) -> bool:
-                """Card grey, or no card there any more (then nothing more is dropped)."""
+            def empty(slot: int):
+                """True: card grey. False: still in colour. "unknown": the card can't be
+                seen but the battle is on (drop its planned count, nothing extra).
+                "gone": the battle screen is gone, so nothing more is dropped."""
                 card = by_slot.get(slot)
                 if card is None:
                     return False
-                now = troopbar.state(self.d.screenshot(), card)
-                if now == "gone" and not gone:
-                    gone.append(slot)
-                    self.emit("log", "The troop bar is gone (battle over?): stopped dropping",
-                              "warn")
-                return "gone" if now == "gone" else now == "grey"
+                shot = self.d.screenshot()
+                now = troopbar.state(shot, card)
+                if now in ("colour", "grey"):
+                    return now == "grey"
+                name, shot = self.screen()      # one odd frame mustn't end the attack
+                if name in ("scout", "battle"):
+                    if now == "unsure-grey":    # used up, its outline faded into the ground
+                        return True
+                    if slot not in said:
+                        said.add(slot)
+                        self.emit("log", f"Couldn't see slot {slot}'s card: dropping its "
+                                         "planned count only", "warn")
+                        self._save_once(shot, "troop_bar_unseen", "Couldn't see a troop bar card")
+                    return "unknown"
+                self.emit("log", f"The battle screen is gone ({name}): stopped dropping", "warn")
+                return "gone"
         return fitted, spots, empty
 
     def results_loot(self, img) -> Loot:
@@ -990,14 +1005,16 @@ class Bot:
         except Exception:
             log.exception("Could not save the results screenshot")
 
-    def _save_once(self, img, what: str) -> None:
-        """Save one screenshot of `what` per run, to send in when a read keeps failing."""
+    def _save_once(self, img, what: str,
+                   say: str = "Couldn't read the loot on the results screen") -> None:
+        """Save one screenshot of `what` per run, to send in when a read keeps failing
+        (only with debug: screenshots: true; otherwise `say` is logged once)."""
         saved = getattr(self, "_saved", set())
         if what in saved:
             return
         self._saved = saved | {what}
         if not self.settings().get("debug", {}).get("screenshots"):
-            self.emit("log", "Couldn't read the loot on the results screen")
+            self.emit("log", say)
             return
         try:
             import cv2
@@ -1006,7 +1023,7 @@ class Bot:
             out.mkdir(exist_ok=True)
             path = out / f"{what}_{time.strftime('%Y%m%d_%H%M%S')}.png"
             cv2.imwrite(str(path), img)
-            self.emit("log", f"Couldn't read the loot on the results screen (screenshot: {path})")
+            self.emit("log", f"{say} (screenshot: {path})")
         except Exception:
             log.exception("Could not save a screenshot")
 
