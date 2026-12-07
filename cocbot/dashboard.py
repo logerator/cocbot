@@ -574,14 +574,21 @@ class Dashboard:
                     justify="left").pack(anchor="w", pady=(4, 0))
         self.ed_rows: list[dict] = []
         self._refresh_army_lists()
-        self._load_army(config.active_army(self.cfg).name)
+        self._load_army(self._editable_army())
+
+    def _editable_army(self) -> str:
+        """The preset the army maker opens on: the active one, or the first with Detect."""
+        name = config.active_army(self.cfg).name
+        if name == config.DETECT:
+            return self.cfg["armies"][0].get("name") if self.cfg.get("armies") else ""
+        return name
 
     def _refresh_army_lists(self) -> None:
         names = [a.get("name") for a in self.cfg.get("armies", [])]
         self.ed_pick_cb.config(values=names)
         if hasattr(self, "army_cb"):
-            self.army_cb.config(values=names)
-            if self.army.get() not in names:
+            self.army_cb.config(values=[config.DETECT] + names)
+            if self.army.get() not in [config.DETECT] + names:
                 self.army.set(config.active_army(self.cfg).name)
 
     def _load_army(self, name: str | None) -> None:
@@ -670,7 +677,7 @@ class Dashboard:
 
     def _delete_army(self) -> None:
         if not self.ed_original:
-            self._load_army(config.active_army(self.cfg).name)
+            self._load_army(self._editable_army())
             return
         try:
             with self.lock:
@@ -682,7 +689,7 @@ class Dashboard:
             return
         gone = self.ed_original
         self._refresh_army_lists()
-        self._load_army(config.active_army(self.cfg).name)
+        self._load_army(self._editable_army())
         self.ed_msg.config(text=f"Deleted {gone}", fg=MUTED)
         self._show_strategy()
 
@@ -719,7 +726,7 @@ class Dashboard:
         grid.pack(fill="x")
         self._label(grid, "Army", 10, MUTED).grid(row=0, column=0, sticky="w", pady=(0, 4))
         self.army = tk.StringVar(value=config.active_army(self.cfg).name)
-        names = [a.name for a in self.cfg["_armies"]]
+        names = config.army_names(self.cfg)   # Detect (troop bar) first, then the presets
         cb = ttk.Combobox(grid, textvariable=self.army, values=names, state="readonly", width=18)
         cb.grid(row=0, column=1, columnspan=2, sticky="w", pady=(0, 4))
         cb.bind("<<ComboboxSelected>>", lambda e: self.apply())
@@ -769,7 +776,9 @@ class Dashboard:
     # -- actions ---------------------------------------------------------------------
     def _show_strategy(self) -> None:
         a = config.active_army(self.cfg)
-        self.strategy.config(text=a.strategy.replace("_", " "))
+        # Detect: the strategy is detect_army's in config.yaml (one side by default)
+        self.strategy.config(text="from the bar" if a.name == config.DETECT
+                             else a.strategy.replace("_", " "))
 
     def apply(self) -> None:
         """Copy widget values into the shared config and save it to disk."""
