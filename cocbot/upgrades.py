@@ -1,4 +1,4 @@
-"""Keep the builders busy: upgrade buildings from logan's priority list.
+"""Keep the builders busy: upgrade buildings from logan's queue (each entry once).
 
 One pass (between attacks, before walls):
   open Buildings & Heroes -> scroll to the top -> read free builders and the time left on
@@ -212,6 +212,7 @@ class BuildingUpgrader(WallUpgrader):
                 cost = before - after
                 done += 1
                 self.upgraded.append(target)
+                self.priority.remove(target)   # a queue: each entry is done once
                 if on_upgrade:
                     on_upgrade(target, Loot(max(cost.gold, 0), max(cost.elixir, 0),
                                             max(cost.dark, 0)))

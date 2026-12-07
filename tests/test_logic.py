@@ -2644,23 +2644,72 @@ def test_walls_wait_while_saving_for_an_upgrade(templates):
     assert bot.tracker.walls_upgraded > 0
 
 
-def test_rests_until_a_builder_is_free_when_storages_are_full(templates):
+def test_rests_while_storages_are_full(templates):
     import time as _t
     bot = _bot(templates, sim.SimDevice(seed=1))
-    bot.cfg["upgrades"].update(enabled=True, rest_when_busy=True, builders=["mortar"], lab=[])
+    bot.cfg["upgrades"].update(enabled=True, rest_when_full=True, builders=["mortar"], lab=[],
+                               max_rest_minutes=180)
     bot._builders.free, bot._builders.busy, bot._builders.read_at = 0, [3600, 7200], _t.monotonic()
     rested = []
     bot.rest = lambda seconds=None, why="": rested.append((seconds, why))
     bot.storages_full = lambda img=None: {"gold": True, "elixir": False}
-    bot.rest_if_all_busy()
+    bot.rest_if_full()
     assert not rested                                   # elixir isn't full: keep farming
     bot.storages_full = lambda img=None: {"gold": True, "elixir": True}
-    bot.rest_if_all_busy()
+    bot.rest_if_full()
     assert rested and 3500 < rested[0][0] < 3700 and "busy" in rested[0][1]
+    # a builder is free but nothing queued could be started (upgrades already had their
+    # go this cycle): an attack still brings nothing home, so rest the longest time
     bot._builders.free = 1
     rested.clear()
-    bot.rest_if_all_busy()
-    assert not rested                                   # a builder is free: farm and upgrade
+    bot.rest_if_full()
+    assert rested and rested[0][0] == 180 * 60
+    # upgrades off: full storages still mean resting (logan's TH3 run kept attacking)
+    bot.cfg["upgrades"]["enabled"] = False
+    rested.clear()
+    bot.rest_if_full()
+    assert rested and rested[0][0] == 180 * 60
+    bot.cfg["upgrades"]["rest_when_full"] = False
+    rested.clear()
+    bot.rest_if_full()
+    assert not rested
+
+
+def test_full_storages_read_on_logans_th3_screenshot():
+    import cv2
+    from cocbot.upgrades import storage_full
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "home_full_th3.jpg"))
+    assert storage_full(img) == {"gold": True, "elixir": True}
+
+
+def test_old_rest_when_busy_setting_carries_over(tmp_path):
+    import yaml
+    from cocbot import config as c
+    raw = yaml.safe_load(open(c.CONFIG_PATH, encoding="utf-8"))
+    raw.setdefault("upgrades", {})["rest_when_busy"] = False
+    p = tmp_path / "config.yaml"
+    p.write_text(yaml.safe_dump(raw))
+    cfg = c.load(p)
+    assert cfg["upgrades"]["rest_when_full"] is False and "rest_when_busy" not in cfg["upgrades"]
+
+
+def test_a_started_upgrade_is_ticked_off_its_queue(templates):
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["_no_save"] = True
+    bot.cfg["upgrades"].update(builders=["cannon", "mortar", "cannon"], lab=["golem"])
+    bot._record_upgrade("cannon", Loot(1000, 0, 0), "builders")
+    assert bot.cfg["upgrades"]["builders"] == ["mortar", "cannon"]   # the first one only
+    bot._record_upgrade("golem", Loot(0, 5000, 0), "lab")
+    assert bot.cfg["upgrades"]["lab"] == []
+
+
+def test_one_queued_entry_is_one_upgrade_even_with_builders_free():
+    # four builders are free and Wizard Tower is queued once: it's upgraded once
+    dev = ReplayGame(dialog="upg_wizard_dialog", row_y=223)
+    up = _upgrader(dev, ["wizard_tower"])
+    seen = []
+    up.run_pass(on_upgrade=lambda slug, cost: seen.append(slug))
+    assert seen == ["wizard_tower"] and up.priority == []
 
 
 # -- Detect army: whatever the troop bar holds -------------------------------------------

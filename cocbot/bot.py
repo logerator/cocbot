@@ -871,7 +871,8 @@ class Bot:
                                   glyphs=self._glyphs, names=self._names, panel=panel,
                                   place_new=place_new)
             try:
-                up.run_pass(on_upgrade=self._record_upgrade, stop=self.stop,
+                up.run_pass(on_upgrade=lambda slug, cost, k=key: self._record_upgrade(
+                                slug, cost, k), stop=self.stop,
                             on_place=self._record_place)
             except UnsafeTap as e:
                 self.emit("log", f"Upgrades: skipped this pass. {e}")
@@ -888,11 +889,26 @@ class Bot:
             self.go_home()
         self._upgrades_checked = now
 
-    def _record_upgrade(self, slug: str, cost: Loot) -> None:
+    def _record_upgrade(self, slug: str, cost: Loot, key: str | None = None) -> None:
         self.tracker.record_upgrade(pretty_name(slug), cost)
+        if key:
+            self.tick_off(key, slug)
         self.emit("log", f"Upgraded {pretty_name(slug)}"
                          + (f" ({cost.gold:,} g / {cost.elixir:,} e / {cost.dark:,} d)"
                             if (cost.gold or cost.elixir or cost.dark) else ""))
+
+    def tick_off(self, key: str, slug: str) -> None:
+        """An upgrade from the queue was started: take it off (the first one of that name)
+        and save, so the dashboard shows what's left."""
+        with self.cfg_lock:
+            q = (self.cfg.get("upgrades") or {}).get(key) or []
+            if slug in q:
+                q.remove(slug)
+                if not self.cfg.get("_no_save"):
+                    try:
+                        config.save(self.cfg)
+                    except Exception as e:   # the upgrade itself went fine
+                        log.warning("Couldn't save config.yaml: %s", e)
 
     def _record_place(self, slug, cost: Loot) -> None:
         name = pretty_name(slug) if slug else "building"
@@ -906,17 +922,12 @@ class Bot:
         img = self.d.screenshot() if img is None else img
         return storage_full(img)
 
-    def rest_if_all_busy(self) -> None:
-        """Every builder busy (and the lab, if it has a list), storages full: nothing to
-        spend loot on, so rest until the first builder is free (at most max_rest_minutes)."""
+    def rest_if_full(self) -> None:
+        """Gold and elixir storages full after upgrades and walls had their go: another
+        attack can't bring anything home, so rest. Until the first busy builder is free
+        when that's known, else max_rest_minutes; then upgrade and farm again."""
         u = self.settings().get("upgrades") or {}
-        if not (u.get("enabled") and u.get("rest_when_busy", True)):
-            return
-        now = time.monotonic()
-        waits = [self._builders.free_in(now)] if u.get("builders") else []
-        if u.get("lab"):
-            waits.append(self._lab.free_in(now))
-        if not waits or any(w is None or w <= 0 for w in waits):
+        if not u.get("rest_when_full", True):
             return
         name, img = self.screen()
         if name != "home":
@@ -924,9 +935,17 @@ class Bot:
         full = self.storages_full(img)
         if not (full["gold"] and full["elixir"]):
             return
-        secs = min(min(waits), float(u.get("max_rest_minutes", 180)) * 60)
-        self.emit("log", "Every builder is busy and the storages are full")
-        self.rest(secs + 30, why="builders busy, storages full")
+        secs = float(u.get("max_rest_minutes", 180)) * 60
+        why = "storages full"
+        free_in = self._builders.free_in(time.monotonic()) if u.get("enabled") else None
+        if free_in is not None and free_in > 0:
+            secs = min(secs, free_in + 30)
+            why = "storages full, every builder busy"
+        elif u.get("enabled") and not (u.get("builders") or u.get("lab")):
+            why = "storages full, upgrade queue done"
+        self.emit("log", "The gold and elixir storages are full: another attack brings "
+                         "nothing home")
+        self.rest(secs, why=why)
 
     def builders_info(self) -> dict:
         """For the dashboards: free builders, when the next one is free, the lab, saving."""
@@ -1377,7 +1396,7 @@ class Bot:
         self.train(army)
         self.upgrades()
         self.walls()
-        self.rest_if_all_busy()
+        self.rest_if_full()
         base = self.find_target(army)
         if base is not None:
             self.fight(army, base)
