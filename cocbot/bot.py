@@ -22,7 +22,7 @@ import queue
 import threading
 import time
 
-from . import attack, config
+from . import attack, config, troopbar
 from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
@@ -899,13 +899,16 @@ class Bot:
         n = self._attacks.get(army.name, 0)
         self._attacks[army.name] = n + 1
         side = attack.side_for(army, n)
+        army, cards, empty = self.read_troop_bar(army, b)
         steps = attack.plan_attack(army, self.c, n, side=side,
                                    hero_ability_after=b.get("hero_ability_after", 1.0))
         self.emit("status", f"Attacking ({army.strategy}"
                             + (f", from {side.replace('_', ' ')})" if army.strategy == "one_side"
                                else ")"))
         attack.execute(self.d, self.c, steps, self.stop,
-                       tap_interval=config.range_setting(b, "tap_interval", attack.TAP_INTERVAL, top=5))
+                       tap_interval=config.range_setting(b, "tap_interval", attack.TAP_INTERVAL, top=5),
+                       cards=cards, empty=empty,
+                       max_extra=int(b.get("max_extra_drops", 60)))
 
         reason = self.watch_battle(b)
         if reason:
@@ -925,6 +928,41 @@ class Bot:
         self.emit("log", f"Won {won.gold:,}g {won.elixir:,}e {won.dark:,}d")
         if img is not None:  # else the game already left the results; go_home sorts it out
             self.tap_tpl("btn_return_home", "return_home", img, wait=2)
+
+    def read_troop_bar(self, army: config.Army, b: dict):
+        """Read the troop bar (battle.read_troop_bar) and fit the army to it: which cards are
+        there, where, and what kind. Returns (army, slot -> tap spot, slot -> card grey?);
+        the last two are None when it's off or nothing was read, and the army's own slots
+        and counts are used as before."""
+        if not b.get("read_troop_bar", True):
+            return army, None, None
+        cards = troopbar.read(self.d.screenshot())
+        if not cards:
+            self.emit("log", "Couldn't read the troop bar; using the army's slots and counts",
+                      "warn")
+            return army, None, None
+        self.emit("log", f"Troop bar: {troopbar.describe(cards)}")
+        fitted, notes = attack.fit_to_bar(army, cards)
+        for line in notes:
+            self.emit("log", line)
+        by_slot = {c.index: c for c in cards}
+        spots = {c.index: troopbar.tap_point(c, self.c) for c in cards}
+        empty = None
+        if b.get("drop_until_empty", True):
+            gone = []
+
+            def empty(slot: int) -> bool:
+                """Card grey, or no card there any more (then nothing more is dropped)."""
+                card = by_slot.get(slot)
+                if card is None:
+                    return False
+                now = troopbar.state(self.d.screenshot(), card)
+                if now == "gone" and not gone:
+                    gone.append(slot)
+                    self.emit("log", "The troop bar is gone (battle over?): stopped dropping",
+                              "warn")
+                return "gone" if now == "gone" else now == "grey"
+        return fitted, spots, empty
 
     def results_loot(self, img) -> Loot:
         """Gold, elixir and dark on the results screen."""

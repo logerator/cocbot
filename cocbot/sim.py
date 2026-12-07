@@ -134,6 +134,36 @@ def _draw_number(img, region: str, value: int) -> None:
     cv2.putText(img, fmt(value), (x + 6, y + h - 9), FONT, 1.0, (255, 255, 255), 2, cv2.LINE_AA)
 
 
+# The village troop bar, drawn the way troopbar.py reads the real one: cards 92 px wide
+# with a dark outline, 101 px apart, a wider gap before the hero; blue frame for troops,
+# purple for the hero, grey once a card is used up.
+SIM_ARMY = {0: 44, 1: 17, 2: 13, 3: 1}
+HERO_CARD = 3
+CARD_W = 92
+CARD_TOP, CARD_BOTTOM = 765, 895
+
+
+def _card_left(i: int) -> int:
+    return 245 + i * 101 + (20 if i >= HERO_CARD else 0)
+
+
+def _draw_card(img, i: int, n: int, hero: bool = False, selected: bool = False) -> None:
+    x0, x1 = _card_left(i), _card_left(i) + CARD_W
+    frame = (210, 70, 100) if hero else (200, 120, 40)      # BGR: purple / blue
+    face = (60, 170, 220)
+    cv2.rectangle(img, (x0, CARD_TOP), (x1, CARD_BOTTOM), (20, 20, 20), -1)
+    cv2.rectangle(img, (x0 + 3, CARD_TOP + 3), (x1 - 3, CARD_BOTTOM - 3), frame, -1)
+    cv2.rectangle(img, (x0 + 9, CARD_TOP + 28), (x1 - 9, CARD_BOTTOM - 16), face, -1)
+    if not hero:
+        cv2.putText(img, f"x{n}", (x0 + 44, CARD_TOP + 22), FONT, 0.6, (255, 255, 255), 2)
+    if selected:
+        cv2.rectangle(img, (x0 + 1, CARD_TOP + 1), (x1 - 1, CARD_BOTTOM - 1), (255, 255, 255), 2)
+    if n <= 0 and not hero:     # used up: the game greys the card
+        part = img[CARD_TOP:CARD_BOTTOM + 1, x0:x1 + 1]
+        g = cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)
+        img[CARD_TOP:CARD_BOTTOM + 1, x0:x1 + 1] = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+
+
 @dataclass
 class SimBase:
     gold: int
@@ -161,6 +191,9 @@ class SimDevice:
         self.state = "home"
         self.storage = {"gold": 5_200_000, "elixir": 5_600_000, "dark": 40_000}
         self.troops: dict[int, int] = {}
+        # The army in the troop bar: card -> units (the last card is a hero). Not the
+        # config's counts on purpose, so the bot has to drop each card until it's grey.
+        self.army: dict[int, int] = dict(SIM_ARMY)
         self.selected: int | None = None
         self.base: SimBase | None = None
         self.deployed = 0
@@ -242,9 +275,9 @@ class SimDevice:
         return None
 
     def _troop_slot_at(self, x: int, y: int) -> int | None:
-        for i in range(4):
-            sx = C.TROOP_BAR_X0 + i * C.TROOP_BAR_STEP
-            if abs(x - sx) <= 45 and abs(y - C.TROOP_BAR_Y) <= 45:
+        for i in self.troops:
+            left = _card_left(i)
+            if left <= x <= left + CARD_W and abs(y - C.TROOP_BAR_Y) <= 60:
                 return i
         return None
 
@@ -353,14 +386,14 @@ class SimDevice:
                 self.state = "home"
             elif hit == "btn_find_match":
                 if not any(self.troops.values()):  # armies refill instantly, as in the real game
-                    self.troops = {i: 100 for i in range(4)}
+                    self.troops = dict(self.army)
                 self._new_base()
                 self.state = "scout"
             elif hit == "close" or (hit is None and x > 820):  # tap beside the panel
                 self.state = "home"
         elif s == "train":
             if hit and hit.startswith("train_") and hit != "train_window":
-                self.troops = {i: 100 for i in range(4)}
+                self.troops = dict(self.army)
                 self.storage["elixir"] = max(0, self.storage["elixir"] - 60_000)
             elif hit == "close":
                 self.state = "home"
@@ -401,9 +434,9 @@ class SimDevice:
                         and self.troops.get(self.selected, 0) > 0:
                     self.troops[self.selected] -= 1
                     self.deployed += 1
+                    self.battle_start = time.monotonic()  # runs on after the last drop
                     if s == "scout":
                         self.state = "battle"
-                        self.battle_start = time.monotonic()
         elif s == "end_confirm":
             if hit == "btn_okay":
                 self._finish_battle()
@@ -453,12 +486,8 @@ class SimDevice:
                 _draw_number(img, "scout_gold", self.base.gold)
                 _draw_number(img, "scout_elixir", self.base.elixir)
                 _draw_number(img, "scout_dark", self.base.dark)
-                for i in range(4):
-                    sx, sy = C.TROOP_BAR_X0 + i * C.TROOP_BAR_STEP, C.TROOP_BAR_Y
-                    col = (90, 160, 220) if self.selected == i else (120, 120, 120)
-                    cv2.rectangle(img, (sx - 45, sy - 45), (sx + 45, sy + 45), col, -1)
-                    cv2.putText(img, f"x{self.troops.get(i, 0)}", (sx - 35, sy + 10), FONT,
-                                0.8, (255, 255, 255), 2)
+                for i, n in self.troops.items():
+                    _draw_card(img, i, n, hero=i == HERO_CARD, selected=self.selected == i)
         if s == "results":
             img[:] = (60, 50, 40)
             cv2.putText(img, "VICTORY", (690, 260), FONT, 1.6, (255, 255, 255), 3)

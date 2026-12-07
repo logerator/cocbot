@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .config import Army, TroopDrop
 from .coords import Coords
@@ -48,6 +48,8 @@ class DropStep:
     pause_after: float = 0.0        # fixed wait before the next step
     pause_before: float = 0.0       # fixed wait before this step (spells)
     ability_after: float | None = None  # heroes: tap the card again this long after dropping
+    until_empty: bool = True        # keep dropping until the card goes grey (not heroes:
+                                    # a hero's card stays in colour once it's down)
 
 
 # -- geometry ------------------------------------------------------------------
@@ -194,7 +196,8 @@ def plan_edge_spread(army: Army, coords: Coords, side: str, rng: random.Random,
             a, b = coords.edge(EDGE_NAMES[heroes % len(EDGE_NAMES)])
             heroes += 1
             steps.append(DropStep(t.slot, [(points_on_edge(a, b, 1)[0], t.count)],
-                                  pause_after=0.3, ability_after=hero_ability_after))
+                                  pause_after=0.3, ability_after=hero_ability_after,
+                                  until_empty=False))
             continue
         pts = []
         per_edge = max(1, min(8, t.count // 4))
@@ -230,7 +233,7 @@ def plan_one_side(army: Army, coords: Coords, side: str, rng: random.Random,
             continue
         if t.role == "hero":
             steps.append(DropStep(t.slot, [(next(hero_spots), t.count)], pause_after=0.3,
-                                  ability_after=hero_ability_after))
+                                  ability_after=hero_ability_after, until_empty=False))
             continue
         if t.role == "tank":
             pts, pause = points_on_edge(sa, sb, 3, margin=0), 3.0
@@ -265,6 +268,44 @@ def plan_attack(army: Army, coords: Coords, attack_no: int = 0,
     return STRATEGIES[army.strategy](army, coords, side, rng, hero_ability_after)
 
 
+# Cards in the troop bar that the army doesn't list are still dropped, with the role their
+# kind suggests. The count only decides how many spots they're spread over: each card is
+# dropped until it goes grey, so the real number doesn't have to be known.
+BAR_DEFAULTS = {"troop": ("main", 20), "clan": ("main", 1), "hero": ("hero", 1),
+                "spell": ("spell", 3)}
+
+
+def fit_to_bar(army: Army, cards) -> tuple[Army, list[str]]:
+    """The army as the troop bar has it: one entry per card in colour, in bar order.
+
+    A card the army lists (by slot) keeps the army's role and count; one it doesn't list
+    gets BAR_DEFAULTS for its kind. Grey cards and slots past the last card are left out.
+    Returns the fitted army and lines for the log. With no cards read, the army as is."""
+    if not cards:
+        return army, []
+    notes = []
+    listed = {}
+    for t in army.troops:
+        listed.setdefault(t.slot, t)
+    troops = []
+    for card in cards:
+        t = listed.get(card.index)
+        if card.used:
+            if t is not None:
+                notes.append(f"Slot {card.index} is grey (nothing left on it): skipped")
+            continue
+        if t is None:
+            role, count = BAR_DEFAULTS[card.kind]
+            t = TroopDrop(card.index, count, role)
+            notes.append(f"Slot {card.index} ({card.kind}) isn't in the army: dropping it "
+                         f"as {role}")
+        troops.append(t)
+    for slot in sorted(s for s in listed if s >= len(cards)):
+        notes.append(f"The army lists slot {slot} but the troop bar has {len(cards)} "
+                     f"card{'s' if len(cards) != 1 else ''}: skipped")
+    return replace(army, troops=troops), notes
+
+
 def clear_of_zones(point: Point, safe, centre: Point, limit: float = 0.25) -> Point | None:
     """`point` if a tap there is allowed, else the nearest allowed spot on the way to the
     base's centre (at most `limit` of the way in), or None.
@@ -283,16 +324,27 @@ def clear_of_zones(point: Point, safe, centre: Point, limit: float = 0.25) -> Po
 
 def execute(device, coords: Coords, steps: list[DropStep], stop=None,
             tap_interval: tuple[float, float] = TAP_INTERVAL,
-            rng: random.Random | None = None) -> int:
+            rng: random.Random | None = None, cards: dict | None = None,
+            empty=None, max_extra: int = 60) -> int:
     """Replay a plan. Each drop tap is followed by a wait picked at random in
-    tap_interval. Returns how many units were dropped."""
+    tap_interval. Returns how many units were dropped.
+
+    cards: slot -> where to tap to select it (read from the troop bar); slots not in it
+    use the fixed troop bar spots. empty: slot -> whether its card has gone grey. With
+    it, a step whose until_empty is set stops as soon as its card is grey, and if the
+    card is still in colour after the planned drops it goes round the step's spots again,
+    one unit at a time, until the card is grey (at most max_extra more). If empty returns
+    "gone" (no troop bar any more: the battle is over), nothing more is dropped."""
     rng = rng or random.Random()
     dropped = 0
     for step in steps:
         if stop is not None and stop.is_set():
             break
         time.sleep(step.pause_before)
-        device.tap(*coords.troop_slot(step.slot), wait=0.2)
+        card = (cards or {}).get(step.slot) or coords.troop_slot(step.slot)
+        check = empty if (empty is not None and step.until_empty) else None
+        device.tap(*card, wait=0.2)
+        spots = []
         for point, n in step.drops:
             if hasattr(device, "safe"):
                 moved = clear_of_zones(point, device.safe, coords.centre())
@@ -303,20 +355,63 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                     log.info("Drop at %d,%d moved to %d,%d, out of the gems/Shop zone",
                              *point, *moved)
                 point = moved
+            spots.append((point, n))
+
+        def drop(point) -> str:
+            """One unit at point: 'ok', 'empty' (card grey now), 'gone' or 'refused'."""
+            gap = _pick(rng, tap_interval)
+            try:
+                if check is None:
+                    device.tap_many(point[0], point[1], 1, gap=gap)
+                    return "ok"
+                t0 = time.monotonic()
+                device.tap_many(point[0], point[1], 1, gap=0)
+                grey = check(step.slot)
+                time.sleep(max(0.0, gap - (time.monotonic() - t0)))
+                return "gone" if grey == "gone" else "empty" if grey else "ok"
+            except RuntimeError as e:  # UnsafeTap: nothing was tapped, so skip the drop
+                if type(e).__name__ != "UnsafeTap":
+                    raise
+                log.warning("Skipped a drop: %s", e)
+                return "refused"
+
+        done, got = False, "ok"
+        for point, n in spots:
             log.debug("drop %d at %d,%d", n, point[0], point[1])
             for _ in range(n):
-                try:
-                    device.tap_many(point[0], point[1], 1, gap=_pick(rng, tap_interval))
-                except RuntimeError as e:  # UnsafeTap: nothing was tapped, so skip the drop
-                    if type(e).__name__ != "UnsafeTap":
-                        raise
-                    log.warning("Skipped a drop: %s", e)
+                if stop is not None and stop.is_set():
+                    done = True
                     break
-            else:
-                dropped += n
+                got = drop(point)
+                if got == "refused":
+                    break
+                dropped += 1
+                if got in ("empty", "gone"):
+                    done = True
+                    break
+            if done:
+                break
+        if got == "gone":
+            return dropped
+        if check is not None and not done and spots:
+            extra = 0
+            while extra < max_extra and not (stop is not None and stop.is_set()):
+                point = spots[extra % len(spots)][0]
+                got = drop(point)
+                extra += 1
+                if got == "refused":
+                    break
+                dropped += 1
+                if got == "gone":
+                    return dropped
+                if got == "empty":
+                    break
+            if extra:
+                log.info("Slot %d: %d more than planned, until its card went grey%s",
+                         step.slot, extra, "" if extra < max_extra else " (gave up)")
         if step.ability_after is not None:
             # Tapping a deployed hero's card again fires its ability.
             time.sleep(step.ability_after)
-            device.tap(*coords.troop_slot(step.slot), wait=0.2)
+            device.tap(*card, wait=0.2)
         time.sleep(step.pause_after)
     return dropped
