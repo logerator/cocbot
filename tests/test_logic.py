@@ -2468,3 +2468,98 @@ def test_builder_menu_rows_by_name(name, expect):
     img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.png"))
     rows = bm.read_rows(img, bm.Names(), left=0)
     assert [(r.slug, "busy" if r.busy else "red" if r.red else "ok") for r in rows] == expect
+
+
+# -- building upgrades, replayed on logan's screenshots ---------------------------------
+class ReplayGame:
+    """Taps move between logan's real screenshots: home -> builder panel -> Mortar
+    selected -> its Upgrade dialog -> home. Records any tap on a Hammer button."""
+    FIX = Path(__file__).parent / "fixtures"
+
+    def __init__(self, dialog="upg_mortar_dialog", row_y=294):
+        import cv2
+        self.row_y = row_y
+        self.img = {n: cv2.imread(str(self.FIX / f"{n}.jpg")) for n in
+                    ("upg_home", "upg_panel", "upg_mortar_selected", dialog)}
+        self.dialog = dialog
+        self.state = "upg_home"
+        self.taps, self.hammer_taps, self.confirmed = [], 0, 0
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        return self.img[self.state].copy()
+
+    def swipe(self, *a, **k):
+        pass
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((self.state, x, y))
+        s = self.state
+        if s == "upg_home" and abs(x - 1517) < 40 and abs(y - 726) < 40:
+            self.state = "upg_panel"
+        elif s == "upg_panel":
+            if abs(x - 1577) < 30 and abs(y - 29) < 30:
+                self.state = "upg_home"
+            elif x > 1180 and abs(y - self.row_y) < 30:   # the row of the dialog's building
+                self.state = "upg_mortar_selected"
+        elif s == "upg_mortar_selected":
+            if abs(x - 803) < 55 and abs(y - 728) < 55:   # brown Upgrade
+                self.state = self.dialog
+            elif abs(x - 932) < 55 and abs(y - 728) < 55:  # blue Hammer Upgrade
+                self.hammer_taps += 1
+        elif s == self.dialog:
+            if abs(x - 1124) < 120 and abs(y - 790) < 50:  # gold Confirm
+                self.confirmed += 1
+                self.state = "upg_home"
+            elif abs(x - 870) < 110 and abs(y - 790) < 50:  # Hammer of Building Confirm
+                self.hammer_taps += 1
+            elif abs(x - 1417) < 40 and abs(y - 68) < 40:  # X
+                self.state = "upg_mortar_selected"
+
+
+def _upgrader(dev, priority):
+    from cocbot import vision
+    from cocbot.coords import Coords
+    from cocbot.upgrades import BuildingUpgrader
+    cfg = load()
+    t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    from cocbot.bot import GuardedDevice
+    c = Coords(1600, 900, {})
+    up = BuildingUpgrader(GuardedDevice(dev, c), c, t, cfg, priority, wait=lambda s: None)
+    up._settled_screenshot = lambda tries=6: dev.screenshot()
+    return up
+
+
+def test_upgrades_the_wanted_building_with_the_gold_confirm():
+    dev = ReplayGame(dialog="upg_wizard_dialog", row_y=223)
+    up = _upgrader(dev, ["town_hall", "wizard_tower", "mortar"])   # no Town Hall row
+    seen = []
+    up.run_pass(on_upgrade=lambda slug, cost: seen.append(slug))
+    assert dev.confirmed >= 1 and dev.hammer_taps == 0
+    assert seen and seen[0] == "wizard_tower"
+    assert up.builders.free == 4
+
+
+def test_never_confirms_a_dialog_for_another_building():
+    dev = ReplayGame(dialog="upg_wizard_dialog")     # the Upgrade opened Wizard Tower's dialog
+    up = _upgrader(dev, ["mortar"])
+    assert up.run_pass() == 0
+    assert dev.confirmed == 0 and dev.hammer_taps == 0
+
+
+def test_never_confirms_a_red_price():
+    dev = ReplayGame()                                # Mortar's dialog, price drawn red
+    up = _upgrader(dev, ["mortar"])
+    assert up.run_pass() == 0
+    assert dev.confirmed == 0 and dev.hammer_taps == 0
+
+
+def test_storage_full_from_the_bars():
+    import cv2
+    from cocbot.upgrades import storage_full
+    fix = Path(__file__).parent / "fixtures"
+    assert storage_full(cv2.imread(str(fix / "home_storages_full.jpg"))) == \
+        {"gold": True, "elixir": True}
+    assert storage_full(cv2.imread(str(fix / "upg_home.jpg"))) == {"gold": False, "elixir": False}
