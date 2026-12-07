@@ -2036,6 +2036,8 @@ def _bar_screen(name):
     ("selected", ["troop"]),
     ("used_and_king", ["troop (used)", "hero"]),
     ("used", ["troop (used)"]),
+    # logan's new TH1 account: Barbarians x20 and empty dashed slots
+    ("th1_barbarians_only", ["troop"]),
 ])
 def test_troop_bar_cards_are_read_from_logans_screens(name, kinds):
     from cocbot import troopbar
@@ -2701,8 +2703,39 @@ def test_detect_army_without_a_troop_bar_stops_instead_of_guessing(templates, mo
     b = _bot(templates, dev)
     monkeypatch.setattr(troopbar, "read", lambda img: [])
     b.cfg["active_army"] = c.DETECT
-    with pytest.raises(RuntimeError, match="Detect"):
-        b.read_troop_bar(c.active_army(b.cfg), b.settings()["battle"])
+    army = c.active_army(b.cfg)
+    b.go_home()
+    b.find_target(army)                                   # on the scouting screen
+    with pytest.raises(RuntimeError, match="Is an army trained"):
+        b.read_troop_bar(army, b.settings()["battle"])
+
+
+def test_scouting_screen_closing_before_the_attack_starts_over_without_dropping(templates):
+    """logan's new account: the game was back on the village a few seconds after the
+    base was read. Nothing is dropped and no attack is counted; 3 in a row stops."""
+    from cocbot import config as c
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    b.cfg["active_army"] = c.DETECT
+    army = c.active_army(b.cfg)
+    for _ in range(2):
+        b.go_home()                                       # the village, not scouting
+        b.fight(army, None)
+        assert b.tracker.attacks == 0 and not dev.drags and dev.state == "home"
+    feed = [line[1] for line in b.tracker.feed]
+    assert any("scouting screen closed before the attack" in f for f in feed)
+    with pytest.raises(RuntimeError, match="3 times in a row"):
+        b.fight(army, None)
+
+
+def test_detect_reading_the_village_by_mistake_starts_over(templates, monkeypatch):
+    """The bar read finds nothing because the screen is the village: not a Detect stop."""
+    from cocbot import config as c, troopbar
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    b.cfg["active_army"] = c.DETECT
+    b.go_home()
+    assert b.read_troop_bar(c.active_army(b.cfg), b.settings()["battle"]) == (None, None, None)
 
 
 def test_a_drag_with_drop_until_grey_taps_what_the_drag_left(monkeypatch):
@@ -2724,3 +2757,77 @@ def test_a_drag_with_drop_until_grey_taps_what_the_drag_left(monkeypatch):
     attack.execute(Dev(), c, [attack.DropStep(0, [(p, 3) for p in pts])], rng=random.Random(0),
                    empty=lambda s: left[0] <= 0, drag={"hold": 0.5, "end_hold": 0.3})
     assert left[0] == 0 and len(taps) == 3                   # 3 taps for the 3 left over
+
+
+def _one_village_frame(bot):
+    """The next screen read shows the village once (logan's new account, mid-scouting)."""
+    real, fired = bot.screen, []
+
+    def screen():
+        name, img = real()
+        if not fired:
+            fired.append(1)
+            return "home", img
+        return name, img
+    bot.screen = screen
+
+
+def test_one_frame_of_the_village_while_scouting_does_not_count_as_home(templates):
+    from cocbot import config as c
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    b.go_home()
+    b.find_target(c.active_army(b.cfg))
+    assert dev.state == "scout"
+    _one_village_frame(b)
+    assert b.go_home() == "home" and dev.state == "home"   # really went home first
+
+
+def test_already_scouting_is_noticed_instead_of_pressing_battle(templates):
+    from cocbot import config as c
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    b.go_home()
+    b.find_target(c.active_army(b.cfg))
+    taps = []
+    real_tap = dev.tap
+    dev.tap = lambda *a, **k: (taps.append(a), real_tap(*a, **k))
+    shot = b._open_scouting()
+    assert shot is not None and dev.state == "scout" and not taps
+
+
+def test_th1_multiplayer_screen_is_recognised_and_its_find_a_match_pressed():
+    """logan's new account: Ranked Battle locked, Find a Match costs 10 gold, Edit Army."""
+    import cv2
+
+    class Dev(sim.SimDevice):
+        pressed = []
+
+        def screenshot(self):
+            return cv2.imread(str(FIXTURES / "multiplayer_th1.jpg"))
+
+        def tap(self, x, y, wait=None):
+            self.pressed.append((x, y))
+    b = _bot(vision.Templates(ROOT_TEMPLATES), Dev(seed=1))
+    name, img = b.screen()
+    assert name == "multiplayer"
+    b.tap_find_match(img)
+    x, y = Dev.pressed[-1]
+    assert 130 < x < 430 and 580 < y < 680       # the orange Find a Match button
+
+
+def test_multiplayer_opening_just_after_the_wait_is_used(templates, monkeypatch):
+    from cocbot import config as c
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    b.go_home()
+    real = b.wait_for
+    late = []
+
+    def wait_for(target, timeout=20, poll=1.0):
+        if target == "multiplayer" and not late:   # timed out a moment before it opened
+            late.append(1)
+            return None
+        return real(target, timeout, poll)
+    b.wait_for = wait_for
+    assert b._open_scouting() is not None and dev.state == "scout"

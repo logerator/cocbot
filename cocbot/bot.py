@@ -234,6 +234,7 @@ class Bot:
         self._fill_last = None     # (gold, elixir) in storage and won so far, last look
         self._fill_full: dict[str, int] = {}  # resource -> looks in a row it didn't grow
         self._attacks: dict[str, int] = {}  # army name -> attacks so far (side: rotate)
+        self._left_scouting = 0  # attacks in a row where the scouting screen closed first
         self._started = time.monotonic()
         self._walls_at_start = 0
         self._schedule = Schedule({}, self._started, datetime.datetime.now())
@@ -587,7 +588,13 @@ class Bot:
         for _ in range(20):
             name, img = self.screen()
             if name in targets:
-                return name
+                # Two reads in a row: on a new account a single frame of the village has
+                # shown up in the middle of scouting.
+                again, img = self.screen()
+                if again == name:
+                    return name
+                log.info("Saw %s for one frame only (then %s); looking again", name, again)
+                continue
             weak = name in CLOSE_WITH_X and not self.confirmed(name, img)
             if weak:
                 # These closes tap inside the no-tap zone by the gem bar, so a weak match
@@ -1018,11 +1025,25 @@ class Bot:
         if the game ended up back on the village (a press it ignored)."""
         img = None
         for attempt in range(3):  # a tap right after the builder menu closes is sometimes ignored
-            self.tap_tpl("btn_attack", "attack_button", wait=1.5)
-            img = self.wait_for("multiplayer", timeout=6)
+            name, shot = self.screen()
+            if name == "scout":  # already scouting (a frame of the village fooled go_home)
+                log.info("Already on the scouting screen")
+                return shot
+            # Only on the Battle button itself: its spot is End Battle on the scouting screen.
+            hit = find_one(shot, self.t.get("btn_attack"), self.thr()) if name == "home" else None
+            if hit:
+                self.d.tap(*hit, wait=1.5)
+            else:
+                self.wait(1.0)
+            img = self.wait_for("multiplayer", timeout=10)
             if img is not None:
                 break
             name, shot = self.screen()
+            if name == "scout":
+                return shot
+            if name == "multiplayer":   # it opened just as the wait ran out
+                img = shot
+                break
             if name == "notify_popup" or (name == "home" and attempt > 0):
                 self.clear_popup(shot)   # a popup over the village can swallow the tap
             elif name != "home":
@@ -1121,10 +1142,14 @@ class Bot:
         b = self.settings()["battle"]
         self.tracker.phase("attacking")
         started = time.monotonic()
+        if not self.still_scouting():
+            return
         n = self._attacks.get(army.name, 0)
         self._attacks[army.name] = n + 1
         side = attack.side_for(army, n)
         army, cards, empty = self.read_troop_bar(army, b)
+        if army is None:   # the scouting screen closed while the bar was read
+            return
         steps = attack.plan_attack(army, self.c, n, side=side,
                                    hero_ability_after=b.get("hero_ability_after", 1.0))
         self.emit("status", f"Attacking ({army.strategy}"
@@ -1157,6 +1182,30 @@ class Bot:
         if img is not None:  # else the game already left the results; go_home sorts it out
             self.tap_tpl("btn_return_home", "return_home", img, wait=2)
 
+    def still_scouting(self) -> bool:
+        """Right before dropping: is the game still on the scouting screen? If it went
+        back to the village (it has on a new account, a few seconds after the base was
+        read), nothing is dropped and the next cycle starts over from the village."""
+        for look in range(3):   # one odd frame mustn't call off the attack
+            name, _ = self.screen()
+            if name in ("scout", "battle"):
+                self._left_scouting = 0
+                return True
+            if look < 2:
+                self.wait(0.7)
+        self._left_scouting_once(name)
+        return False
+
+    def _left_scouting_once(self, name: str) -> None:
+        """The scouting screen closed before anything was dropped: log it and let the
+        next cycle go home, but stop after 3 in a row instead of looping."""
+        self._left_scouting += 1
+        if self._left_scouting >= 3:
+            raise self.stuck("The scouting screen closed before the attack 3 times in a "
+                             f"row (now on: {name}). Is an army trained on this account?")
+        self.emit("log", f"The scouting screen closed before the attack (now on: {name}); "
+                         "nothing dropped, starting over", "warn")
+
     def read_troop_bar(self, army: config.Army, b: dict):
         """Read the troop bar (battle.read_troop_bar) and fit the army to it: which cards are
         there, where, and what kind. Returns (army, slot -> tap spot, slot -> card grey?);
@@ -1169,9 +1218,15 @@ class Bot:
             return army, None, None
         shot = self.d.screenshot()
         cards = troopbar.read(shot)
-        if not cards and detect:
-            raise self.stuck("Army is set to Detect but no troop bar cards were found on "
-                             "this base.", shot)
+        if not cards and detect:   # one more look: clouds or a passing frame
+            self.wait(1.0)
+            if not self.still_scouting():
+                return None, None, None
+            shot = self.d.screenshot()
+            cards = troopbar.read(shot)
+            if not cards:
+                raise self.stuck("Army is set to Detect but the scouting screen shows no "
+                                 "troop bar cards. Is an army trained on this account?", shot)
         if not cards:
             self.emit("log", "Couldn't read the troop bar; using the army's slots and counts",
                       "warn")
