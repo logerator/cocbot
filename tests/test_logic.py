@@ -2724,3 +2724,113 @@ def test_a_drag_with_drop_until_grey_taps_what_the_drag_left(monkeypatch):
     attack.execute(Dev(), c, [attack.DropStep(0, [(p, 3) for p in pts])], rng=random.Random(0),
                    empty=lambda s: left[0] <= 0, drag={"hold": 0.5, "end_hold": 0.3})
     assert left[0] == 0 and len(taps) == 3                   # 3 taps for the 3 left over
+
+
+# -- placing New buildings (after a Town Hall upgrade), on logan's screenshots -----------
+@pytest.mark.parametrize("name,state", [("place_green", "green"), ("place_grey", "grey"),
+                                        ("place_done", None), ("place_selected", None),
+                                        ("upg_home", None), ("upg_panel", None)])
+def test_placement_buttons_and_whether_the_check_is_green(name, state):
+    import cv2
+    from cocbot import vision
+    from cocbot.coords import Coords
+    from cocbot.upgrades import find_placement
+    t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.jpg"))
+    got = find_placement(img, t.get("place_cancel"), Coords(1600, 900, {}))
+    if state is None:
+        assert got is None
+    else:
+        (xx, xy), (cx, cy), st = got
+        assert st == state
+        assert abs(cx - xx - 42) <= 1 and abs(cy - xy) <= 1
+        assert (abs(xx - 784) <= 3 and abs(xy - 435) <= 3) if state == "green" else \
+            (abs(xx - 707) <= 3 and abs(xy - 493) <= 3)
+
+
+def _panel_with_new_row(price_from=335):
+    """upg_panel with the New Builder's Hut row put where Archer Tower was. Its gem price is
+    swapped for the price of another row (335: Archer Tower's gold, 263: Gold Mine's
+    elixir), standing in for a gold/elixir New row until there's a screenshot of one."""
+    import cv2
+    fix = Path(__file__).parent / "fixtures"
+    hut = cv2.imread(str(fix / "upg_builders_hut_new.jpg"))
+    panel = cv2.imread(str(fix / "upg_panel.jpg"))
+    row = hut[386:450, 1175:1600].copy()
+    if price_from:
+        row[24:56, 245:] = hut[price_from + 4:price_from + 36, 1420:1600]
+    panel[347:411, 1175:1600] = row
+    return panel
+
+
+def test_new_rows_and_what_they_cost():
+    import cv2
+    from cocbot import buildermenu as bm
+    names = bm.Names()
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "upg_builders_hut_new.jpg"))
+    rows = bm.read_new_rows(img, names)
+    assert [(r.slug, r.currency) for r in rows] == [("builders_hut", "gems")]
+    assert not rows[0].placeable                       # gems: never
+    assert bm.read_new_rows(cv2.imread(str(Path(__file__).parent / "fixtures" /
+                                           "upg_panel.jpg")), names) == []
+    gold = bm.read_new_rows(_panel_with_new_row(335), names)
+    assert [(r.y, r.currency, bool(r.red)) for r in gold] == [(367, "gold", False)]
+    assert not gold[0].placeable                       # still Builder's Hut by name
+    gold[0].slug = None
+    assert gold[0].placeable
+    elixir = bm.read_new_rows(_panel_with_new_row(263), names)
+    assert [r.currency for r in elixir] == ["elixir"]
+
+
+def _placer(dev):
+    from cocbot import buildermenu as bm
+    up = _upgrader(dev, [])
+    up.place_new = True
+    names = bm.Names()
+    names.masks.pop("builders_hut")    # the stand-in row must not read as Builder's Hut
+    up.names = names
+    return up
+
+
+def _place_game(after):
+    dev = FlowGame(["upg_home", "upg_panel", after, "place_done"], {
+        "upg_home": [(1517, 726, 40, "new_panel")],
+        "new_panel": [(1577, 29, 25, "upg_home"), (1275, 367, 25, after)],
+        "place_green": [(826, 435, 14, "place_done"), (784, 435, 14, "upg_home")],
+        "place_grey": [(749, 492, 14, "HAMMER"), (707, 493, 14, "upg_home")],
+        # after placing, the bot opens the builders again: no New row left this time
+        "place_done": [(1517, 726, 40, "upg_panel")],
+        "upg_panel": [(1577, 29, 25, "upg_home")]})
+    dev.img["new_panel"] = _panel_with_new_row()
+    dev.state = "upg_home"
+    return dev
+
+
+def test_places_a_new_building_with_the_green_check():
+    dev = _place_game("place_green")
+    up = _placer(dev)
+    seen = []
+    up.run_pass(on_place=lambda slug, cost: seen.append((slug, cost)))
+    assert len(seen) == 1 and up.placed == [""]
+    assert ("place_green", 826, 435) in dev.taps
+    # nothing on the screen after placing is ever tapped but the builders button
+    # (never Finish Now, which costs gems)
+    assert all(s != "place_done" or (x, y) == (1517, 726) for s, x, y in dev.taps)
+    assert dev.state == "upg_home"
+
+
+def test_a_grey_check_cancels_and_stops_placing():
+    dev = _place_game("place_grey")
+    up = _placer(dev)
+    up.run_pass()
+    assert up.no_room and up.placed == []
+    assert ("place_grey", 707, 493) in dev.taps and dev.hammer_taps == 0
+
+
+def test_a_gem_priced_new_row_is_never_tapped():
+    dev = _place_game("place_green")
+    dev.img["new_panel"] = _panel_with_new_row(price_from=None)   # the hut's gem price
+    up = _placer(dev)
+    up.run_pass()
+    assert up.placed == []
+    assert not any(s == "new_panel" and abs(y - 367) < 30 for s, x, y in dev.taps)

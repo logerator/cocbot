@@ -310,7 +310,9 @@ class Dashboard:
         self.up_on = tk.BooleanVar(value=bool(u.get("enabled")))
         self.up_save = tk.BooleanVar(value=bool(u.get("save_loot", True)))
         self.up_rest = tk.BooleanVar(value=bool(u.get("rest_when_busy", True)))
+        self.up_new = tk.BooleanVar(value=bool(u.get("place_new", True)))
         for var, text in ((self.up_on, "Upgrade from these lists between attacks"),
+                          (self.up_new, "Place New buildings after a Town Hall upgrade"),
                           (self.up_save, "No walls while saving for a wanted upgrade"),
                           (self.up_rest, "Rest while every builder is busy and storages are full")):
             tk.Checkbutton(opts, text=text, variable=var, command=self.apply, bg=PANEL, fg=FG,
@@ -402,6 +404,7 @@ class Dashboard:
         u["enabled"] = bool(self.up_on.get())
         u["save_loot"] = bool(self.up_save.get())
         u["rest_when_busy"] = bool(self.up_rest.get())
+        u["place_new"] = bool(self.up_new.get())
         for key, st in self.up_lists.items():
             u[key] = list(st["chosen"])
 
