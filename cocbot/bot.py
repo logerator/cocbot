@@ -1162,15 +1162,22 @@ class Bot:
         there, where, and what kind. Returns (army, slot -> tap spot, slot -> card grey?);
         the last two are None when it's off or nothing was read, and the army's own slots
         and counts are used as before."""
+        detect = army.name == config.DETECT
+        if detect:   # the Detect army is whatever the bar holds, each card dropped till grey
+            b = {**b, "read_troop_bar": True, "drop_until_empty": True}
         if not b.get("read_troop_bar", False):
             return army, None, None
-        cards = troopbar.read(self.d.screenshot())
+        shot = self.d.screenshot()
+        cards = troopbar.read(shot)
+        if not cards and detect:
+            raise self.stuck("Army is set to Detect but no troop bar cards were found on "
+                             "this base.", shot)
         if not cards:
             self.emit("log", "Couldn't read the troop bar; using the army's slots and counts",
                       "warn")
             return army, None, None
         self.emit("log", f"Troop bar: {troopbar.describe(cards)}")
-        fitted, notes = attack.fit_to_bar(army, cards)
+        fitted, notes = attack.fit_to_bar(army, cards, quiet=detect)
         for line in notes:
             self.emit("log", line)
         if any(t.slot >= len(cards) for t in army.troops):

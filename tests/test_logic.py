@@ -2659,3 +2659,68 @@ def test_rests_until_a_builder_is_free_when_storages_are_full(templates):
     rested.clear()
     bot.rest_if_all_busy()
     assert not rested                                   # a builder is free: farm and upgrade
+
+
+# -- Detect army: whatever the troop bar holds -------------------------------------------
+def test_detect_is_an_army_choice_and_not_a_preset_name():
+    from cocbot import config as c
+    cfg = load()
+    assert c.army_names(cfg)[0] == c.DETECT
+    cfg["active_army"] = c.DETECT
+    a = c.active_army(cfg)
+    assert a.name == c.DETECT and a.troops == [] and a.strategy == "one_side" and a.side == "random"
+    cfg["detect_army"] = {"strategy": "edge_spread"}
+    assert c.active_army(cfg).strategy == "edge_spread"
+    with pytest.raises(ValueError):
+        c.save_army(cfg, None, {"name": c.DETECT, "strategy": "one_side",
+                                "troops": [{"slot": 0, "count": 1, "role": "main"}]})
+
+
+def test_detect_army_drags_every_card_and_taps_the_rest_until_grey(templates):
+    from cocbot import config as c
+    dev = sim.SimDevice(seed=4)
+    dev.DRAG_RATE = 1.0                       # the drags leave troops on the cards
+    b = _bot(templates, dev)
+    b.cfg["active_army"] = c.DETECT
+    b.cfg["battle"]["tap_interval"] = [0, 0]
+    army = c.active_army(b.cfg)
+    b.go_home()
+    base = b.find_target(army)
+    b.fight(army, base)
+    assert dev.drags                                         # dragged first...
+    assert all(v == 0 for v in dev.troops.values())             # ...then every card to grey
+    assert b.tracker.attacks == 1
+    feed = [line[1] for line in b.tracker.feed]
+    assert any("Troop bar: troop, troop, troop, hero" in f for f in feed)
+    assert not any("isn't in the army" in f for f in feed)  # no noise for Detect
+
+
+def test_detect_army_without_a_troop_bar_stops_instead_of_guessing(templates, monkeypatch):
+    from cocbot import config as c, troopbar
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    monkeypatch.setattr(troopbar, "read", lambda img: [])
+    b.cfg["active_army"] = c.DETECT
+    with pytest.raises(RuntimeError, match="Detect"):
+        b.read_troop_bar(c.active_army(b.cfg), b.settings()["battle"])
+
+
+def test_a_drag_with_drop_until_grey_taps_what_the_drag_left(monkeypatch):
+    import random
+    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
+    left = [10]
+    taps = []
+
+    class Dev:
+        def tap(self, x, y, wait=None): pass
+        def tap_many(self, x, y, n, gap=0.08):
+            taps.append((x, y))
+            left[0] -= 1
+        def drag(self, path, hold, seconds, end_hold=0.0):
+            left[0] -= 7                                      # the drag got 7 of 10 out
+
+    c = Coords()
+    pts = attack.points_on_edge(*c.edge("top_left"), 3)
+    attack.execute(Dev(), c, [attack.DropStep(0, [(p, 3) for p in pts])], rng=random.Random(0),
+                   empty=lambda s: left[0] <= 0, drag={"hold": 0.5, "end_hold": 0.3})
+    assert left[0] == 0 and len(taps) == 3                   # 3 taps for the 3 left over

@@ -233,8 +233,29 @@ def placement_for(placement: dict, card: int) -> str:
     return where
 
 
+# The army choice that reads the troop bar instead of using a preset: every card is
+# dropped (troops as main, siege machine as siege, heroes, spells) until it goes grey, so
+# it keeps working when army camps grow. Strategy and side: detect_army in config.yaml.
+DETECT = "Detect (troop bar)"
+
+
+def detect_army(cfg: dict) -> Army:
+    d = cfg.get("detect_army") or {}
+    strategy = d.get("strategy", "one_side")
+    if strategy not in VALID_STRATEGIES:
+        strategy = "one_side"
+    return Army(DETECT, 1, strategy, side=d.get("side", "random"), troops=[])
+
+
+def army_names(cfg: dict) -> list[str]:
+    """Every army to pick from: Detect, then the presets."""
+    return [DETECT] + [a.name for a in cfg["_armies"]]
+
+
 def active_army(cfg: dict) -> Army:
     name = cfg.get("active_army")
+    if name == DETECT:
+        return detect_army(cfg)
     for a in cfg["_armies"]:
         if a.name == name:
             return a
@@ -251,6 +272,8 @@ def save_army(cfg: dict, old_name: str | None, army: dict) -> Army:
     name = str(army.get("name", "")).strip()
     if not name:
         raise ValueError("Give the army a name")
+    if name == DETECT:
+        raise ValueError(f"'{DETECT}' is the troop bar choice; give the army another name")
     if name != old_name and any(a.get("name") == name for a in cfg.get("armies", [])):
         raise ValueError(f"There is already an army called '{name}'")
     armies = cfg.setdefault("armies", [])
