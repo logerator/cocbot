@@ -357,3 +357,89 @@ def read_rows(img, names: Names, left: int = PANEL_LEFT, only=None) -> list[Row]
         busy = any(abs(y - by) <= 18 for by in busy_ys)
         out.append(Row(slug, y, busy, (not busy) and _red_price(img, y, left), score))
     return out
+
+
+# -- "New" rows: buildings a Town Hall upgrade unlocked, waiting to be placed -------------
+NEW_SUB = (1243, 1300)     # the green "New" under the name
+ICON_X = (1572, 1594)      # the price's coin / elixir drop / gem
+
+
+def green_mask(region) -> np.ndarray:
+    """The yellow-green text of a New row's name and its "New" (H~40, strong colour)."""
+    hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    return ((h >= 33) & (h <= 52) & (s > 110) & (v > 170)).astype(np.uint8)
+
+
+def price_currency(img, y: int, left: int = PANEL_LEFT) -> str | None:
+    """What the row's price is paid in, from its icon right of the number: "gold",
+    "elixir", "dark", "gems" or None when it can't tell."""
+    x0, x1 = ICON_X[0] - PANEL_LEFT + left, ICON_X[1] - PANEL_LEFT + left
+    hsv = cv2.cvtColor(img[y + 10:y + 32, x0:x1], cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    h, sat, v = hsv[:, 0], hsv[:, 1], hsv[:, 2]
+    bright = (sat > 90) & (v > 170)          # the row's brown is darker than any icon
+    counts = {"gold": int((bright & (h >= 18) & (h <= 30)).sum()),
+              "elixir": int((bright & (h >= 135) & (h <= 170)).sum()),
+              "gems": int((bright & (h >= 33) & (h <= 80)).sum())}
+    best = max(counts, key=counts.get)
+    if counts[best] >= 0.12 * len(hsv):
+        return best
+    if (v < 70).sum() > 0.25 * len(hsv):
+        return "dark"                         # the dark elixir drop is nearly black
+    return None
+
+
+@dataclass
+class NewRow:
+    slug: str | None   # the name, if it's one the bot knows
+    y: int             # the name line's middle
+    currency: str | None
+    red: bool          # not enough loot
+    score: float
+
+    @property
+    def placeable(self) -> bool:
+        """Only gold or elixir, never gems (Builder's Hut is New for gems)."""
+        return (self.currency in ("gold", "elixir") and not self.red
+                and self.slug != "builders_hut")
+
+
+def read_new_rows(img, names: Names | None = None, left: int = PANEL_LEFT) -> list[NewRow]:
+    """Rows with a green name and a green "New" under it, top to bottom."""
+    x0, x1 = NAME_X[0] - PANEL_LEFT + left, NAME_X[1] - PANEL_LEFT + left
+    mask = green_mask(img[LIST_TOP:LIST_BOTTOM, x0:x1])
+    # green rows (upgrades under way) are green from their left end: leave them out
+    for b in busy_rows(img, left):
+        mask[max(0, b.y - 22 - LIST_TOP):b.y + 22 - LIST_TOP] = 0
+    mask[:, :NAME_LEFTS[1] - NAME_LEFT_TOL - NAME_X[0]] = 0
+    out = []
+    lines = _name_lines(mask, 6)
+    for i, (a, b) in enumerate(lines):
+        if b - a < 9:
+            continue                     # too short for a name ("New" lines are ~11)
+        line = mask[a:b]
+        words = _words(line)
+        if not words or abs(words[0][0] + NAME_X[0] - NAME_LEFTS[1]) > NAME_LEFT_TOL:
+            continue
+        # the "New" line right under it, starting at the same place
+        sub = next(((c, d) for c, d in lines[i + 1:i + 2] if 6 <= c - b <= 20), None)
+        if sub is None:
+            continue
+        sw = _words(mask[sub[0]:sub[1]])
+        if not sw or abs(sw[0][0] - words[0][0]) > NAME_LEFT_TOL \
+                or not 18 <= sw[0][1] - sw[0][0] <= 45:
+            continue
+        while len(words) > 1 and (words[-1][1] - words[-1][0]) <= COUNT_WORD_WIDTH:
+            words = words[:-1]
+        part = line[:, words[0][0]:words[-1][1]]
+        rows = np.where(part.sum(1) > 0)[0]
+        part = part[rows[0]:rows[-1] + 1]
+        slug, score = (None, 0.0)
+        if names is not None:
+            slug, score = names.best(part, [s for s in names.known("builders")])
+            if score < NAME_MIN_SCORE:
+                slug = None
+        y = LIST_TOP + (a + b) // 2
+        out.append(NewRow(slug, y, price_currency(img, y, left), _red_price(img, y, left),
+                          score))
+    return out

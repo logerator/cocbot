@@ -403,6 +403,14 @@ Level 16?"); only the green Confirm (gold, elixir or dark elixir) is pressed, ne
 Hammer/Book Confirm beside it, never a blue Hammer Upgrade button, never a red price, and
 never the gem-priced "Builder's Hut New" row.
 
+New buildings: after a Town Hall upgrade the list has rows with a green name and "New"
+under it. While a builder is free the bot taps one, lets the game put it on a free spot,
+and presses the green check. It only places rows paid with gold or elixir (never gems,
+so never the Builder's Hut), and it presses the red X instead if the check is grey (no
+room anywhere). The gem "Finish Now" button that shows afterwards is never tapped. Walls
+keep offering the next one after the first: the bot places one and cancels the rest.
+Turn it off with `place_new: false` or the checkbox on the Upgrades tab.
+
 Planning around the builders:
 - **Saving loot**: a builder is free but the top wanted upgrade costs more than there is,
   so walls wait (unless a storage is full) and the loot goes to that upgrade.
@@ -416,6 +424,7 @@ upgrades:
   builders: [town_hall, archer_queen, mortar]   # names from templates/names/, best first
   lab: [rage_spell, golem]
   check_minutes: 30
+  place_new: true      # place New buildings after a Town Hall upgrade
   save_loot: true
   rest_when_busy: true
   max_rest_minutes: 180

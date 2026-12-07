@@ -854,7 +854,8 @@ class Bot:
         for panel, key, state in (("builders", "builders", self._builders),
                                   ("lab", "lab", self._lab)):
             wanted = [x for x in (u.get(key) or [])]
-            if not wanted:
+            place_new = panel == "builders" and bool(u.get("place_new", True))
+            if not wanted and not place_new:
                 continue
             free_in = state.free_in(now)
             if not (stale or free_in is None or free_in <= 0
@@ -867,15 +868,17 @@ class Bot:
                 self._glyphs, self._names = buildermenu.Glyphs(), buildermenu.Names()
             up = BuildingUpgrader(self.d, self.c, self.t, s, wanted,
                                   note=lambda m: self.emit("log", m), wait=self.wait,
-                                  glyphs=self._glyphs, names=self._names, panel=panel)
+                                  glyphs=self._glyphs, names=self._names, panel=panel,
+                                  place_new=place_new)
             try:
-                up.run_pass(on_upgrade=self._record_upgrade, stop=self.stop)
+                up.run_pass(on_upgrade=self._record_upgrade, stop=self.stop,
+                            on_place=self._record_place)
             except UnsafeTap as e:
                 self.emit("log", f"Upgrades: skipped this pass. {e}")
             if up.builders.free is not None:
                 state.free, state.busy, state.read_at = (up.builders.free, up.builders.busy,
                                                         up.builders.read_at)
-                if up.upgraded:   # each one started takes a builder: look again next time
+                if up.upgraded or up.placed:   # each one started takes a builder: look again next time
                     state.free = None
             if panel == "builders":
                 if up.saving_for != self._saving and up.saving_for:
@@ -890,6 +893,13 @@ class Bot:
         self.emit("log", f"Upgraded {pretty_name(slug)}"
                          + (f" ({cost.gold:,} g / {cost.elixir:,} e / {cost.dark:,} d)"
                             if (cost.gold or cost.elixir or cost.dark) else ""))
+
+    def _record_place(self, slug, cost: Loot) -> None:
+        name = pretty_name(slug) if slug else "building"
+        self.tracker.record_upgrade(f"New {name}", cost)
+        self.emit("log", f"Placed new {name}"
+                         + (f" ({cost.gold:,} g / {cost.elixir:,} e)"
+                            if (cost.gold or cost.elixir) else ""))
 
     def storages_full(self, img=None) -> dict:
         from .upgrades import storage_full

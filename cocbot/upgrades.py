@@ -36,6 +36,12 @@ CONFIRM_AREA = (1010, 742, 170, 30)
 LAB_TAB_TAP = (1335, 862)            # the tabs along the bottom of the panel
 BUILDERS_TAB_TAP = (1228, 862)
 ROW_TAP_X = 1275                     # a row is tapped on its name
+# Placing a New building: the game puts it on a free spot and shows a red X and a check
+# above it (green, or grey on a spot it can't go). Measured on logan's TH1 screenshots.
+PLACE_CANCEL = "place_cancel"        # the red X's middle (templates/place_cancel.png)
+PLACE_MIN_SCORE = 0.85               # measured: 1.0 / 0.90 on the X, 0.77 best elsewhere
+CHECK_OFFSET = 42                    # the check's middle is this far right of the X's
+CHECK_HALF = 10                      # px around the check's middle that are its colour
 SAVE_FOR_SECONDS = 2 * 3600          # save loot (no walls) for an upgrade a builder frees
                                      # up for within this long
 
@@ -71,13 +77,51 @@ class Builders:
         return max(0.0, min(left) - (now - self.read_at))
 
 
+def find_placement(img, templates, coords, thr: float = PLACE_MIN_SCORE):
+    """The placement buttons, if they're showing: ((x, y) of the X, (x, y) of the check,
+    "green" | "grey" | None). Grey means the spot is taken (no room anywhere)."""
+    best = None
+    for t in templates:
+        if t.shape[0] > img.shape[0] or t.shape[1] > img.shape[1]:
+            continue
+        r = cv2.matchTemplate(img, t, cv2.TM_CCOEFF_NORMED)
+        _, mx, _, loc = cv2.minMaxLoc(r)
+        if mx >= thr and (best is None or mx > best[0]):
+            best = (mx, loc[0] + t.shape[1] // 2, loc[1] + t.shape[0] // 2)
+    if best is None:
+        return None
+    _, x, y = best
+    cx = x + coords.scale(CHECK_OFFSET, 0)[0]
+    hw = max(3, coords.scale(CHECK_HALF, 0)[0])
+    box = img[max(0, y - hw):y + hw, max(0, cx - hw):cx + hw]
+    if box.size == 0:
+        return (x, y), (cx, y), None
+    hsv = cv2.cvtColor(box, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    h, sat, v = hsv[:, 0], hsv[:, 1], hsv[:, 2]
+    white = ((sat < 50) & (v > 200)).mean()            # the tick itself
+    green = ((h >= 35) & (h <= 75) & (sat > 120) & (v > 120)).mean()
+    grey = ((sat < 40) & (v > 90) & (v <= 200)).mean()
+    state = None
+    if white > 0.08:
+        if green > 0.35:
+            state = "green"
+        elif grey > 0.35:
+            state = "grey"
+    return (x, y), (cx, y), state
+
+
 class BuildingUpgrader(WallUpgrader):
     """Shares the wall upgrader's builder-panel handling (opening, scrolling, storage,
     the Shop guard). Priority: slugs in templates/names/, best first."""
 
     def __init__(self, device, coords, templates, cfg, priority: list[str], note=None,
-                 wait=None, glyphs=None, names=None, panel: str = "builders"):
+                 wait=None, glyphs=None, names=None, panel: str = "builders",
+                 place_new: bool = False):
         super().__init__(device, coords, templates, cfg, note=note, wait=wait)
+        # also place New buildings (after a Town Hall upgrade), only for gold or elixir
+        self.place_new = place_new and panel == "builders"
+        self.placed: list[str] = []
+        self.no_room = False      # the game had nowhere to put a New building
         self.panel = panel   # "builders" (Buildings & Heroes) or "lab" (Army Upgrades)
         self.priority = [p for p in priority if bm.panel_of(p) == panel]
         self.glyphs = glyphs or bm.Glyphs()
@@ -119,8 +163,9 @@ class BuildingUpgrader(WallUpgrader):
         return pick, want
 
     # -- the pass ----------------------------------------------------------------------
-    def run_pass(self, on_upgrade=None, stop=None) -> int:
-        """Read the builders, start upgrades while builders are free. Returns how many."""
+    def run_pass(self, on_upgrade=None, stop=None, on_place=None) -> int:
+        """Read the builders, place New buildings and start upgrades while builders are
+        free. Returns how many."""
         thr = self.cfg["scouting"].get("match_threshold", 0.8)
         done = 0
         self.saving_for = None
@@ -137,7 +182,25 @@ class BuildingUpgrader(WallUpgrader):
                     free_at_start = b.free or 0
                 # never more upgrades than builders were free when the pass began (the
                 # count may read wrong; "1" also stands for "some are free")
-                if not b.free or not self.priority or done >= free_at_start:
+                if not b.free or done >= free_at_start:
+                    break
+                if self.place_new and not self.no_room:
+                    row = self._find_new(top)
+                    if row is not None:
+                        before = self._storage_quiet()
+                        if not self._place(row, thr):
+                            break
+                        after = self._settled_storage()
+                        cost = (before - after) if before is not None else Loot()
+                        done += 1
+                        self.placed.append(row.slug or "")
+                        if on_place:
+                            on_place(row.slug, Loot(max(cost.gold, 0), max(cost.elixir, 0),
+                                                    max(cost.dark, 0)))
+                        if not self._open_panel(thr):
+                            break
+                        continue
+                if not self.priority:
                     break
                 target = self._find_target(top, thr)
                 if target is None:
@@ -243,6 +306,81 @@ class BuildingUpgrader(WallUpgrader):
             img = self._settled_screenshot()
         self.note(f"Upgrades: lost the {pretty(best)} row while scrolling back to it")
         return None
+
+    # -- New buildings --------------------------------------------------------------------
+    def _find_new(self, top) -> bm.NewRow | None:
+        """The first New row it may place (paid with gold or elixir, never gems), with
+        its row on screen. Looks down the list a page at a time."""
+        img, last, pages = top, None, 0
+        while True:
+            for r in bm.read_new_rows(img, self.names):
+                if r.placeable:
+                    return r
+                if r.currency in ("gems", None) and r.slug != "builders_hut":
+                    log.info("Upgrades: skipped a New row paid in %s", r.currency)
+            if last is not None and self._same_list(last, img) or pages >= MAX_SCROLLS:
+                return None
+            last = img
+            self._scroll_list(1)
+            img = self._settled_screenshot()
+            pages += 1
+
+    def _placement(self):
+        return find_placement(self.d.screenshot(), self.t.get(PLACE_CANCEL, warn=False),
+                              self.c)
+
+    def _place(self, row: bm.NewRow, thr: float) -> bool:
+        """Tap the New row; the game puts the building on a free spot. Press the check
+        only while it's green, else the X. Never anything else (the Finish Now button
+        that shows afterwards costs gems)."""
+        name = pretty(row.slug) if row.slug else "a New building"
+        img = self._settled_screenshot()
+        again = next((r for r in bm.read_new_rows(img, self.names)
+                      if abs(r.y - row.y) <= 12 and r.placeable), None)
+        if again is None:
+            self.note(f"Upgrades: lost the New {name} row")
+            return False
+        self.d.tap(*self.c.scale(ROW_TAP_X, again.y), wait=1.0)
+        found = [None]
+
+        def shown():
+            found[0] = self._placement()
+            return found[0] is not None and found[0][2] is not None
+        if not self._poll(shown, 4.0):
+            if found[0] is not None:     # the X is there but the check can't be read
+                self.note(f"Upgrades: couldn't tell if {name} can go there, so cancelled")
+                self.d.tap(*found[0][0], wait=1.0)
+                return False
+            if self._close_shop(thr):
+                return False
+            self.note(f"Upgrades: tapped New {name} but the game didn't start placing it")
+            self._close_if_dialog(thr)
+            return False
+        cancel, check, state = found[0]
+        if state != "green":
+            self.note(f"Upgrades: there's no room for {name}, so it wasn't placed")
+            self.no_room = True
+            self.d.tap(*cancel, wait=1.0)
+            return False
+        before = self._storage_quiet()
+        self.d.tap(*check, wait=1.0)
+        if self._poll(lambda: self._placement() is None, 4.0):
+            log.info("Upgrades: placed %s", name)
+            return True
+        # still placing: walls keep offering the next one after the first goes down
+        again = self._placement()
+        if again is not None:
+            self.d.tap(*again[0], wait=1.0)
+            if self._poll(lambda: self._placement() is None, 3.0):
+                after = self._storage_quiet()
+                if before is not None and after is not None and \
+                        (after.gold < before.gold or after.elixir < before.elixir):
+                    log.info("Upgrades: placed %s (cancelled the next one)", name)
+                    return True
+                self.note(f"Upgrades: the check for {name} didn't take, so cancelled")
+                return False
+        self.note(f"Upgrades: pressed the check for {name} but placing didn't end")
+        return False
 
     def _upgrade(self, slug: str, thr: float) -> bool:
         img = self._settled_screenshot()

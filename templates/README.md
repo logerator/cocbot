@@ -103,4 +103,5 @@ grey, so bases read much poorer than they were and got skipped.
 | `names/*.png` | each row name in Buildings & Heroes / Army Upgrades, white text only (`<name>__2.png` is a second look) |
 | `timer/*.png` | glyphs of the time left ("2d 15H", "16M 31s") and of the "4/6" builder tabs |
 | `lab_window.png` | the "Army Upgrades" title of the lab tab |
+| `place_cancel.png` | the inside of the red X shown above a building being placed (the check is found 42 px right of it) |
 | `btn_reload.png`, `btn_reload_2.png` | RELOAD GAME on the "Anyone there?" dialog after a rest |

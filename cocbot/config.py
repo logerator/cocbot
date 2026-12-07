@@ -47,6 +47,8 @@ UPGRADE_DEFAULTS = {
     "builders": [],          # buildings and heroes, best first
     "lab": [],               # troops and spells, best first
     "check_minutes": 30,     # look at the builder menu at least this often
+    "place_new": True,       # place New buildings a Town Hall upgrade unlocks (gold or
+                             # elixir only, never gems), where the game puts them
     "save_loot": True,       # no walls while a builder is free but the wanted upgrade costs
                              # more than there is (unless the storages are full)
     "rest_when_busy": True,  # rest while every builder (and the lab) is busy and the
