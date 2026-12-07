@@ -309,28 +309,31 @@ class Dashboard:
         opts = self._panel(r, "Settings", row=2, column=0)
         self.up_on = tk.BooleanVar(value=bool(u.get("enabled")))
         self.up_save = tk.BooleanVar(value=bool(u.get("save_loot", True)))
-        self.up_rest = tk.BooleanVar(value=bool(u.get("rest_when_busy", True)))
+        self.up_rest = tk.BooleanVar(value=bool(u.get("rest_when_full", True)))
         self.up_new = tk.BooleanVar(value=bool(u.get("place_new", True)))
-        for var, text in ((self.up_on, "Upgrade from these lists between attacks"),
+        for var, text in ((self.up_on, "Do the upgrades in these queues between attacks"),
                           (self.up_new, "Place New buildings after a Town Hall upgrade"),
                           (self.up_save, "No walls while saving for a wanted upgrade"),
-                          (self.up_rest, "Rest while every builder is busy and storages are full")):
+                          (self.up_rest, "Rest while the gold and elixir storages are full")):
             tk.Checkbutton(opts, text=text, variable=var, command=self.apply, bg=PANEL, fg=FG,
                            selectcolor=BG, activebackground=PANEL, activeforeground=FG,
                            font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 0))
-        self._label(opts, "Never: gems, Hammers or Books, rows with a red price, or a dialog "
+        self._label(opts, "Each queued upgrade is done once and then taken off its queue; "
+                          "nothing else is upgraded. Add a name twice for two of them. "
+                          "Never: gems, Hammers or Books, rows with a red price, or a dialog "
                           "whose title doesn't name the pick.", 9, MUTED,
                     wraplength=420, justify="left").pack(anchor="w", pady=(8, 0))
 
         self.up_lists = {}
         for col, (key, title, panel) in enumerate((
-                ("builders", "Buildings and heroes, best first", "builders"),
-                ("lab", "Lab: troops and spells, best first", "lab")), start=1):
+                ("builders", "Buildings and heroes queue", "builders"),
+                ("lab", "Lab queue: troops and spells", "lab")), start=1):
             box = self._panel(r, title, row=0, column=col, rowspan=3)
             self.up_lists[key] = self._priority_editor(box, key, names.known(panel))
 
     def _priority_editor(self, box, key: str, choices: list[str]):
-        """Two lists: what can be picked (left) and the priority order (right)."""
+        """Two lists: what can be picked (left) and the queue (right), done top first
+        (a later one goes first while the top one costs more than there is)."""
         frame = tk.Frame(box, bg=PANEL)
         frame.pack(fill="both", expand=True)
         lb_kw = dict(bg=BG, fg=FG, selectbackground=ACCENT, relief="flat", height=26,
@@ -342,7 +345,7 @@ class Dashboard:
         mid.grid(row=1, column=1, padx=6)
         right.grid(row=1, column=2, sticky="nsew")
         self._label(frame, "Can pick", 9, MUTED).grid(row=0, column=0, sticky="w")
-        self._label(frame, "Priority", 9, MUTED).grid(row=0, column=2, sticky="w")
+        self._label(frame, "Queue", 9, MUTED).grid(row=0, column=2, sticky="w")
         frame.columnconfigure(0, weight=1)
         frame.columnconfigure(2, weight=1)
         frame.rowconfigure(1, weight=1)
@@ -353,8 +356,7 @@ class Dashboard:
             left.delete(0, "end")
             right.delete(0, "end")
             for c in state["choices"]:
-                if c not in state["chosen"]:
-                    left.insert("end", self._pretty(c))
+                left.insert("end", self._pretty(c))
             for i, c in enumerate(state["chosen"], 1):
                 right.insert("end", f"{i}. {self._pretty(c)}")
 
@@ -362,31 +364,46 @@ class Dashboard:
             sel = lb.curselection()
             return sel[0] if sel else None
 
+        def stale():
+            """The bot took an entry off since the list was drawn: redraw, don't act."""
+            with self.lock:
+                now = [c for c in (self.cfg["upgrades"].get(key) or []) if c in choices]
+            if now != state["chosen"]:
+                state["chosen"][:] = now
+                fill()
+                return True
+            return False
+
+        def commit():
+            with self.lock:
+                self.cfg["upgrades"][key] = list(state["chosen"])
+            self.apply()
+
         def add():
-            avail = [c for c in state["choices"] if c not in state["chosen"]]
-            i = picked(left, avail)
+            i = picked(left, state["choices"])
             if i is not None:
-                state["chosen"].append(avail[i])
+                stale()
+                state["chosen"].append(state["choices"][i])
                 fill()
                 right.selection_set(len(state["chosen"]) - 1)
-                self.apply()
+                commit()
 
         def remove():
             i = picked(right, state["chosen"])
-            if i is not None:
+            if i is not None and not stale():
                 state["chosen"].pop(i)
                 fill()
-                self.apply()
+                commit()
 
         def move(d):
             i = picked(right, state["chosen"])
-            if i is None or not 0 <= i + d < len(state["chosen"]):
+            if i is None or stale() or not 0 <= i + d < len(state["chosen"]):
                 return
             ch = state["chosen"]
             ch[i], ch[i + d] = ch[i + d], ch[i]
             fill()
             right.selection_set(i + d)
-            self.apply()
+            commit()
 
         for text, cmd in (("Add >", add), ("< Remove", remove), ("Up", lambda: move(-1)),
                           ("Down", lambda: move(1))):
@@ -394,6 +411,7 @@ class Dashboard:
         left.bind("<Double-Button-1>", lambda e: add())
         right.bind("<Double-Button-1>", lambda e: remove())
         fill()
+        state["fill"] = fill
         return state
 
     def _apply_upgrades(self) -> None:
@@ -403,12 +421,20 @@ class Dashboard:
         u = self.cfg.setdefault("upgrades", {})
         u["enabled"] = bool(self.up_on.get())
         u["save_loot"] = bool(self.up_save.get())
-        u["rest_when_busy"] = bool(self.up_rest.get())
+        u["rest_when_full"] = bool(self.up_rest.get())
         u["place_new"] = bool(self.up_new.get())
-        for key, st in self.up_lists.items():
-            u[key] = list(st["chosen"])
+        # the queues are written by their editors (the bot also takes entries off them)
 
     def _refresh_upgrades(self, s: dict) -> None:
+        # the bot takes an upgrade off its queue once it's started: show what's left
+        with self.lock:
+            queues = {k: list((self.cfg.get("upgrades") or {}).get(k) or [])
+                      for k in getattr(self, "up_lists", {})}
+        for key, st in getattr(self, "up_lists", {}).items():
+            now = [c for c in queues[key] if c in st["choices"]]
+            if now != st["chosen"]:
+                st["chosen"][:] = now
+                st["fill"]()
         b = s.get("builders") or {}
         bl, lab = b.get("builders") or {}, b.get("lab") or {}
         r = self.up_rows

@@ -51,8 +51,9 @@ UPGRADE_DEFAULTS = {
                              # elixir only, never gems), where the game puts them
     "save_loot": True,       # no walls while a builder is free but the wanted upgrade costs
                              # more than there is (unless the storages are full)
-    "rest_when_busy": True,  # rest while every builder (and the lab) is busy and the
-                             # storages are full, until the first one is free
+    "rest_when_full": True,  # rest while the gold and elixir storages are full (an attack
+                             # brings nothing home): until a builder is free, or
+                             # max_rest_minutes
     "max_rest_minutes": 180,
 }
 PLACEMENT = {"edge": "Map edge", "red_line": "Red line"}
@@ -189,6 +190,8 @@ def load(path: Path = CONFIG_PATH) -> dict:
     parse_clock(sch["stop_at"])      # refuse a bad time at load, not mid-run
     up = cfg.get("upgrades") or {}
     cfg["upgrades"] = up
+    if "rest_when_busy" in up:          # renamed: resting now goes by full storages only
+        up.setdefault("rest_when_full", up.pop("rest_when_busy"))
     for k, v in UPGRADE_DEFAULTS.items():
         up.setdefault(k, copy.deepcopy(v))
     cfg.pop("mode", None)   # an early builder base build had a mode switch: the bot now

@@ -386,14 +386,16 @@ village to load. A stop time earlier than when you press Start means tomorrow.
 
 ## Building, hero and lab upgrades
 
-The **Upgrades** tab on the dashboard has two priority lists: buildings and heroes, and the
-lab's troops and spells. Pick names on the left, put them in order on the right (best first)
-and tick "Upgrade from these lists between attacks".
+The **Upgrades** tab on the dashboard has two queues: buildings and heroes, and the lab's
+troops and spells. Add the upgrades you want on the right, in order, and tick "Do the
+upgrades in these queues between attacks". Each entry is one upgrade: once it's started
+it comes off the queue (and config.yaml). Add a name twice for two of them (two Cannons,
+or one Cannon two levels). Nothing that isn't queued is ever upgraded.
 
 Between attacks the bot opens Buildings & Heroes, reads how many builders are free (the
 "4/6" tab) and the time left on each upgrade under way (the green rows at the top), and
-while a builder is free it starts the best-ranked upgrade on the list whose price isn't
-red. The lab works the same through its Army Upgrades tab. It only opens the menu when a
+while a builder is free it starts the first upgrade in the queue whose price isn't red
+(a later one goes first while the top one costs more than there is). The lab works the same through its Army Upgrades tab. It only opens the menu when a
 builder (or the lab) should be free, when it's saving for something, or every
 `check_minutes`.
 
@@ -414,19 +416,22 @@ Turn it off with `place_new: false` or the checkbox on the Upgrades tab.
 Planning around the builders:
 - **Saving loot**: a builder is free but the top wanted upgrade costs more than there is,
   so walls wait (unless a storage is full) and the loot goes to that upgrade.
-- **Resting**: every builder is busy (and the lab, if it has a list) and the gold and
-  elixir storages are full, so the bot rests until the first builder is free (at most
-  `max_rest_minutes`), then farms and upgrades again.
+- **Resting**: the gold and elixir storages are full once upgrades and walls have had
+  their go, so another attack brings nothing home. The bot rests until the first busy
+  builder is free (at most `max_rest_minutes`), then upgrades and farms again. With the
+  queue done and the storages full it rests `max_rest_minutes` at a time. This works with
+  upgrades off too; turn it off with `rest_when_full: false`. Dark elixir isn't looked
+  at.
 
 ```yaml
 upgrades:
   enabled: false
-  builders: [town_hall, archer_queen, mortar]   # names from templates/names/, best first
+  builders: [town_hall, archer_queen, mortar]   # names from templates/names/, in order
   lab: [rage_spell, golem]
   check_minutes: 30
   place_new: true      # place New buildings after a Town Hall upgrade
   save_loot: true
-  rest_when_busy: true
+  rest_when_full: true
   max_rest_minutes: 180
 ```
 
