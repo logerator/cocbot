@@ -95,3 +95,12 @@ mode needs the first four; the bot names any that are missing once it sees the b
 (the "Available Loot" numbers). The scouting screen reads them before anything
 else. Tesseract missed digits on these small numbers, which are often drawn
 grey, so bases read much poorer than they were and got skipped.
+
+## Upgrades and scheduled runs (shipped, cut from logan's screenshots 2026-12-07)
+
+| File | What it is |
+|------|------------|
+| `names/*.png` | each row name in Buildings & Heroes / Army Upgrades, white text only (`<name>__2.png` is a second look) |
+| `timer/*.png` | glyphs of the time left ("2d 15H", "16M 31s") and of the "4/6" builder tabs |
+| `lab_window.png` | the "Army Upgrades" title of the lab tab |
+| `btn_reload.png`, `btn_reload_2.png` | RELOAD GAME on the "Anyone there?" dialog after a rest |

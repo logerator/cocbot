@@ -2334,3 +2334,328 @@ def test_bot_drags_the_sim_army_and_the_attack_goes_on(templates):
     base = b.find_target(army)
     b.fight(army, base)
     assert dev.drags and dev.deployed > 0 and b.tracker.attacks == 1
+
+
+# -- scheduled runs -------------------------------------------------------------------
+def test_schedule_farms_rests_and_stops_at_the_set_time():
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    s = {"farm_minutes": 120, "rest_minutes": 30, "stop_at": "23:30"}
+    t0 = dt.datetime(2026, 12, 7, 20, 0)
+    sch = Schedule(s, 0.0, t0)
+    assert sch.state(s, 0.0, t0) == ("farm", 7200)
+    assert sch.state(s, 7200.0, t0 + dt.timedelta(hours=2))[0] == "rest"
+    sch.begin_rest(7200.0)
+    assert sch.state(s, 7300.0, t0 + dt.timedelta(seconds=7300)) == ("rest", 1700)
+    assert sch.state(s, 9000.0, t0 + dt.timedelta(seconds=9000))[0] == "farm"
+    sch.end_rest(9000.0)
+    # 22:30: an hour to the stop time, sooner than the next rest
+    assert sch.state(s, 9000.0, t0 + dt.timedelta(seconds=9000)) == ("farm", 3600)
+    assert sch.state(s, 9100.0, dt.datetime(2026, 12, 7, 23, 30))[0] == "stop"
+
+
+def test_schedule_stop_time_before_start_means_tomorrow():
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    sch = Schedule({"stop_at": "06:00"}, 0.0, dt.datetime(2026, 12, 7, 23, 0))
+    assert sch.stop_at == dt.datetime(2026, 12, 8, 6, 0)
+    assert sch.state({"stop_at": "06:00"}, 10.0, dt.datetime(2026, 12, 8, 1, 0)) == \
+        ("farm", 5 * 3600)
+
+
+def test_schedule_without_rests_or_stop_just_farms():
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    now = dt.datetime(2026, 12, 7, 12, 0)
+    sch = Schedule({}, 0.0, now)
+    assert sch.state({"farm_minutes": 0, "rest_minutes": 30, "stop_at": ""}, 1e6, now) == \
+        ("farm", None)
+
+
+@pytest.mark.parametrize("text", ["25:00", "abc", "12"])
+def test_bad_stop_time_is_refused(text):
+    from cocbot.schedule import parse_clock
+    with pytest.raises(ValueError):
+        parse_clock(text)
+
+
+def test_bot_rests_on_schedule_with_the_loot_clock_paused(templates):
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["schedule"] = {"farm_minutes": 60, "rest_minutes": 30, "stop_at": ""}
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    bot._schedule = Schedule(bot.cfg["schedule"], time.monotonic(), dt.datetime.now())
+    bot.check_schedule()                          # not yet
+    assert bot._schedule.phase == "farm"
+    bot._schedule.since -= 3600
+    bot.tracker.start()
+    rested = []
+
+    def wait(s):  # move the rest along instead of sleeping
+        rested.append(s)
+        assert bot.tracker._running_since is None   # loot/hr clock paused
+        bot._schedule.since -= s
+    bot.wait = wait
+    bot.check_schedule()
+    assert sum(rested) >= 29 * 60 and bot._schedule.phase == "farm"
+    assert bot.tracker._running_since is not None
+    feed = [line[1] for line in bot.tracker.feed]
+    assert any(f.startswith("Resting until") for f in feed)
+    assert any("back to farming" in f for f in feed)
+
+
+def test_bot_stops_at_the_stop_time(templates):
+    import datetime as dt
+    from cocbot.bot import BotStopped
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot._schedule.stop_at = dt.datetime.now() - dt.timedelta(minutes=1)
+    bot._schedule._stop_text = bot.cfg["schedule"]["stop_at"]
+    with pytest.raises(BotStopped):
+        bot.check_schedule()
+
+
+def test_config_refuses_a_bad_stop_time(tmp_path):
+    import yaml
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump({"schedule": {"stop_at": "7pm"},
+                                 "armies": [{"name": "a", "troops": []}]}))
+    with pytest.raises(ValueError):
+        load(p)
+
+
+# -- builder menu reading (logan's screenshots, panel only) ------------------------------
+@pytest.mark.parametrize("name,busy,free,lab_free", [
+    ("builders_5busy", [54900, 226800, 273600, 309600, 608400], 1, 0),  # 15H 15M ... 7d 1H
+    ("builders_2busy", [8040, 44100], 4, 1),                            # 2H 14M, 12H 15M
+    ("lab_busy", [86400], 0, 0),                                       # Rage Spell 1d
+    ("builders_scrolled", [], 0, 0),
+])
+def test_builder_menu_reads_timers_and_free_builders(name, busy, free, lab_free):
+    import cv2
+    from cocbot import buildermenu as bm
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.png"))
+    g = bm.Glyphs()
+    assert [b.seconds for b in bm.read_busy(img, g, left=0)] == busy
+    assert bm.free_count(img, g, left=0) == free
+    assert bm.free_count(img, g, bm.LAB_TAB, left=0) == lab_free
+
+
+@pytest.mark.parametrize("text,secs", [("2d 15h", 226800), ("50m 05", 3000), ("1d", 86400),
+                                       ("12h 15m", 44100), ("", None), ("4x", None)])
+def test_parse_duration(text, secs):
+    from cocbot.buildermenu import parse_duration
+    assert parse_duration(text) == secs
+
+
+@pytest.mark.parametrize("name,expect", [
+    ("builders_2busy", [("town_hall", "busy"), ("dark_barracks", "busy"), ("archer_queen", "ok"),
+                        ("grand_warden", "ok"), ("x_bow", "ok"), ("barbarian_king", "ok"),
+                        ("royal_champion", "ok"), ("minion_prince", "ok")]),
+    ("builders_list_counts", [("archer_tower", "ok"), ("cannon", "ok"), ("giant_bomb", "ok"),
+                              ("air_bomb", "ok"), ("giant_bomb", "ok"), ("bomb", "ok"),
+                              ("spring_trap", "ok")]),     # "Bomb x 7" is Bomb, not Bomb Tower
+    ("builders_list_red", [("mortar", "red"), ("town_hall", "red"), ("giga_bomb", "red"),
+                           ("skeleton_trap", "red"), ("seeking_air_mine", "red"), ("bomb", "red"),
+                           ("spring_trap", "red"), ("giant_bomb", "red"), ("air_bomb", "red")]),
+    ("lab_busy", [("rage_spell", "busy"), ("golem", "ok"), ("sky_wagon", "ok"),
+                  ("earthquake_spell", "red"), ("headhunter", "red"), ("ice_golem", "red"),
+                  ("ruin_witch", "red"), ("furnace", "red"), ("ice_block_spell", "red"),
+                  ("poison_spell", "red")]),
+])
+def test_builder_menu_rows_by_name(name, expect):
+    import cv2
+    from cocbot import buildermenu as bm
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.png"))
+    rows = bm.read_rows(img, bm.Names(), left=0)
+    assert [(r.slug, "busy" if r.busy else "red" if r.red else "ok") for r in rows] == expect
+
+
+# -- building upgrades, replayed on logan's screenshots ---------------------------------
+class ReplayGame:
+    """Taps move between logan's real screenshots: home -> builder panel -> Mortar
+    selected -> its Upgrade dialog -> home. Records any tap on a Hammer button."""
+    FIX = Path(__file__).parent / "fixtures"
+
+    def __init__(self, dialog="upg_mortar_dialog", row_y=294):
+        import cv2
+        self.row_y = row_y
+        self.img = {n: cv2.imread(str(self.FIX / f"{n}.jpg")) for n in
+                    ("upg_home", "upg_panel", "upg_mortar_selected", dialog)}
+        self.dialog = dialog
+        self.state = "upg_home"
+        self.taps, self.hammer_taps, self.confirmed = [], 0, 0
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        return self.img[self.state].copy()
+
+    def swipe(self, *a, **k):
+        pass
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((self.state, x, y))
+        s = self.state
+        if s == "upg_home" and abs(x - 1517) < 40 and abs(y - 726) < 40:
+            self.state = "upg_panel"
+        elif s == "upg_panel":
+            if abs(x - 1577) < 30 and abs(y - 29) < 30:
+                self.state = "upg_home"
+            elif x > 1180 and abs(y - self.row_y) < 30:   # the row of the dialog's building
+                self.state = "upg_mortar_selected"
+        elif s == "upg_mortar_selected":
+            if abs(x - 803) < 55 and abs(y - 728) < 55:   # brown Upgrade
+                self.state = self.dialog
+            elif abs(x - 932) < 55 and abs(y - 728) < 55:  # blue Hammer Upgrade
+                self.hammer_taps += 1
+        elif s == self.dialog:
+            if abs(x - 1124) < 120 and abs(y - 790) < 50:  # gold Confirm
+                self.confirmed += 1
+                self.state = "upg_home"
+            elif abs(x - 870) < 110 and abs(y - 790) < 50:  # Hammer of Building Confirm
+                self.hammer_taps += 1
+            elif abs(x - 1417) < 40 and abs(y - 68) < 40:  # X
+                self.state = "upg_mortar_selected"
+
+
+class FlowGame(ReplayGame):
+    """Like ReplayGame with its own screens and tap targets: {state: [(x, y, r, next)]}.
+    next "HAMMER" counts a Hammer tap, "CONFIRM" a confirm (and goes to upg_home)."""
+
+    def __init__(self, screens, flow):
+        import cv2
+        self.img = {n: cv2.imread(str(self.FIX / f"{n}.jpg")) for n in screens}
+        self.flow = flow
+        self.state = screens[0]
+        self.taps, self.hammer_taps, self.confirmed = [], 0, 0
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((self.state, x, y))
+        for tx, ty, r, nxt in self.flow.get(self.state, []):
+            if abs(x - tx) <= r and abs(y - ty) <= r:
+                if nxt == "HAMMER":
+                    self.hammer_taps += 1
+                elif nxt == "CONFIRM":
+                    self.confirmed += 1
+                    self.state = "upg_home"
+                else:
+                    self.state = nxt
+                return
+
+
+def _upgrader(dev, priority, panel="builders"):
+    from cocbot import vision
+    from cocbot.coords import Coords
+    from cocbot.upgrades import BuildingUpgrader
+    cfg = load()
+    t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    from cocbot.bot import GuardedDevice
+    c = Coords(1600, 900, {})
+    up = BuildingUpgrader(GuardedDevice(dev, c), c, t, cfg, priority, wait=lambda s: None,
+                          panel=panel)
+    up._settled_screenshot = lambda tries=6: dev.screenshot()
+    return up
+
+
+def test_upgrades_the_wanted_building_with_the_gold_confirm():
+    dev = ReplayGame(dialog="upg_wizard_dialog", row_y=223)
+    up = _upgrader(dev, ["town_hall", "wizard_tower", "mortar"])   # no Town Hall row
+    seen = []
+    up.run_pass(on_upgrade=lambda slug, cost: seen.append(slug))
+    assert dev.confirmed >= 1 and dev.hammer_taps == 0
+    assert seen and seen[0] == "wizard_tower"
+    assert up.builders.free == 4
+
+
+def test_never_confirms_a_dialog_for_another_building():
+    dev = ReplayGame(dialog="upg_wizard_dialog")     # the Upgrade opened Wizard Tower's dialog
+    up = _upgrader(dev, ["mortar"])
+    assert up.run_pass() == 0
+    assert dev.confirmed == 0 and dev.hammer_taps == 0
+
+
+def test_never_confirms_a_red_price():
+    dev = ReplayGame()                                # Mortar's dialog, price drawn red
+    up = _upgrader(dev, ["mortar"])
+    assert up.run_pass() == 0
+    assert dev.confirmed == 0 and dev.hammer_taps == 0
+
+
+def test_storage_full_from_the_bars():
+    import cv2
+    from cocbot.upgrades import storage_full
+    fix = Path(__file__).parent / "fixtures"
+    assert storage_full(cv2.imread(str(fix / "home_storages_full.jpg"))) == \
+        {"gold": True, "elixir": True}
+    assert storage_full(cv2.imread(str(fix / "upg_home.jpg"))) == {"gold": False, "elixir": False}
+
+
+def test_upgrades_a_hero_whose_row_opens_the_dialog():
+    dev = FlowGame(["upg_home", "upg_heroes_panel", "upg_king_dialog"], {
+        "upg_home": [(1517, 726, 40, "upg_heroes_panel")],
+        "upg_heroes_panel": [(1577, 29, 25, "upg_home"), (1300, 459, 30, "upg_king_dialog")],
+        "upg_king_dialog": [(1124, 790, 100, "CONFIRM"), (870, 790, 100, "HAMMER"),
+                            (1417, 68, 40, "upg_heroes_panel")]})
+    up = _upgrader(dev, ["barbarian_king", "town_hall"])
+    seen = []
+    up.run_pass(on_upgrade=lambda slug, cost: seen.append(slug))
+    assert seen and seen[0] == "barbarian_king" and dev.hammer_taps == 0
+    assert up.builders.free == 4 and len(up.builders.busy) == 2
+
+
+def test_lab_research_never_uses_the_hammer_of_fighting():
+    dev = FlowGame(["upg_home", "upg_heroes_panel", "upg_lab_panel", "upg_witch_dialog"], {
+        "upg_home": [(1517, 726, 40, "upg_heroes_panel")],
+        "upg_heroes_panel": [(1335, 860, 30, "upg_lab_panel"), (1577, 29, 25, "upg_home")],
+        "upg_lab_panel": [(1577, 29, 25, "upg_home"), (1300, 165, 30, "upg_witch_dialog")],
+        "upg_witch_dialog": [(1124, 790, 100, "CONFIRM"), (870, 790, 100, "HAMMER"),
+                             (1417, 68, 40, "upg_lab_panel")]})
+    up = _upgrader(dev, ["witch", "golem"], panel="lab")
+    up.run_pass()
+    # the lab shows 0/1 (Freeze Spell under way), so nothing is started
+    assert dev.confirmed == 0 and dev.hammer_taps == 0
+    assert up.builders.free == 0 and up.builders.busy and up.builders.busy[0] == 16 * 3600 + 19 * 60
+
+
+def test_gem_priced_new_builders_hut_row_is_never_a_target():
+    import cv2
+    from cocbot import buildermenu as bm
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "upg_builders_hut_new.jpg"))
+    rows = bm.read_rows(img, bm.Names(), only=bm.Names().known("builders"))
+    assert "builders_hut" not in [r.slug for r in rows]          # its name is drawn green
+    assert [r.slug for r in rows if r.busy] == ["army_camp", "barracks", "town_hall"]
+
+
+def test_walls_wait_while_saving_for_an_upgrade(templates):
+    dev = sim.SimDevice(seed=1)
+    bot = _bot(templates, dev)
+    bot.cfg["walls"].update(enabled=True, keep_gold=0, keep_elixir=0)
+    bot.cfg["upgrades"].update(enabled=True, save_loot=True)
+    bot._saving = "town_hall"
+    bot.storages_full = lambda img=None: {"gold": False, "elixir": False}
+    taps = len(getattr(dev, "taps", []) or [])
+    bot.walls()
+    assert bot.tracker.walls_upgraded == 0
+    bot.storages_full = lambda img=None: {"gold": True, "elixir": True}   # full: dump into walls
+    bot.walls()
+    assert bot.tracker.walls_upgraded > 0
+
+
+def test_rests_until_a_builder_is_free_when_storages_are_full(templates):
+    import time as _t
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["upgrades"].update(enabled=True, rest_when_busy=True, builders=["mortar"], lab=[])
+    bot._builders.free, bot._builders.busy, bot._builders.read_at = 0, [3600, 7200], _t.monotonic()
+    rested = []
+    bot.rest = lambda seconds=None, why="": rested.append((seconds, why))
+    bot.storages_full = lambda img=None: {"gold": True, "elixir": False}
+    bot.rest_if_all_busy()
+    assert not rested                                   # elixir isn't full: keep farming
+    bot.storages_full = lambda img=None: {"gold": True, "elixir": True}
+    bot.rest_if_all_busy()
+    assert rested and 3500 < rested[0][0] < 3700 and "busy" in rested[0][1]
+    bot._builders.free = 1
+    rested.clear()
+    bot.rest_if_all_busy()
+    assert not rested                                   # a builder is free: farm and upgrade

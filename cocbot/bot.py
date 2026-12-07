@@ -20,9 +20,16 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import datetime
 import time
 
 from . import attack, config, troopbar
+from .schedule import Schedule
+
+
+def pretty_name(slug: str) -> str:
+    from .upgrades import pretty
+    return pretty(slug)
 from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
@@ -50,11 +57,13 @@ SCREENS = [
     ("upgrade", "upgrade_window"), # an "Upgrade X to Level N?" dialog: closed, never confirmed
     ("bb_builder", "bb_builder_window"),  # Buildings & Heroes (either village: same title, same X)
     ("builder", "builder_window"),
+    ("lab", "lab_window"),         # the lab's Army Upgrades tab of the same panel (same X)
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("reward_crate", "reward_tap"),     # star bonus crate: "Tap!" above it until it opens
     ("reward_done", "btn_continue"),    # what the crate held: press Continue
     ("bb_star_bonus", "bb_star_bonus"), # builder base "Star Bonus!" popup: press its Okay
     ("notify_popup", "notify_popup"),   # "Notifications" (All Builders are busy...): Not now
+    ("idle_reload", "btn_reload"),      # "Anyone there?" after a rest: press its Reload
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
     ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
@@ -64,6 +73,11 @@ SCREENS = [
 # Templates only builder base mode uses: not warned about, or listed in stuck reports, when
 # they are missing.
 OPTIONAL_PREFIXES = ("bb_",)
+# Other templates that are fine to be without (cut later from logan's screenshots).
+OPTIONAL_TEMPLATES = ("btn_reload", "lab_window")
+
+# After a rest the game may need reloading: wait this long at most for the home screen.
+RELOAD_SECONDS = 90
 
 
 # Templates the bot can't navigate without. Start refuses to run if any is missing.
@@ -82,7 +96,7 @@ NO_TAP_ZONES = [
 
 # Windows closed by a fixed X that sits in (or near) a no-tap zone. Their close tap
 # needs a strong, repeated match first; see Bot.confirmed.
-CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match", "bb_cart", "bb_upgrade",
+CLOSE_WITH_X = ("train", "upgrade", "builder", "lab", "shop", "bb_match", "bb_cart", "bb_upgrade",
                 "bb_builder")
 CONFIRM_THRESHOLD = 0.9
 
@@ -222,6 +236,12 @@ class Bot:
         self._attacks: dict[str, int] = {}  # army name -> attacks so far (side: rotate)
         self._started = time.monotonic()
         self._walls_at_start = 0
+        self._schedule = Schedule({}, self._started, datetime.datetime.now())
+        from .upgrades import Builders
+        self._builders, self._lab = Builders(), Builders()   # what the menus last showed
+        self._saving = None          # a wanted upgrade the bot is saving loot for
+        self._upgrades_checked = -1e9
+        self._glyphs = self._names = None
         w, h = device.resolution()
         self.c = Coords(w, h, cfg.get("coords"))
         self.d = GuardedDevice(device, self.c)
@@ -271,6 +291,8 @@ class Bot:
             snap["army"] = "Builder base"
             snap["per_hour"], snap["won"] = snap["builder"]["per_hour"], snap["builder"]["won"]
             snap["attacks"] = snap["builder"]["attacks"]
+        snap["schedule"] = self.schedule_info()
+        snap["builders"] = self.builders_info()
         snap["stop"] = {"minutes": mins, "minutes_left": left_min,
                         "walls": int(stop.get("walls") or 0), "walls_left": self.walls_left()}
         return snap
@@ -290,8 +312,8 @@ class Bot:
     def screen(self) -> tuple[str, object]:
         img = self.d.screenshot()
         for name, tpl in SCREENS:
-            if find_one(img, self.t.get(tpl, warn=not tpl.startswith(OPTIONAL_PREFIXES)),
-                        self.thr()):
+            optional = tpl.startswith(OPTIONAL_PREFIXES) or tpl in OPTIONAL_TEMPLATES
+            if find_one(img, self.t.get(tpl, warn=not optional), self.thr()):
                 log.debug("screen: %s", name)
                 return name, img
         log.debug("screen: unknown")
@@ -372,7 +394,8 @@ class Bot:
         import cv2
         out = []
         for _, name in SCREENS + [("", "btn_okay")]:
-            if name.startswith(OPTIONAL_PREFIXES) and not self.t.has(name):
+            if (name.startswith(OPTIONAL_PREFIXES) or name in OPTIONAL_TEMPLATES) \
+                    and not self.t.has(name):
                 continue
             best = 0.0
             for t in self.t.get(name, warn=False):
@@ -423,6 +446,8 @@ class Bot:
         self._remeasure()
         self.tracker.start()
         self._started = time.monotonic()      # stop_after counts from each Start
+        self._schedule = Schedule(self.settings().get("schedule"), self._started,
+                                  datetime.datetime.now())
         self._walls_at_start = self.tracker.walls_upgraded
         self.emit("status", "Running")
         self._stop_reason = None
@@ -604,6 +629,14 @@ class Bot:
                 for i in range(REWARD_CRATE_TAPS):  # it takes four taps: no need to look between
                     self.d.tap(x, y, wait=0.35 if i < REWARD_CRATE_TAPS - 1 else 1.0)
                 continue
+            if name == "idle_reload":
+                if not self.reload_game(img):
+                    unknown += 1
+                    if unknown >= 4:
+                        raise self.stuck("The game asks to reload but its Reload button "
+                                         "wasn't clearly found.", img)
+                    self.wait(1.0)
+                continue
             if name == "notify_popup":
                 if not self.clear_popup(img):
                     unknown += 1
@@ -634,7 +667,7 @@ class Bot:
                 self.end_battle(img)
             elif name == "upgrade":
                 self.d.tap(*self.c.p("upgrade_close"), wait=1, allow=True)
-            elif name in ("builder", "bb_builder"):
+            elif name in ("builder", "bb_builder", "lab"):
                 self.d.tap(*self.c.p("builder_close"), wait=1, allow=True)
             elif name == "bb_upgrade":
                 self.d.tap(*self.c.p("bb_upgrade_close"), wait=1, allow=True)
@@ -692,6 +725,10 @@ class Bot:
         s = self.settings()
         if not s["walls"].get("enabled"):
             return
+        if self._saving and (s.get("upgrades") or {}).get("save_loot", True):
+            full = self.storages_full()
+            if not (full["gold"] or full["elixir"]):
+                return   # keep the loot for the upgrade a builder is waiting on
         if self._filling:  # no walls left to open the builder menu for
             self.check_storages_full()
             return
@@ -733,6 +770,186 @@ class Bot:
             self._filling = True
             self.check_storages_full()
         self.check_stop_after()
+
+    # -- scheduled runs ------------------------------------------------------------
+    def schedule_info(self) -> dict:
+        """For the dashboards: farming or resting, until when, and the stop time."""
+        sch = self._schedule
+        state, left = sch.state(self.settings().get("schedule"), time.monotonic(),
+                                datetime.datetime.now())
+        until = None
+        if state != sch.phase:
+            left = 0.0      # due now: the step under way finishes first
+        if left is not None and self.running:
+            until = (datetime.datetime.now() + datetime.timedelta(seconds=left)).strftime("%H:%M")
+        return {"phase": sch.phase if self.running else None, "until": until,
+                "stop_at": sch.stop_at.strftime("%H:%M") if sch.stop_at and self.running else None}
+
+    def check_schedule(self) -> None:
+        """Between steps: stop at schedule.stop_at, rest once farm_minutes have passed."""
+        state, _ = self._schedule.state(self.settings().get("schedule"), time.monotonic(),
+                                        datetime.datetime.now())
+        if state == "stop":
+            self.finish(f"It's {self._schedule.stop_at:%H:%M} (schedule: stop at), "
+                        "so the bot stops.")
+        if state == "rest":
+            self.rest()
+
+    def rest(self, seconds: float | None = None, why: str = "schedule") -> None:
+        """Leave the game on the home screen, then carry on: for schedule.rest_minutes, or
+        for `seconds` (every builder busy and the storages full). The stop time still
+        applies. Rest time isn't farming time, so the loot/hr clock is paused meanwhile."""
+        where = self.go_home(("home", "bb_home"))
+        end = time.monotonic() + seconds if seconds is not None else None
+        if end is None:
+            self._schedule.begin_rest(time.monotonic())
+        self.tracker.pause()
+        announced = False
+        try:
+            while True:
+                state, left = self._schedule.state(self.settings().get("schedule"),
+                                                   time.monotonic(), datetime.datetime.now())
+                if state == "stop":
+                    self.finish(f"It's {self._schedule.stop_at:%H:%M} (schedule: stop at), "
+                                "so the bot stops.")
+                if end is not None:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        break
+                elif state != "rest":
+                    break
+                if not announced:
+                    until = datetime.datetime.now() + datetime.timedelta(seconds=left or 0)
+                    self.emit("status", f"Resting until {until:%H:%M}")
+                    self.emit("log", f"Resting until {until:%H:%M} ({why})")
+                    announced = True
+                self.wait(min(5.0, left or 5.0))
+        finally:
+            if end is None:
+                self._schedule.end_rest(time.monotonic())
+        self.tracker.start()
+        self.emit("status", "Running")
+        self.emit("log", "Rest over, back to farming")
+        self.wake_game(where)
+
+    # -- building, hero and lab upgrades ---------------------------------------------
+    def upgrades(self) -> None:
+        """Between attacks: read the builders (and the lab) and start upgrades from the
+        priority lists while any is free. Only opens the menu when it's worth a look."""
+        s = self.settings()
+        u = s.get("upgrades") or {}
+        if not u.get("enabled"):
+            self._saving = None
+            return
+        from .upgrades import BuildingUpgrader
+        now = time.monotonic()
+        stale = now - self._upgrades_checked >= float(u.get("check_minutes", 30)) * 60
+        for panel, key, state in (("builders", "builders", self._builders),
+                                  ("lab", "lab", self._lab)):
+            wanted = [x for x in (u.get(key) or [])]
+            if not wanted:
+                continue
+            free_in = state.free_in(now)
+            if not (stale or free_in is None or free_in <= 0
+                    or (panel == "builders" and self._saving)):
+                continue
+            self.tracker.phase("walls")
+            self.emit("status", "Checking upgrades" if panel == "builders" else "Checking the lab")
+            if self._names is None:
+                from . import buildermenu
+                self._glyphs, self._names = buildermenu.Glyphs(), buildermenu.Names()
+            up = BuildingUpgrader(self.d, self.c, self.t, s, wanted,
+                                  note=lambda m: self.emit("log", m), wait=self.wait,
+                                  glyphs=self._glyphs, names=self._names, panel=panel)
+            try:
+                up.run_pass(on_upgrade=self._record_upgrade, stop=self.stop)
+            except UnsafeTap as e:
+                self.emit("log", f"Upgrades: skipped this pass. {e}")
+            if up.builders.free is not None:
+                state.free, state.busy, state.read_at = (up.builders.free, up.builders.busy,
+                                                        up.builders.read_at)
+                if up.upgraded:   # each one started takes a builder: look again next time
+                    state.free = None
+            if panel == "builders":
+                if up.saving_for != self._saving and up.saving_for:
+                    self.emit("log", f"Saving loot for {pretty_name(up.saving_for)} (a "
+                                     "builder is free but it costs more than there is)")
+                self._saving = up.saving_for if (up.builders.free or 0) > 0 else None
+            self.go_home()
+        self._upgrades_checked = now
+
+    def _record_upgrade(self, slug: str, cost: Loot) -> None:
+        self.tracker.record_upgrade(pretty_name(slug), cost)
+        self.emit("log", f"Upgraded {pretty_name(slug)}"
+                         + (f" ({cost.gold:,} g / {cost.elixir:,} e / {cost.dark:,} d)"
+                            if (cost.gold or cost.elixir or cost.dark) else ""))
+
+    def storages_full(self, img=None) -> dict:
+        from .upgrades import storage_full
+        img = self.d.screenshot() if img is None else img
+        return storage_full(img)
+
+    def rest_if_all_busy(self) -> None:
+        """Every builder busy (and the lab, if it has a list), storages full: nothing to
+        spend loot on, so rest until the first builder is free (at most max_rest_minutes)."""
+        u = self.settings().get("upgrades") or {}
+        if not (u.get("enabled") and u.get("rest_when_busy", True)):
+            return
+        now = time.monotonic()
+        waits = [self._builders.free_in(now)] if u.get("builders") else []
+        if u.get("lab"):
+            waits.append(self._lab.free_in(now))
+        if not waits or any(w is None or w <= 0 for w in waits):
+            return
+        name, img = self.screen()
+        if name != "home":
+            return
+        full = self.storages_full(img)
+        if not (full["gold"] and full["elixir"]):
+            return
+        secs = min(min(waits), float(u.get("max_rest_minutes", 180)) * 60)
+        self.emit("log", "Every builder is busy and the storages are full")
+        self.rest(secs + 30, why="builders busy, storages full")
+
+    def builders_info(self) -> dict:
+        """For the dashboards: free builders, when the next one is free, the lab, saving."""
+        now = time.monotonic()
+
+        def one(b):
+            return {"free": b.free, "free_in": b.free_in(now),
+                    "busy": [None if x is None else max(0.0, x - (now - b.read_at))
+                             for x in b.busy]}
+        return {"builders": one(self._builders), "lab": one(self._lab),
+                "saving_for": pretty_name(self._saving) if self._saving else None}
+
+    def wake_game(self, where: str = "home") -> None:
+        """After a rest: the game may show "Anyone there?" or be loading. Wait for a screen
+        the bot knows (pressing Reload when it's recognised), then go home as usual."""
+        end = time.monotonic() + RELOAD_SECONDS
+        while time.monotonic() < end:
+            name, img = self.screen()
+            if name in ("home", "bb_home"):
+                return
+            if name == "idle_reload":
+                self.reload_game(img)
+                continue
+            if name != "unknown":
+                break       # a window or popup go_home knows how to close
+            self.wait(2.0)
+        self.go_home(("home", "bb_home"))
+
+    def reload_game(self, img) -> bool:
+        """Press Reload on the "Anyone there?" dialog: a strong match on 2 of 4 frames."""
+        if not self.confirmed("idle_reload", img):
+            return False
+        hit = find_one(img, self.t.get("btn_reload", warn=False), CONFIRM_THRESHOLD) \
+            or find_one(self.d.screenshot(), self.t.get("btn_reload", warn=False),
+                        CONFIRM_THRESHOLD)
+        if not hit:
+            return False
+        self.emit("log", "The game went idle during the rest: pressing Reload")
+        self.d.tap(*hit, wait=5.0)
+        return True
 
     def check_storages_full(self) -> None:
         """On the home screen, after walls are done: stop once gold and elixir are full.
@@ -1074,6 +1291,7 @@ class Bot:
     def cycle(self) -> None:
         self.tracker.phase("other")
         self.check_stop_after()
+        self.check_schedule()
         self.check_uncovered()
         # Farm whichever village the game is showing: start the bot in the builder base to
         # farm it, in the village for the village.
@@ -1085,7 +1303,9 @@ class Bot:
             return
         army = config.active_army(self.settings())
         self.train(army)
+        self.upgrades()
         self.walls()
+        self.rest_if_all_busy()
         base = self.find_target(army)
         if base is not None:
             self.fight(army, base)

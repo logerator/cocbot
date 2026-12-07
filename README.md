@@ -357,6 +357,65 @@ game reopens the list wherever it was left, and when neither resource covers a w
 moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel
 stays open then) gets a second look in a freshly opened panel before it counts.
 
+## Scheduled runs
+
+Farm for a while, rest for a while, and stop at a set time. On the dashboard: Farm min,
+Rest min and Stop at (both village tabs show the same boxes).
+
+```yaml
+schedule:
+  farm_minutes: 120   # farm this long, then rest. 0 = no rests
+  rest_minutes: 30    # rest this long
+  stop_at: "23:30"    # stop at this local time (24 h clock). "" = never
+```
+
+A rest starts between steps, so an attack under way finishes first. The bot goes to the
+home screen and leaves the game alone; rest time doesn't count toward loot/hr. The game
+disconnects after a few idle minutes ("Anyone there?"), so after a rest the bot presses
+RELOAD GAME (`btn_reload.png`, cut from your screenshots) and waits up to 90 s for the
+village to load. A stop time earlier than when you press Start means tomorrow.
+`stop_after: minutes` still counts from Start, rests included.
+
+## Building, hero and lab upgrades
+
+The **Upgrades** tab on the dashboard has two priority lists: buildings and heroes, and the
+lab's troops and spells. Pick names on the left, put them in order on the right (best first)
+and tick "Upgrade from these lists between attacks".
+
+Between attacks the bot opens Buildings & Heroes, reads how many builders are free (the
+"4/6" tab) and the time left on each upgrade under way (the green rows at the top), and
+while a builder is free it starts the best-ranked upgrade on the list whose price isn't
+red. The lab works the same through its Army Upgrades tab. It only opens the menu when a
+builder (or the lab) should be free, when it's saving for something, or every
+`check_minutes`.
+
+Safety: a row is only tapped when its name matches one cut from your screenshots
+(`templates/names/`); the dialog's title must name that same building ("Upgrade Mortar to
+Level 16?"); only the green Confirm (gold, elixir or dark elixir) is pressed, never the
+Hammer/Book Confirm beside it, never a blue Hammer Upgrade button, never a red price, and
+never the gem-priced "Builder's Hut New" row.
+
+Planning around the builders:
+- **Saving loot**: a builder is free but the top wanted upgrade costs more than there is,
+  so walls wait (unless a storage is full) and the loot goes to that upgrade.
+- **Resting**: every builder is busy (and the lab, if it has a list) and the gold and
+  elixir storages are full, so the bot rests until the first builder is free (at most
+  `max_rest_minutes`), then farms and upgrades again.
+
+```yaml
+upgrades:
+  enabled: false
+  builders: [town_hall, archer_queen, mortar]   # names from templates/names/, best first
+  lab: [rage_spell, golem]
+  check_minutes: 30
+  save_loot: true
+  rest_when_busy: true
+  max_rest_minutes: 180
+```
+
+Only names the bot has a picture of can be picked. To add one, send a screenshot of the
+list with that row in it.
+
 ## Builder base mode
 
 Start the bot on the **builder base** and it farms the builder base; start it in the
