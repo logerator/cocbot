@@ -113,7 +113,9 @@ much higher than real ones.
 7. **Coordinates:** run `python main.py --capture` on each screen, check the
    points in `cocbot/coords.py` against the screenshot, and fix any that are off.
    You can also override them in `config.yaml` under `coords:`.
-8. **Armies:** in `config.yaml`, fill in each army's troop bar slots and counts. Use the army you set in the game. Current versions refill it
+8. **Armies:** in `config.yaml`, give each army's troop bar slots a role (the bot reads
+   which cards are there and drops each until it's grey, so counts are only a guide;
+   see "Troop bar" below). Use the army you set in the game. Current versions refill it
    instantly, so the bot doesn't train. If yours still queues training, set
    `battle.quick_train: true` and match `quick_train_slot` to your saved Quick
    Train armies.
@@ -295,6 +297,22 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
   sit in a straight line. Override the depth per spell
   like this: `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't
   read the base, so spells go where the troops walk in.
+- **Troop bar:** before dropping, the bot reads the troop bar: where each card is (the
+  game leaves wider gaps before the Clan Castle, heroes and spells, so a fixed grid
+  missed), what kind it is (troop, Clan Castle, hero or spell, from the card's frame
+  colour and whether it has an "x12" count) and whether it's already grey. The log shows
+  it as `Troop bar: troop, troop, clan, hero, spell`. An army's `slot` is still the
+  card's position (0 = leftmost) and keeps its role. A card the army doesn't list is
+  dropped anyway (troops and Clan Castle as `main`, heroes as `hero`, spells as `spell`),
+  and a slot with no card, or a grey one, is skipped. If the bar can't be read, the
+  army's slots and counts are used as before. `battle: {read_troop_bar: false}` turns
+  it off.
+- **Drop until grey:** each card (except heroes, whose card stays in colour) is dropped
+  until it goes grey, checked after every tap. If it runs out before the planned count,
+  the bot moves on; if units are left after it, they go round the same spots again, at
+  most `battle.max_extra_drops` more (default 60). `battle: {drop_until_empty: false}`
+  goes back to dropping exactly the army's counts. The "x12" counts themselves aren't
+  read.
 - **Tap interval:** after each drop tap the bot waits a random time in
   `battle.tap_interval` (default `[0.1, 0.2]` seconds). Set it to one number, such as
   `0.08`, for a fixed, fast drop. Each drop spot shows in the log as `drop N at x,y`.

@@ -2010,3 +2010,167 @@ def test_settings_window_over_the_village_is_closed_with_its_x():
     assert bot.clear_popup(dev.img)
     x, y = dev.taps[-1]
     assert abs(x - 1357) < 12 and abs(y - 105) < 12
+
+
+# -- troop bar (read from logan's screenshots) and drop until grey ---------------------------
+def _bar_screen(name):
+    """A 1600x900 frame with the troop bar strip (rows 740-900) of a real screenshot."""
+    import cv2
+    import numpy as np
+    strip = cv2.imread(str(Path(__file__).parent / "fixtures" / f"troop_bar_{name}.png"))
+    img = np.zeros((900, 1600, 3), np.uint8)
+    img[740:900] = strip
+    return img
+
+
+@pytest.mark.parametrize("name, kinds", [
+    ("full_army", ["troop", "troop", "clan", "hero", "hero", "hero", "hero", "spell", "spell"]),
+    ("barbarians", ["troop"]),
+    ("selected", ["troop"]),
+    ("used_and_king", ["troop (used)", "hero"]),
+    ("used", ["troop (used)"]),
+])
+def test_troop_bar_cards_are_read_from_logans_screens(name, kinds):
+    from cocbot import troopbar
+    cards = troopbar.read(_bar_screen(name))
+    assert troopbar.describe(cards) == ", ".join(kinds)
+    assert [c.index for c in cards] == list(range(len(kinds)))
+    for c in cards:
+        assert 86 <= c.right - c.left <= 102
+
+
+def test_troop_bar_cards_sit_where_the_game_draws_them_not_on_a_fixed_grid():
+    from cocbot import troopbar
+    cards = troopbar.read(_bar_screen("full_army"))
+    # the Clan Castle, heroes and spells start after wider gaps than the fixed 101 px step
+    assert [c.centre_x for c in cards] == pytest.approx(
+        [277, 378, 497, 603, 704, 806, 906, 1020, 1120], abs=3)
+    assert troopbar.tap_point(cards[7], Coords()) == (cards[7].centre_x, 830)
+
+
+def test_no_troop_bar_on_screens_without_one():
+    import cv2
+    import numpy as np
+    from cocbot import troopbar
+    for f in ["bb_walls_home.jpg", "settings_window.jpg", "my_army_tabs.jpg"]:
+        assert troopbar.read(cv2.imread(str(Path(__file__).parent / "fixtures" / f))) == []
+    assert troopbar.read(np.zeros((900, 1600, 3), np.uint8)) == []
+
+
+def test_a_card_going_grey_is_seen():
+    from cocbot import troopbar
+    king = troopbar.read(_bar_screen("used_and_king"))
+    assert troopbar.is_used(_bar_screen("used_and_king"), king[0])
+    assert not troopbar.is_used(_bar_screen("used_and_king"), king[1])
+    full = troopbar.read(_bar_screen("full_army"))
+    assert not any(troopbar.is_used(_bar_screen("full_army"), c) for c in full)
+
+
+def test_army_is_fitted_to_the_cards_in_the_bar():
+    from cocbot.troopbar import Card
+    army = Army("t", 1, "one_side", troops=[TroopDrop(0, 12, "tank"), TroopDrop(1, 30, "main"),
+                                             TroopDrop(5, 2, "spell")])
+    cards = [Card(0, 231, 323, "troop", False), Card(1, 332, 424, "troop", True),
+             Card(2, 452, 543, "clan", False), Card(3, 557, 650, "hero", False),
+             Card(4, 974, 1066, "spell", False)]
+    fitted, notes = attack.fit_to_bar(army, cards)
+    got = [(t.slot, t.role, t.count) for t in fitted.troops]
+    assert got == [(0, "tank", 12), (2, "main", 1), (3, "hero", 1), (4, "spell", 3)]
+    assert any("Slot 1 is grey" in n for n in notes)
+    assert any("slot 5" in n for n in notes)               # listed, but no such card
+    assert attack.fit_to_bar(army, []) == (army, [])        # nothing read: army as is
+
+
+def test_each_card_is_dropped_until_it_goes_grey(monkeypatch):
+    import random
+    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
+    left = {1: 7, 2: 2}                                     # what's really on the cards
+    taps, selected = [], [None]
+
+    class Dev:
+        def tap(self, x, y, wait=None):
+            selected[0] = {100: 1, 200: 2}.get(x)
+        def tap_many(self, x, y, n, gap=0.08):
+            taps.append((x, y))
+            left[selected[0]] = max(0, left[selected[0]] - 1)
+
+    steps = [attack.DropStep(1, [((500, 500), 2), ((600, 500), 2)]),   # plan says 4, has 7
+             attack.DropStep(2, [((700, 500), 3), ((800, 500), 3)])]   # plan says 6, has 2
+    n = attack.execute(Dev(), Coords(), steps, rng=random.Random(0),
+                       cards={1: (100, 830), 2: (200, 830)}, empty=lambda s: left[s] == 0)
+    assert left == {1: 0, 2: 0} and n == 9
+    # the extra 3 go round the step's spots again; the short card stops after 2
+    assert taps[:7] == [(500, 500), (500, 500), (600, 500), (600, 500),
+                        (500, 500), (600, 500), (500, 500)]
+    assert taps[7:] == [(700, 500), (700, 500)]
+
+
+def test_drop_until_grey_gives_up_and_heroes_drop_once(monkeypatch):
+    import random
+    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
+    taps = []
+
+    class Dev:
+        def tap(self, x, y, wait=None): taps.append(("card", x))
+        def tap_many(self, x, y, n, gap=0.08): taps.append((x, y))
+
+    steps = [attack.DropStep(1, [((500, 500), 1)]),
+             attack.DropStep(3, [((600, 500), 1)], until_empty=False, ability_after=0.0)]
+    attack.execute(Dev(), Coords(), steps, rng=random.Random(0), cards={1: (100, 830)},
+                   empty=lambda s: False, max_extra=5)       # a card that never goes grey
+    assert taps.count((500, 500)) == 6                       # 1 planned + 5 more, then on
+    assert taps[-3:] == [("card", Coords().troop_slot(3)[0]), (600, 500),
+                         ("card", Coords().troop_slot(3)[0])]   # hero: once, then ability
+
+
+def test_bot_reads_the_sim_troop_bar_and_drops_every_card_until_grey(templates):
+    from cocbot import troopbar
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    army = Army("t", 1, "edge_spread", troops=[TroopDrop(0, 10, "main"), TroopDrop(1, 30, "main")])
+    dev.state, dev.troops = "scout", dict(dev.army)
+    dev._new_base()
+    cards = troopbar.read(dev.screenshot())
+    assert troopbar.describe(cards) == "troop, troop, troop, hero"
+    fitted, spots, empty = b.read_troop_bar(army, b.settings()["battle"])
+    assert [t.slot for t in fitted.troops] == [0, 1, 2, 3]   # 2 and the hero added
+    steps = attack.plan_attack(fitted, b.c, side="bottom_left")
+    attack.execute(b.d, b.c, steps, cards=spots, empty=empty, tap_interval=(0, 0))
+    assert dev.troops == {0: 0, 1: 0, 2: 0, 3: 0}            # 44, 17 and 13: all down
+    assert dev.deployed == sum(dev.army.values())
+
+
+def test_troop_bar_reading_can_be_turned_off(templates):
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    army = Army("t", 1, "edge_spread", troops=[TroopDrop(0, 10, "main")])
+    dev.state, dev.troops = "scout", dict(dev.army)
+    dev._new_base()
+    assert b.read_troop_bar(army, {"read_troop_bar": False}) == (army, None, None)
+    fitted, spots, empty = b.read_troop_bar(army, {"drop_until_empty": False})
+    assert spots and empty is None
+
+
+def test_dropping_stops_when_the_troop_bar_is_gone(monkeypatch):
+    import random
+    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
+    taps = []
+
+    class Dev:
+        def tap(self, x, y, wait=None): pass
+        def tap_many(self, x, y, n, gap=0.08): taps.append((x, y))
+
+    steps = [attack.DropStep(1, [((500, 500), 5)]), attack.DropStep(2, [((600, 500), 5)])]
+    answers = iter([False, False, "gone"])
+    n = attack.execute(Dev(), Coords(), steps, rng=random.Random(0),
+                       empty=lambda s: next(answers))
+    assert n == 3 and len(taps) == 3            # no more taps once the battle is over
+
+
+def test_a_card_is_gone_when_the_screen_has_no_troop_bar():
+    import numpy as np
+    from cocbot import troopbar
+    king = troopbar.read(_bar_screen("used_and_king"))
+    assert troopbar.state(_bar_screen("used_and_king"), king[1]) == "colour"
+    assert troopbar.state(_bar_screen("used_and_king"), king[0]) == "grey"
+    assert troopbar.state(np.zeros((900, 1600, 3), np.uint8), king[1]) == "gone"
