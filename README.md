@@ -375,7 +375,15 @@ schedule:
   farm_minutes: 120   # farm this long, then rest. 0 = no rests
   rest_minutes: 30    # rest this long
   stop_at: "23:30"    # stop at this local time (24 h clock). "" = never
+  rest_when_full: true    # rest while the gold and elixir storages are full
+  full_rest_minutes: 180  # how long each of those rests is
 ```
+
+**Full storages**: when the gold and elixir bars are both full after walls have had their
+go, another attack can't bring anything home, so the bot rests `full_rest_minutes`, then
+looks again (walls get the loot first when "Dump excess loot into walls" is on). Turn it
+off with "Rest while gold and elixir are full" on the Home village tab. Dark elixir isn't
+looked at.
 
 A rest starts between steps, so an attack under way finishes first. The bot goes to the
 home screen and leaves the game alone; rest time doesn't count toward loot/hr. The game
@@ -383,60 +391,6 @@ disconnects after a few idle minutes ("Anyone there?"), so after a rest the bot 
 RELOAD GAME (`btn_reload.png`, cut from your screenshots) and waits up to 90 s for the
 village to load. A stop time earlier than when you press Start means tomorrow.
 `stop_after: minutes` still counts from Start, rests included.
-
-## Building, hero and lab upgrades
-
-The **Upgrades** tab on the dashboard has two queues: buildings and heroes, and the lab's
-troops and spells. Add the upgrades you want on the right, in order, and tick "Do the
-upgrades in these queues between attacks". Each entry is one upgrade: once it's started
-it comes off the queue (and config.yaml). Add a name twice for two of them (two Cannons,
-or one Cannon two levels). Nothing that isn't queued is ever upgraded.
-
-Between attacks the bot opens Buildings & Heroes, reads how many builders are free (the
-"4/6" tab) and the time left on each upgrade under way (the green rows at the top), and
-while a builder is free it starts the first upgrade in the queue whose price isn't red
-(a later one goes first while the top one costs more than there is). The lab works the same through its Army Upgrades tab. It only opens the menu when a
-builder (or the lab) should be free, when it's saving for something, or every
-`check_minutes`.
-
-Safety: a row is only tapped when its name matches one cut from your screenshots
-(`templates/names/`); the dialog's title must name that same building ("Upgrade Mortar to
-Level 16?"); only the green Confirm (gold, elixir or dark elixir) is pressed, never the
-Hammer/Book Confirm beside it, never a blue Hammer Upgrade button, never a red price, and
-never the gem-priced "Builder's Hut New" row.
-
-New buildings: after a Town Hall upgrade the list has rows with a green name and "New"
-under it. While a builder is free the bot taps one, lets the game put it on a free spot,
-and presses the green check. It only places rows paid with gold or elixir (never gems,
-so never the Builder's Hut), and it presses the red X instead if the check is grey (no
-room anywhere). The gem "Finish Now" button that shows afterwards is never tapped. Walls
-keep offering the next one after the first: the bot places one and cancels the rest.
-Turn it off with `place_new: false` or the checkbox on the Upgrades tab.
-
-Planning around the builders:
-- **Saving loot**: a builder is free but the top wanted upgrade costs more than there is,
-  so walls wait (unless a storage is full) and the loot goes to that upgrade.
-- **Resting**: the gold and elixir storages are full once upgrades and walls have had
-  their go, so another attack brings nothing home. The bot rests until the first busy
-  builder is free (at most `max_rest_minutes`), then upgrades and farms again. With the
-  queue done and the storages full it rests `max_rest_minutes` at a time. This works with
-  upgrades off too; turn it off with `rest_when_full: false`. Dark elixir isn't looked
-  at.
-
-```yaml
-upgrades:
-  enabled: false
-  builders: [town_hall, archer_queen, mortar]   # names from templates/names/, in order
-  lab: [rage_spell, golem]
-  check_minutes: 30
-  place_new: true      # place New buildings after a Town Hall upgrade
-  save_loot: true
-  rest_when_full: true
-  max_rest_minutes: 180
-```
-
-Only names the bot has a picture of can be picked. To add one, send a screenshot of the
-list with that row in it.
 
 ## Builder base mode
 

@@ -4,6 +4,8 @@ Settings (config.yaml, `schedule:`; the dashboard edits them):
   farm_minutes: 120   # farm this long, then rest. 0 = no rests
   rest_minutes: 30    # rest this long (the game is left on the home screen)
   stop_at: "23:30"    # stop at this local time (24 h clock). "" = never
+  rest_when_full: true    # rest while the gold and elixir storages are full
+  full_rest_minutes: 180  # how long each of those rests is
 
 Pure logic with clocks passed in, so the tests can move time freely.
 """
@@ -11,7 +13,8 @@ from __future__ import annotations
 
 import datetime as dt
 
-DEFAULTS = {"farm_minutes": 0, "rest_minutes": 30, "stop_at": ""}
+DEFAULTS = {"farm_minutes": 0, "rest_minutes": 30, "stop_at": "", "rest_when_full": True,
+            "full_rest_minutes": 180}
 
 
 def parse_clock(text) -> tuple[int, int] | None:

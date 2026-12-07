@@ -40,17 +40,6 @@ def schedule_bits(sch: dict) -> list[str]:
     return out
 
 
-def builder_bits(b: dict) -> list[str]:
-    """"builder free" / "next builder in 2h 14m" / "saving for Mortar"."""
-    out = []
-    nf = (b.get("builders") or {}).get("free_in")
-    if nf is not None:
-        out.append("builder free" if nf <= 0 else f"next builder in {dur(nf)}")
-    if b.get("saving_for"):
-        out.append(f"saving for {b['saving_for']}")
-    return out
-
-
 def dur(seconds) -> str:
     """1h 05m / 4m 12s / 9s"""
     if seconds is None:
@@ -145,8 +134,7 @@ class Dashboard:
         bar = tk.Frame(root, bg=BG)
         bar.grid(row=1, column=0, sticky="ew", padx=12, pady=(8, 0))
         self.pages, self.tab_btns = {}, {}
-        for key, name in (("home", "Home village"), ("builder", "Builder base"),
-                          ("upgrades", "Upgrades")):
+        for key, name in (("home", "Home village"), ("builder", "Builder base")):
             self.tab_btns[key] = tk.Button(bar, text=name, relief="flat", padx=16, pady=4,
                                            font=("Segoe UI", 10, "bold"), bd=0,
                                            command=lambda k=key: self.show_tab(k))
@@ -159,7 +147,6 @@ class Dashboard:
             self.pages[key] = page
         self._build_home(self.pages["home"])
         self._build_builder(self.pages["builder"])
-        self._build_upgrades(self.pages["upgrades"])
         self._tab, self._seen_mode = None, None
         self.show_tab("home")
 
@@ -289,173 +276,6 @@ class Dashboard:
             (48, 110, 70, 70, 60, 56), ("Time", "Side", "Gold", "Trophies", "Stage 2", "Took"))
         logp = self._panel(r, "Log", row=2, column=1, columnspan=2)
         self.bb_log = self._log_box(logp)
-
-    # -- upgrades tab ------------------------------------------------------------------
-    def _build_upgrades(self, r) -> None:
-        """Building, hero and lab upgrades: what the builders are doing, and the priority
-        lists (only names the bot can find in the game's lists are offered)."""
-        from . import buildermenu
-        from .upgrades import pretty
-        self._pretty = pretty
-        names = buildermenu.Names()
-        u = self.cfg["upgrades"]
-
-        st = self._panel(r, "Builders and lab", row=0, column=0)
-        self.up_rows = self._rows(st, ["Free builders", "Next builder free", "Under way",
-                                       "Lab", "Saving for", "Started this session"])
-        rec = self._panel(r, "Started", row=1, column=0)
-        self.up_recent = self._label(rec, "-", 10, FG, justify="left", anchor="w")
-        self.up_recent.pack(anchor="w", fill="x")
-        opts = self._panel(r, "Settings", row=2, column=0)
-        self.up_on = tk.BooleanVar(value=bool(u.get("enabled")))
-        self.up_save = tk.BooleanVar(value=bool(u.get("save_loot", True)))
-        self.up_rest = tk.BooleanVar(value=bool(u.get("rest_when_full", True)))
-        self.up_new = tk.BooleanVar(value=bool(u.get("place_new", True)))
-        for var, text in ((self.up_on, "Do the upgrades in these queues between attacks"),
-                          (self.up_new, "Place New buildings after a Town Hall upgrade"),
-                          (self.up_save, "No walls while saving for a wanted upgrade"),
-                          (self.up_rest, "Rest while the gold and elixir storages are full")):
-            tk.Checkbutton(opts, text=text, variable=var, command=self.apply, bg=PANEL, fg=FG,
-                           selectcolor=BG, activebackground=PANEL, activeforeground=FG,
-                           font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 0))
-        self._label(opts, "Each queued upgrade is done once and then taken off its queue; "
-                          "nothing else is upgraded. Add a name twice for two of them. "
-                          "Never: gems, Hammers or Books, rows with a red price, or a dialog "
-                          "whose title doesn't name the pick.", 9, MUTED,
-                    wraplength=420, justify="left").pack(anchor="w", pady=(8, 0))
-
-        self.up_lists = {}
-        for col, (key, title, panel) in enumerate((
-                ("builders", "Buildings and heroes queue", "builders"),
-                ("lab", "Lab queue: troops and spells", "lab")), start=1):
-            box = self._panel(r, title, row=0, column=col, rowspan=3)
-            self.up_lists[key] = self._priority_editor(box, key, names.known(panel))
-
-    def _priority_editor(self, box, key: str, choices: list[str]):
-        """Two lists: what can be picked (left) and the queue (right), done top first
-        (a later one goes first while the top one costs more than there is)."""
-        frame = tk.Frame(box, bg=PANEL)
-        frame.pack(fill="both", expand=True)
-        lb_kw = dict(bg=BG, fg=FG, selectbackground=ACCENT, relief="flat", height=26,
-                     highlightthickness=0, font=("Segoe UI", 10), exportselection=False)
-        left = tk.Listbox(frame, width=20, **lb_kw)
-        right = tk.Listbox(frame, width=20, **lb_kw)
-        mid = tk.Frame(frame, bg=PANEL)
-        left.grid(row=1, column=0, sticky="nsew")
-        mid.grid(row=1, column=1, padx=6)
-        right.grid(row=1, column=2, sticky="nsew")
-        self._label(frame, "Can pick", 9, MUTED).grid(row=0, column=0, sticky="w")
-        self._label(frame, "Queue", 9, MUTED).grid(row=0, column=2, sticky="w")
-        frame.columnconfigure(0, weight=1)
-        frame.columnconfigure(2, weight=1)
-        frame.rowconfigure(1, weight=1)
-        chosen = [c for c in (self.cfg["upgrades"].get(key) or []) if c in choices]
-        state = {"choices": choices, "chosen": chosen, "left": left, "right": right}
-
-        def fill():
-            left.delete(0, "end")
-            right.delete(0, "end")
-            for c in state["choices"]:
-                left.insert("end", self._pretty(c))
-            for i, c in enumerate(state["chosen"], 1):
-                right.insert("end", f"{i}. {self._pretty(c)}")
-
-        def picked(lb, items):
-            sel = lb.curselection()
-            return sel[0] if sel else None
-
-        def stale():
-            """The bot took an entry off since the list was drawn: redraw, don't act."""
-            with self.lock:
-                now = [c for c in (self.cfg["upgrades"].get(key) or []) if c in choices]
-            if now != state["chosen"]:
-                state["chosen"][:] = now
-                fill()
-                return True
-            return False
-
-        def commit():
-            with self.lock:
-                self.cfg["upgrades"][key] = list(state["chosen"])
-            self.apply()
-
-        def add():
-            i = picked(left, state["choices"])
-            if i is not None:
-                stale()
-                state["chosen"].append(state["choices"][i])
-                fill()
-                right.selection_set(len(state["chosen"]) - 1)
-                commit()
-
-        def remove():
-            i = picked(right, state["chosen"])
-            if i is not None and not stale():
-                state["chosen"].pop(i)
-                fill()
-                commit()
-
-        def move(d):
-            i = picked(right, state["chosen"])
-            if i is None or stale() or not 0 <= i + d < len(state["chosen"]):
-                return
-            ch = state["chosen"]
-            ch[i], ch[i + d] = ch[i + d], ch[i]
-            fill()
-            right.selection_set(i + d)
-            commit()
-
-        for text, cmd in (("Add >", add), ("< Remove", remove), ("Up", lambda: move(-1)),
-                          ("Down", lambda: move(1))):
-            self._button(mid, text, cmd).pack(fill="x", pady=3)
-        left.bind("<Double-Button-1>", lambda e: add())
-        right.bind("<Double-Button-1>", lambda e: remove())
-        fill()
-        state["fill"] = fill
-        return state
-
-    def _apply_upgrades(self) -> None:
-        """Upgrades tab values into cfg["upgrades"] (call under the cfg lock)."""
-        if not hasattr(self, "up_lists"):
-            return
-        u = self.cfg.setdefault("upgrades", {})
-        u["enabled"] = bool(self.up_on.get())
-        u["save_loot"] = bool(self.up_save.get())
-        u["rest_when_full"] = bool(self.up_rest.get())
-        u["place_new"] = bool(self.up_new.get())
-        # the queues are written by their editors (the bot also takes entries off them)
-
-    def _refresh_upgrades(self, s: dict) -> None:
-        # the bot takes an upgrade off its queue once it's started: show what's left
-        with self.lock:
-            queues = {k: list((self.cfg.get("upgrades") or {}).get(k) or [])
-                      for k in getattr(self, "up_lists", {})}
-        for key, st in getattr(self, "up_lists", {}).items():
-            now = [c for c in queues[key] if c in st["choices"]]
-            if now != st["chosen"]:
-                st["chosen"][:] = now
-                st["fill"]()
-        b = s.get("builders") or {}
-        bl, lab = b.get("builders") or {}, b.get("lab") or {}
-        r = self.up_rows
-
-        def free_text(x):
-            return "-" if x.get("free") is None else str(x["free"])
-
-        r["Free builders"].config(text=free_text(bl))
-        nf = bl.get("free_in")
-        r["Next builder free"].config(text="-" if nf is None else ("now" if nf <= 0 else dur(nf)))
-        busy = [dur(x) for x in bl.get("busy") or [] if x is not None]
-        r["Under way"].config(text=", ".join(busy) or "-")
-        lf = lab.get("free_in")
-        r["Lab"].config(text="-" if lab.get("free") is None else
-                        ("free" if lab.get("free") else f"busy, free in {dur(lf)}" if lf else "busy"))
-        r["Saving for"].config(text=b.get("saving_for") or "-")
-        up = s.get("upgrades") or {}
-        r["Started this session"].config(text=str(up.get("done", 0)))
-        recent = up.get("recent") or []
-        self.up_recent.config(text="\n".join(f"{x['time']}  {x['name']}" for x in reversed(recent))
-                              or "-")
 
     def _build_abilities(self, box) -> None:
         """When each troop bar card fires its ability (tapping the card again once it's
@@ -796,8 +616,11 @@ class Dashboard:
                                                               sticky="w")
         self.walls_on = tk.BooleanVar(value=bool(w.get("enabled")))
         self.star_on = tk.BooleanVar(value=bool(self.cfg["battle"].get("end_on_star", True)))
+        self.full_rest_on = tk.BooleanVar(
+            value=bool(self.cfg["schedule"].get("rest_when_full", True)))
         for var, text in ((self.walls_on, "Dump excess loot into walls"),
-                          (self.star_on, "End battle at first star")):
+                          (self.star_on, "End battle at first star"),
+                          (self.full_rest_on, "Rest while gold and elixir are full")):
             tk.Checkbutton(box, text=text, variable=var, command=self.apply, bg=PANEL, fg=FG,
                            selectcolor=BG, activebackground=PANEL, activeforeground=FG,
                            font=("Segoe UI", 10)).pack(anchor="w", pady=(4, 0))
@@ -826,7 +649,7 @@ class Dashboard:
                 pass
             self.stop_at.set(self.cfg["schedule"].get("stop_at") or "")
             self._apply_builder()
-            self._apply_upgrades()
+            self.cfg["schedule"]["rest_when_full"] = bool(self.full_rest_on.get())
             self.cfg["walls"]["enabled"] = self.walls_on.get()
             self.cfg["battle"]["end_on_star"] = self.star_on.get()
             if not self.cfg.get("_no_save"):
@@ -932,7 +755,6 @@ class Dashboard:
         if stop["minutes_left"] is not None:
             bits.append(f"stops in {dur(stop['minutes_left'] * 60)}")
         bits += schedule_bits(s.get("schedule") or {})
-        bits += builder_bits(s.get("builders") or {})
         if stop["walls_left"] is not None:
             bits.append(f"{stop['walls_left']} walls to the limit")
         self.sub.config(text="   ·   ".join(bits))
@@ -943,7 +765,6 @@ class Dashboard:
             self._seen_mode = s.get("mode")
             self.show_tab(self._seen_mode or "home")
         self._refresh_builder(s)
-        self._refresh_upgrades(s)
 
         v = s.get("village", s)   # per_hour/won are the builder base's while farming it
         for k in ("gold", "elixir", "dark"):
