@@ -20,9 +20,11 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import datetime
 import time
 
 from . import attack, config, troopbar
+from .schedule import Schedule
 from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
@@ -55,6 +57,7 @@ SCREENS = [
     ("reward_done", "btn_continue"),    # what the crate held: press Continue
     ("bb_star_bonus", "bb_star_bonus"), # builder base "Star Bonus!" popup: press its Okay
     ("notify_popup", "notify_popup"),   # "Notifications" (All Builders are busy...): Not now
+    ("idle_reload", "btn_reload"),      # "Anyone there?" after a rest: press its Reload
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
     ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
@@ -64,6 +67,11 @@ SCREENS = [
 # Templates only builder base mode uses: not warned about, or listed in stuck reports, when
 # they are missing.
 OPTIONAL_PREFIXES = ("bb_",)
+# Other templates that are fine to be without (cut later from logan's screenshots).
+OPTIONAL_TEMPLATES = ("btn_reload",)
+
+# After a rest the game may need reloading: wait this long at most for the home screen.
+RELOAD_SECONDS = 90
 
 
 # Templates the bot can't navigate without. Start refuses to run if any is missing.
@@ -222,6 +230,7 @@ class Bot:
         self._attacks: dict[str, int] = {}  # army name -> attacks so far (side: rotate)
         self._started = time.monotonic()
         self._walls_at_start = 0
+        self._schedule = Schedule({}, self._started, datetime.datetime.now())
         w, h = device.resolution()
         self.c = Coords(w, h, cfg.get("coords"))
         self.d = GuardedDevice(device, self.c)
@@ -271,6 +280,7 @@ class Bot:
             snap["army"] = "Builder base"
             snap["per_hour"], snap["won"] = snap["builder"]["per_hour"], snap["builder"]["won"]
             snap["attacks"] = snap["builder"]["attacks"]
+        snap["schedule"] = self.schedule_info()
         snap["stop"] = {"minutes": mins, "minutes_left": left_min,
                         "walls": int(stop.get("walls") or 0), "walls_left": self.walls_left()}
         return snap
@@ -290,8 +300,8 @@ class Bot:
     def screen(self) -> tuple[str, object]:
         img = self.d.screenshot()
         for name, tpl in SCREENS:
-            if find_one(img, self.t.get(tpl, warn=not tpl.startswith(OPTIONAL_PREFIXES)),
-                        self.thr()):
+            optional = tpl.startswith(OPTIONAL_PREFIXES) or tpl in OPTIONAL_TEMPLATES
+            if find_one(img, self.t.get(tpl, warn=not optional), self.thr()):
                 log.debug("screen: %s", name)
                 return name, img
         log.debug("screen: unknown")
@@ -372,7 +382,8 @@ class Bot:
         import cv2
         out = []
         for _, name in SCREENS + [("", "btn_okay")]:
-            if name.startswith(OPTIONAL_PREFIXES) and not self.t.has(name):
+            if (name.startswith(OPTIONAL_PREFIXES) or name in OPTIONAL_TEMPLATES) \
+                    and not self.t.has(name):
                 continue
             best = 0.0
             for t in self.t.get(name, warn=False):
@@ -423,6 +434,8 @@ class Bot:
         self._remeasure()
         self.tracker.start()
         self._started = time.monotonic()      # stop_after counts from each Start
+        self._schedule = Schedule(self.settings().get("schedule"), self._started,
+                                  datetime.datetime.now())
         self._walls_at_start = self.tracker.walls_upgraded
         self.emit("status", "Running")
         self._stop_reason = None
@@ -604,6 +617,14 @@ class Bot:
                 for i in range(REWARD_CRATE_TAPS):  # it takes four taps: no need to look between
                     self.d.tap(x, y, wait=0.35 if i < REWARD_CRATE_TAPS - 1 else 1.0)
                 continue
+            if name == "idle_reload":
+                if not self.reload_game(img):
+                    unknown += 1
+                    if unknown >= 4:
+                        raise self.stuck("The game asks to reload but its Reload button "
+                                         "wasn't clearly found.", img)
+                    self.wait(1.0)
+                continue
             if name == "notify_popup":
                 if not self.clear_popup(img):
                     unknown += 1
@@ -733,6 +754,89 @@ class Bot:
             self._filling = True
             self.check_storages_full()
         self.check_stop_after()
+
+    # -- scheduled runs ------------------------------------------------------------
+    def schedule_info(self) -> dict:
+        """For the dashboards: farming or resting, until when, and the stop time."""
+        sch = self._schedule
+        state, left = sch.state(self.settings().get("schedule"), time.monotonic(),
+                                datetime.datetime.now())
+        until = None
+        if state != sch.phase:
+            left = 0.0      # due now: the step under way finishes first
+        if left is not None and self.running:
+            until = (datetime.datetime.now() + datetime.timedelta(seconds=left)).strftime("%H:%M")
+        return {"phase": sch.phase if self.running else None, "until": until,
+                "stop_at": sch.stop_at.strftime("%H:%M") if sch.stop_at and self.running else None}
+
+    def check_schedule(self) -> None:
+        """Between steps: stop at schedule.stop_at, rest once farm_minutes have passed."""
+        state, _ = self._schedule.state(self.settings().get("schedule"), time.monotonic(),
+                                        datetime.datetime.now())
+        if state == "stop":
+            self.finish(f"It's {self._schedule.stop_at:%H:%M} (schedule: stop at), "
+                        "so the bot stops.")
+        if state == "rest":
+            self.rest()
+
+    def rest(self) -> None:
+        """Leave the game on the home screen for schedule.rest_minutes, then carry on.
+
+        Rest time isn't farming time, so the loot/hr clock is paused meanwhile."""
+        where = self.go_home(("home", "bb_home"))
+        self._schedule.begin_rest(time.monotonic())
+        self.tracker.pause()
+        announced = False
+        try:
+            while True:
+                state, left = self._schedule.state(self.settings().get("schedule"),
+                                                   time.monotonic(), datetime.datetime.now())
+                if state == "stop":
+                    self.finish(f"It's {self._schedule.stop_at:%H:%M} (schedule: stop at), "
+                                "so the bot stops.")
+                if state != "rest":
+                    break
+                if not announced:
+                    until = datetime.datetime.now() + datetime.timedelta(seconds=left or 0)
+                    self.emit("status", f"Resting until {until:%H:%M}")
+                    self.emit("log", f"Resting until {until:%H:%M} (schedule)")
+                    announced = True
+                self.wait(min(5.0, left or 5.0))
+        finally:
+            self._schedule.end_rest(time.monotonic())
+        self.tracker.start()
+        self.emit("status", "Running")
+        self.emit("log", "Rest over, back to farming")
+        self.wake_game(where)
+
+    def wake_game(self, where: str = "home") -> None:
+        """After a rest: the game may show "Anyone there?" or be loading. Wait for a screen
+        the bot knows (pressing Reload when it's recognised), then go home as usual."""
+        end = time.monotonic() + RELOAD_SECONDS
+        while time.monotonic() < end:
+            name, img = self.screen()
+            if name in ("home", "bb_home"):
+                return
+            if name == "idle_reload":
+                self.reload_game(img)
+                continue
+            if name != "unknown":
+                break       # a window or popup go_home knows how to close
+            self.wait(2.0)
+        self.go_home(("home", "bb_home"))
+
+    def reload_game(self, img) -> bool:
+        """Press Reload on the "Anyone there?" dialog: a strong match on 2 of 4 frames."""
+        if not self.confirmed("idle_reload", img):
+            return False
+        hit = find_one(img, self.t.get("btn_reload", warn=False), CONFIRM_THRESHOLD) \
+            or find_one(self.d.screenshot(), self.t.get("btn_reload", warn=False),
+                        CONFIRM_THRESHOLD)
+        if not hit:
+            return False
+        self.emit("log", "The game went idle during the rest: pressing Reload")
+        self.d.tap(*hit, wait=5.0)
+        return True
 
     def check_storages_full(self) -> None:
         """On the home screen, after walls are done: stop once gold and elixir are full.
@@ -1074,6 +1178,7 @@ class Bot:
     def cycle(self) -> None:
         self.tracker.phase("other")
         self.check_stop_after()
+        self.check_schedule()
         self.check_uncovered()
         # Farm whichever village the game is showing: start the bot in the builder base to
         # farm it, in the village for the village.

@@ -257,6 +257,9 @@ function render(s) {
   const stop = s.stop, bits = [s.army, s.attacks + " attacks", dur(s.hours * 3600)];
   if (stop.minutes_left != null) bits.push("stops in " + dur(stop.minutes_left * 60));
   if (stop.walls_left != null) bits.push(stop.walls_left + " walls to the limit");
+  const sch = s.schedule || {};
+  if (sch.phase == "farm" && sch.until && sch.until != sch.stop_at) bits.push("rest at " + sch.until);
+  if (sch.stop_at) bits.push("stops at " + sch.stop_at);
   $("sub").textContent = bits.join(" \\u00b7 ");
   $("rg").textContent = short(s.per_hour.gold); $("re").textContent = short(s.per_hour.elixir);
   $("rd").textContent = short(s.per_hour.dark);

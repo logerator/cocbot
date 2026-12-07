@@ -18,6 +18,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import config
+from .schedule import parse_clock
 
 BG, PANEL, FG, MUTED, ACCENT = "#16181d", "#1f2229", "#e8e8e8", "#8a8f98", "#4caf50"
 COLOURS = {"gold": "#f2c94c", "elixir": "#d16ad8", "dark": "#9b8cff"}
@@ -26,6 +27,17 @@ SIDES = ["random", "rotate", "bottom_left", "bottom_right", "top_left", "top_rig
 ROLES = ["tank", "siege", "support", "main", "hero", "cleanup", "spell"]
 PHASE_COLOURS = {"searching": "#5b9cf0", "attacking": "#f0a35e", "walls": "#5fd38d",
                  "other": "#555b66"}
+
+
+def schedule_bits(sch: dict) -> list[str]:
+    """"rest at 21:00" / "stops at 23:30" for the status line."""
+    out = []
+    # (a rest's end is in the status itself: "Resting until 21:30")
+    if sch.get("phase") == "farm" and sch.get("until") and sch["until"] != sch.get("stop_at"):
+        out.append(f"rest at {sch['until']}")
+    if sch.get("stop_at"):
+        out.append(f"stops at {sch['stop_at']}")
+    return out
 
 
 def dur(seconds) -> str:
@@ -334,13 +346,18 @@ class Dashboard:
             e.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=3)
             e.bind("<FocusOut>", lambda ev: self.apply())
             e.bind("<Return>", lambda ev: self.apply())
-        # the same box as on the Home village tab: one limit for whichever village runs
-        self._label(grid, "Stop after min (0 = never)", 10, MUTED).grid(row=len(rows), column=0,
-                                                                        sticky="w", pady=3)
-        e = self._entry(grid, self.vars[("stop_after", "minutes")], 8)
-        e.grid(row=len(rows), column=1, sticky="w", padx=(10, 0), pady=3)
-        e.bind("<FocusOut>", lambda ev: self.apply())
-        e.bind("<Return>", lambda ev: self.apply())
+        # the same boxes as on the Home village tab: one limit and one schedule for whichever
+        # village runs
+        shared = [("Stop after min (0 = never)", self.vars[("stop_after", "minutes")]),
+                  ("Farm min, then rest (0 = no rests)", self.vars[("schedule", "farm_minutes")]),
+                  ("Rest min", self.vars[("schedule", "rest_minutes")]),
+                  ("Stop at (hh:mm, blank = never)", self.stop_at)]
+        for i, (label, var) in enumerate(shared, start=len(rows)):
+            self._label(grid, label, 10, MUTED).grid(row=i, column=0, sticky="w", pady=3)
+            e = self._entry(grid, var, 8)
+            e.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=3)
+            e.bind("<FocusOut>", lambda ev: self.apply())
+            e.bind("<Return>", lambda ev: self.apply())
         self.bb_walls_on = tk.BooleanVar(value=bool((bb.get("walls") or {}).get("enabled")))
         tk.Checkbutton(box, text="Upgrade walls above the keep amounts",
                        variable=self.bb_walls_on, command=self.apply, bg=PANEL, fg=FG,
@@ -564,7 +581,10 @@ class Dashboard:
                   ("Keep gold", "walls", "keep_gold", w), ("Keep elixir", "walls", "keep_elixir", w),
                   # 0 = no limit; counted from each Start
                   ("Stop after walls", "stop_after", "walls", self.cfg["stop_after"]),
-                  ("Stop after min", "stop_after", "minutes", self.cfg["stop_after"])]
+                  ("Stop after min", "stop_after", "minutes", self.cfg["stop_after"]),
+                  # scheduled runs: farm this long, rest that long (0 = no rests)
+                  ("Farm min", "schedule", "farm_minutes", self.cfg["schedule"]),
+                  ("Rest min", "schedule", "rest_minutes", self.cfg["schedule"])]
         for i, (label, section, key, src) in enumerate(fields):
             row, c = 1 + i // 2, (i % 2) * 2
             self._label(grid, label, 10, MUTED).grid(row=row, column=c, sticky="w", padx=(0, 6),
@@ -576,6 +596,17 @@ class Dashboard:
             e.bind("<FocusOut>", lambda ev: self.apply())
             e.bind("<Return>", lambda ev: self.apply())
             self.vars[(section, key)] = v
+        row = 2 + len(fields) // 2
+        self._label(grid, "Stop at (hh:mm)", 10, MUTED).grid(row=row, column=0, sticky="w",
+                                                             padx=(0, 6), pady=3)
+        self.stop_at = tk.StringVar(value=str(self.cfg["schedule"].get("stop_at") or ""))
+        e = tk.Entry(grid, textvariable=self.stop_at, width=9, bg=BG, fg=FG,
+                     insertbackground=FG, relief="flat")
+        e.grid(row=row, column=1, sticky="w", padx=(0, 12), pady=3)
+        e.bind("<FocusOut>", lambda ev: self.apply())
+        e.bind("<Return>", lambda ev: self.apply())
+        self._label(grid, "Farm 0 = no rests", 9, MUTED).grid(row=row, column=2, columnspan=2,
+                                                              sticky="w")
         self.walls_on = tk.BooleanVar(value=bool(w.get("enabled")))
         self.star_on = tk.BooleanVar(value=bool(self.cfg["battle"].get("end_on_star", True)))
         for var, text in ((self.walls_on, "Dump excess loot into walls"),
@@ -598,6 +629,13 @@ class Dashboard:
                     self.cfg[section][key] = int(v.get().replace(",", "").replace(" ", ""))
                 except ValueError:
                     v.set(str(self.cfg[section].get(key, 0)))
+            text = self.stop_at.get().strip()
+            try:
+                hm = parse_clock(text)
+                self.cfg["schedule"]["stop_at"] = f"{hm[0]:02d}:{hm[1]:02d}" if hm else ""
+            except ValueError:
+                pass
+            self.stop_at.set(self.cfg["schedule"].get("stop_at") or "")
             self._apply_builder()
             self.cfg["walls"]["enabled"] = self.walls_on.get()
             self.cfg["battle"]["end_on_star"] = self.star_on.get()
@@ -703,6 +741,7 @@ class Dashboard:
         stop = s["stop"]
         if stop["minutes_left"] is not None:
             bits.append(f"stops in {dur(stop['minutes_left'] * 60)}")
+        bits += schedule_bits(s.get("schedule") or {})
         if stop["walls_left"] is not None:
             bits.append(f"{stop['walls_left']} walls to the limit")
         self.sub.config(text="   ·   ".join(bits))

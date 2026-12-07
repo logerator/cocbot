@@ -2334,3 +2334,90 @@ def test_bot_drags_the_sim_army_and_the_attack_goes_on(templates):
     base = b.find_target(army)
     b.fight(army, base)
     assert dev.drags and dev.deployed > 0 and b.tracker.attacks == 1
+
+
+# -- scheduled runs -------------------------------------------------------------------
+def test_schedule_farms_rests_and_stops_at_the_set_time():
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    s = {"farm_minutes": 120, "rest_minutes": 30, "stop_at": "23:30"}
+    t0 = dt.datetime(2026, 12, 7, 20, 0)
+    sch = Schedule(s, 0.0, t0)
+    assert sch.state(s, 0.0, t0) == ("farm", 7200)
+    assert sch.state(s, 7200.0, t0 + dt.timedelta(hours=2))[0] == "rest"
+    sch.begin_rest(7200.0)
+    assert sch.state(s, 7300.0, t0 + dt.timedelta(seconds=7300)) == ("rest", 1700)
+    assert sch.state(s, 9000.0, t0 + dt.timedelta(seconds=9000))[0] == "farm"
+    sch.end_rest(9000.0)
+    # 22:30: an hour to the stop time, sooner than the next rest
+    assert sch.state(s, 9000.0, t0 + dt.timedelta(seconds=9000)) == ("farm", 3600)
+    assert sch.state(s, 9100.0, dt.datetime(2026, 12, 7, 23, 30))[0] == "stop"
+
+
+def test_schedule_stop_time_before_start_means_tomorrow():
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    sch = Schedule({"stop_at": "06:00"}, 0.0, dt.datetime(2026, 12, 7, 23, 0))
+    assert sch.stop_at == dt.datetime(2026, 12, 8, 6, 0)
+    assert sch.state({"stop_at": "06:00"}, 10.0, dt.datetime(2026, 12, 8, 1, 0)) == \
+        ("farm", 5 * 3600)
+
+
+def test_schedule_without_rests_or_stop_just_farms():
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    now = dt.datetime(2026, 12, 7, 12, 0)
+    sch = Schedule({}, 0.0, now)
+    assert sch.state({"farm_minutes": 0, "rest_minutes": 30, "stop_at": ""}, 1e6, now) == \
+        ("farm", None)
+
+
+@pytest.mark.parametrize("text", ["25:00", "abc", "12"])
+def test_bad_stop_time_is_refused(text):
+    from cocbot.schedule import parse_clock
+    with pytest.raises(ValueError):
+        parse_clock(text)
+
+
+def test_bot_rests_on_schedule_with_the_loot_clock_paused(templates):
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["schedule"] = {"farm_minutes": 60, "rest_minutes": 30, "stop_at": ""}
+    import datetime as dt
+    from cocbot.schedule import Schedule
+    bot._schedule = Schedule(bot.cfg["schedule"], time.monotonic(), dt.datetime.now())
+    bot.check_schedule()                          # not yet
+    assert bot._schedule.phase == "farm"
+    bot._schedule.since -= 3600
+    bot.tracker.start()
+    rested = []
+
+    def wait(s):  # move the rest along instead of sleeping
+        rested.append(s)
+        assert bot.tracker._running_since is None   # loot/hr clock paused
+        bot._schedule.since -= s
+    bot.wait = wait
+    bot.check_schedule()
+    assert sum(rested) >= 29 * 60 and bot._schedule.phase == "farm"
+    assert bot.tracker._running_since is not None
+    feed = [line[1] for line in bot.tracker.feed]
+    assert any(f.startswith("Resting until") for f in feed)
+    assert any("back to farming" in f for f in feed)
+
+
+def test_bot_stops_at_the_stop_time(templates):
+    import datetime as dt
+    from cocbot.bot import BotStopped
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot._schedule.stop_at = dt.datetime.now() - dt.timedelta(minutes=1)
+    bot._schedule._stop_text = bot.cfg["schedule"]["stop_at"]
+    with pytest.raises(BotStopped):
+        bot.check_schedule()
+
+
+def test_config_refuses_a_bad_stop_time(tmp_path):
+    import yaml
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump({"schedule": {"stop_at": "7pm"},
+                                 "armies": [{"name": "a", "troops": []}]}))
+    with pytest.raises(ValueError):
+        load(p)

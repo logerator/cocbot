@@ -357,6 +357,25 @@ game reopens the list wherever it was left, and when neither resource covers a w
 moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel
 stays open then) gets a second look in a freshly opened panel before it counts.
 
+## Scheduled runs
+
+Farm for a while, rest for a while, and stop at a set time. On the dashboard: Farm min,
+Rest min and Stop at (both village tabs show the same boxes).
+
+```yaml
+schedule:
+  farm_minutes: 120   # farm this long, then rest. 0 = no rests
+  rest_minutes: 30    # rest this long
+  stop_at: "23:30"    # stop at this local time (24 h clock). "" = never
+```
+
+A rest starts between steps, so an attack under way finishes first. The bot goes to the
+home screen and leaves the game alone; rest time doesn't count toward loot/hr. The game
+disconnects after a few idle minutes ("Anyone there?"), so after a rest the bot presses
+RELOAD GAME (`btn_reload.png`, cut from your screenshots) and waits up to 90 s for the
+village to load. A stop time earlier than when you press Start means tomorrow.
+`stop_after: minutes` still counts from Start, rests included.
+
 ## Builder base mode
 
 Start the bot on the **builder base** and it farms the builder base; start it in the

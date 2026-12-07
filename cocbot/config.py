@@ -166,6 +166,12 @@ def load(path: Path = CONFIG_PATH) -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coords", {})
     cfg.setdefault("stop_after", {"walls": 0, "minutes": 0})  # 0 = keep going
+    from .schedule import DEFAULTS as SCHEDULE_DEFAULTS, parse_clock
+    sch = cfg.get("schedule") or {}
+    cfg["schedule"] = sch
+    for k, v in SCHEDULE_DEFAULTS.items():
+        sch.setdefault(k, v)
+    parse_clock(sch["stop_at"])      # refuse a bad time at load, not mid-run
     cfg.pop("mode", None)   # an early builder base build had a mode switch: the bot now
                             # farms whichever village it is started in
     bb = cfg.setdefault("builder_base", {})
