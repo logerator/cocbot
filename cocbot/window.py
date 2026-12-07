@@ -489,6 +489,27 @@ class WindowDevice:
             self._click(x, y)
             time.sleep(gap)
 
+    def drag(self, path, hold: float, seconds: float, end_hold: float = 0.0) -> None:
+        """Press on path[0], hold for `hold` s, move through every point of the path over
+        `seconds`, hold `end_hold` s, let go. Used to drop troops: the game keeps
+        dropping them while the button is down."""
+        self.focus()
+        self._check_user_mouse()
+        pts = [self.to_screen(x, y) for x, y in path]
+        self._send(MOUSEEVENTF_MOVE, *pts[0])
+        time.sleep(0.02)
+        self._send(MOUSEEVENTF_LEFTDOWN, *pts[0])
+        try:
+            time.sleep(hold)
+            gap = seconds / max(1, len(pts) - 1)
+            for p in pts[1:]:
+                self._send(MOUSEEVENTF_MOVE, *p)
+                time.sleep(gap)
+            time.sleep(end_hold)
+        finally:
+            self._send(MOUSEEVENTF_LEFTUP, *pts[-1])
+        self._last_cursor = self._cursor()
+
     def swipe(self, x1: int, y1: int, x2: int, y2: int, ms: int = 400,
               wait: float | None = None) -> None:
         """Press, drag in a straight line with evenly spaced steps, release."""

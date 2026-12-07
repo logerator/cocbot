@@ -399,9 +399,11 @@ class Dashboard:
 
         self.ed_troops_box = tk.Frame(box, bg=PANEL)
         self.ed_troops_box.pack(fill="both", expand=True)
-        self._label(box, "Slot = position in the battle troop bar, 0 = leftmost. Spells go "
-                         "deeper in the order listed (rage before freeze).", 9, MUTED
-                    ).pack(anchor="w", pady=(4, 0))
+        self._label(box, "Slot = the card's place in the game's troop bar, 0 = leftmost. Rows "
+                         "drop top to bottom (▲▼ to reorder), after the role order: tank, "
+                         "siege, support, main, hero, cleanup, spell. Spells go deeper in the "
+                         "order listed (rage before freeze).", 9, MUTED, wraplength=820,
+                    justify="left").pack(anchor="w", pady=(4, 0))
         self.ed_rows: list[dict] = []
         self._refresh_army_lists()
         self._load_army(config.active_army(self.cfg).name)
@@ -454,9 +456,13 @@ class Dashboard:
                 ttk.Combobox(col, textvariable=row["role"], state="readonly", width=8,
                              values=ROLES).grid(row=i + 1, column=2, padx=2, pady=1)
                 self._entry(col, row["name"], 14).grid(row=i + 1, column=3, padx=2, pady=1)
+                for c, (text, step) in enumerate((("▲", -1), ("▼", 1))):
+                    tk.Button(col, text=text, command=lambda k=idx, d=step: self._move_troop(k, d),
+                              bg=PANEL, fg=MUTED, relief="flat", activebackground=PANEL, bd=0
+                              ).grid(row=i + 1, column=4 + c, padx=1)
                 tk.Button(col, text="✕", command=lambda k=idx: self._remove_troop(k), bg=PANEL,
                           fg=MUTED, relief="flat", activebackground=PANEL, bd=0
-                          ).grid(row=i + 1, column=4, padx=2)
+                          ).grid(row=i + 1, column=6, padx=2)
 
     def _add_troop(self) -> None:
         if len(self.ed_rows) >= 14:
@@ -467,6 +473,14 @@ class Dashboard:
         self.ed_rows.append({"slot": tk.StringVar(value=str(slot)), "count": tk.StringVar(value="1"),
                              "role": tk.StringVar(value="main"), "name": tk.StringVar()})
         self._draw_troops()
+
+    def _move_troop(self, idx: int, step: int) -> None:
+        """Move a row up or down: rows drop top to bottom (within the role order)."""
+        j = idx + step
+        if 0 <= j < len(self.ed_rows):
+            self.ed_rows[idx], self.ed_rows[j] = self.ed_rows[j], self.ed_rows[idx]
+            self._draw_troops()
+            self.ed_msg.config(text="Order changed: Save army to keep it", fg=MUTED)
 
     def _remove_troop(self, idx: int) -> None:
         del self.ed_rows[idx]

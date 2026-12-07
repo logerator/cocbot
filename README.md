@@ -113,9 +113,8 @@ much higher than real ones.
 7. **Coordinates:** run `python main.py --capture` on each screen, check the
    points in `cocbot/coords.py` against the screenshot, and fix any that are off.
    You can also override them in `config.yaml` under `coords:`.
-8. **Armies:** in `config.yaml`, give each army's troop bar slots a role (the bot reads
-   which cards are there and drops each until it's grey, so counts are only a guide;
-   see "Troop bar" below). Use the army you set in the game. Current versions refill it
+8. **Armies:** in `config.yaml` (or the dashboard's army maker), fill in each army's
+   troop bar slots, counts and roles. Use the army you set in the game. Current versions refill it
    instantly, so the bot doesn't train. If yours still queues training, set
    `battle.quick_train: true` and match `quick_train_slot` to your saved Quick
    Train armies.
@@ -297,26 +296,24 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
   sit in a straight line. Override the depth per spell
   like this: `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't
   read the base, so spells go where the troops walk in.
-- **Troop bar:** before dropping, the bot reads the troop bar: where each card is (the
-  game leaves wider gaps before the siege machine, heroes and spells, so a fixed grid
-  missed), what kind it is (troop, siege machine, hero or spell, from the card's frame
-  colour, whether it has an "x12" count, and that spells come after the heroes) and
-  whether it's already grey. The log shows it as
-  `Troop bar: troop, troop, siege, hero, spell`. An army's `slot` is still the
-  card's position (0 = leftmost) and keeps its role. A card the army doesn't list is
-  dropped anyway (troops as `main`, a siege machine as `siege`, heroes as `hero`,
-  spells as `spell`),
-  and a slot with no card, or a grey one, is skipped. If the bar can't be read, the
-  army's slots and counts are used as before. `battle: {read_troop_bar: false}` turns
-  it off.
-- **Drop until grey:** each card (except heroes, whose card stays in colour) is dropped
-  until it goes grey, checked after every tap. If a card can't be seen in a screenshot
-  while the battle is still on, it gets its planned count and the next card goes on;
-  only when the battle screen itself is gone does the bot stop dropping. If it runs out before the planned count,
-  the bot moves on; if units are left after it, they go round the same spots again, at
-  most `battle.max_extra_drops` more (default 60). `battle: {drop_until_empty: false}`
-  goes back to dropping exactly the army's counts. The "x12" counts themselves aren't
-  read.
+- **Drop order:** roles go in the order above; within a role, the army's rows drop top
+  to bottom. In the dashboard's army maker, ▲▼ move a row. `slot` is always the card's
+  place in the game's troop bar (0 = leftmost), whatever the row order.
+- **Dragging:** troops are dropped by dragging, not one tap each: the bot presses on the
+  first spot, holds `battle.drag_hold` seconds (default 0.5) so the troops start coming
+  out, drags through the rest of the troop's spots, holds `battle.drag_end_hold`
+  (default 0.3) on the last one and lets go. The drag takes about `tap_interval` per unit
+  (random, like the taps). Spots on another edge get a drag of their own (the button is
+  let go in between, never dragged across the base). Every point of a drag is checked:
+  on the battlefield and outside the gem/Shop no-tap zones, moved toward the base if it
+  isn't, and the drag never starts on a point that isn't safe. Spells, heroes and other
+  single units are still tapped. `battle: {drag: false}` goes back to tapping each unit.
+  If troops are left over after a drag, raise `drag_end_hold`; if too many bunch up on
+  the first spot, lower `drag_hold`.
+- **Troop bar reading (off by default):** `battle: {read_troop_bar: true}` makes the
+  bot read the troop bar before dropping (where each card is, its kind, whether it's
+  grey) and fit the army to it; `drop_until_empty: true` then also keeps dropping each
+  card until it goes grey (taps only). Both are off: the army's slots and counts are used.
 - **Tap interval:** after each drop tap the bot waits a random time in
   `battle.tap_interval` (default `[0.1, 0.2]` seconds). Set it to one number, such as
   `0.08`, for a fixed, fast drop. Each drop spot shows in the log as `drop N at x,y`.

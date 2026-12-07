@@ -50,6 +50,7 @@ class DropStep:
     ability_after: float | None = None  # heroes: tap the card again this long after dropping
     until_empty: bool = True        # keep dropping until the card goes grey (not heroes:
                                     # a hero's card stays in colour once it's down)
+    drag: bool = True               # may be dragged along its spots (battle.drag); not spells
 
 
 # -- geometry ------------------------------------------------------------------
@@ -149,7 +150,8 @@ def _spell_steps(spells: list[TroopDrop], coords: Coords, edges: list[str],
             pts += [_jitter(coords, p, a, b, mid, c, rng)
                     for p in points_on_edge(*line, max(1, t.count), margin=0.0)]
         steps.append(DropStep(t.slot, _spread(t, pts), pause_after=0.3,
-                              pause_before=t.delay if t.delay is not None else SPELL_DELAY))
+                              pause_before=t.delay if t.delay is not None else SPELL_DELAY,
+                              drag=False))
     return steps
 
 
@@ -283,31 +285,34 @@ def _role_clashes(role: str, kind: str) -> bool:
 
 
 def fit_to_bar(army: Army, cards) -> tuple[Army, list[str]]:
-    """The army as the troop bar has it: one entry per card in colour, in bar order.
+    """The army as the troop bar has it: one entry per card in colour.
 
-    A card the army lists (by slot) keeps the army's role and count, unless the role can't
-    fit the card (a hero or spell slot that isn't one, or the other way round); one it
-    doesn't list gets BAR_DEFAULTS for its kind. Grey cards and slots past the last card are left out.
-    Returns the fitted army and lines for the log. With no cards read, the army as is."""
+    The army's rows keep their order (within a role, the top row drops first), so
+    balloons listed above dragons go in before them whatever their cards' places in the
+    bar. A row keeps its role and count, unless the role can't fit its card (a hero or
+    spell slot that isn't one, or the other way round). Cards the army doesn't list come
+    after its rows, with BAR_DEFAULTS for their kind. Rows for grey cards or slots past
+    the last card are left out. Returns the fitted army and lines for the log. With no
+    cards read, the army as is."""
     if not cards:
         return army, []
     notes = []
-    listed = {}
+    by_slot = {c.index: c for c in cards}
+    troops, seen = [], set()
     for t in army.troops:
-        listed.setdefault(t.slot, t)
-    troops = []
-    for card in cards:
-        t = listed.get(card.index)
-        if card.used:
-            if t is not None:
-                notes.append(f"Slot {card.index} is grey (nothing left on it): skipped")
+        if t.slot in seen:
             continue
-        if t is None:
-            role, count = BAR_DEFAULTS[card.kind]
-            t = TroopDrop(card.index, count, role)
-            notes.append(f"Slot {card.index} ({card.kind}) isn't in the army: dropping it "
-                         f"as {role}")
-        elif _role_clashes(t.role, card.kind):
+        seen.add(t.slot)
+        card = by_slot.get(t.slot)
+        if card is None:
+            notes.append(f"The army lists slot {t.slot} (card {t.slot + 1} from the left), but "
+                         f"only {len(cards)} card{'s' if len(cards) != 1 else ''} were found "
+                         f"in the troop bar (slots 0-{len(cards) - 1}): skipped")
+            continue
+        if card.used:
+            notes.append(f"Slot {card.index} is grey (nothing left on it): skipped")
+            continue
+        if _role_clashes(t.role, card.kind):
             # The army's slots are off from the game's bar (a hero dropped as a spell, or
             # a spell spread round the edges): go by what the card is.
             role, count = BAR_DEFAULTS[card.kind]
@@ -316,10 +321,13 @@ def fit_to_bar(army: Army, cards) -> tuple[Army, list[str]]:
             keep = card.kind != "hero" and t.role != "hero"   # a hero's count is just 1
             t = replace(t, role=role, count=t.count if keep else count)
         troops.append(t)
-    for slot in sorted(s for s in listed if s >= len(cards)):
-        notes.append(f"The army lists slot {slot} (card {slot + 1} from the left), but only "
-                     f"{len(cards)} card{'s' if len(cards) != 1 else ''} were found in the "
-                     f"troop bar (slots 0-{len(cards) - 1}): skipped")
+    for card in cards:
+        if card.index in seen or card.used:
+            continue
+        role, count = BAR_DEFAULTS[card.kind]
+        troops.append(TroopDrop(card.index, count, role))
+        notes.append(f"Slot {card.index} ({card.kind}) isn't in the army: dropping it "
+                     f"as {role}")
     return replace(army, troops=troops), notes
 
 
@@ -339,10 +347,92 @@ def clear_of_zones(point: Point, safe, centre: Point, limit: float = 0.25) -> Po
     return None
 
 
+DRAG_SAMPLE = 12      # px between checked points along a drag
+DRAG_HOLD = 0.5       # s held on the first spot before moving (battle.drag_hold)
+DRAG_END_HOLD = 0.3   # s held on the last spot before letting go (battle.drag_end_hold)
+
+
+def _edge_of(coords: Coords, p: Point) -> str:
+    """The deploy edge nearest to p."""
+    def dist(e: str) -> float:
+        (ax, ay), (bx, by) = coords.edge(e)
+        dx, dy = bx - ax, by - ay
+        t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / max(1, dx * dx + dy * dy)))
+        return ((p[0] - ax - t * dx) ** 2 + (p[1] - ay - t * dy) ** 2) ** 0.5
+    return min(coords.edges, key=dist)
+
+
+def drag_runs(spots: list[tuple[Point, int]], coords: Coords) -> list[list[tuple[Point, int]]]:
+    """Split a step's spots into runs to drag through: consecutive spots on the same deploy
+    edge. A spot on another edge starts a new run (the button is let go in between, never
+    dragged across the base)."""
+    runs: list[list[tuple[Point, int]]] = []
+    last = None
+    for p, n in spots:
+        edge = _edge_of(coords, p)
+        if runs and edge == last:
+            runs[-1].append((p, n))
+        else:
+            runs.append([(p, n)])
+        last = edge
+    return runs
+
+
+def safe_path(device, coords: Coords, points: list[Point]) -> list[Point]:
+    """The drag path through points, checked every DRAG_SAMPLE px: every point on it
+    on the battlefield (_on_screen) and outside the no-tap zones (moved toward the base
+    like single drops). Cut short where a point can't be made safe. The first point is
+    where the button goes down, so a path whose start isn't safe is empty."""
+    safe = getattr(device, "safe", lambda x, y: True)
+    out: list[Point] = []
+    for a, b in zip(points, points[1:] or points):
+        steps = max(1, round(((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 / DRAG_SAMPLE))
+        for i in range(0 if not out else 1, steps + 1):
+            t = i / steps
+            p = _on_screen(coords, (round(a[0] + (b[0] - a[0]) * t),
+                                    round(a[1] + (b[1] - a[1]) * t)))
+            p = clear_of_zones(p, safe, coords.centre())
+            if p is None:
+                return out
+            if not out or p != out[-1]:
+                out.append(p)
+    return out
+
+
+def drag_step(device, coords: Coords, spots: list[tuple[Point, int]], drag: dict,
+              tap_interval: tuple[float, float], rng: random.Random) -> int:
+    """Drop a step's units by dragging: for each run of nearby spots, press on the first,
+    hold `hold` s so the troops start coming out, drag through the rest (the game keeps
+    dropping while the button is held), hold `end_hold` s on the last and let go. The
+    drag takes about tap_interval per unit, picked at random like the taps were.
+    Returns how many units were meant to go down."""
+    hold = float(drag.get("hold", DRAG_HOLD))
+    end_hold = float(drag.get("end_hold", DRAG_END_HOLD))
+    total = 0
+    for run in drag_runs(spots, coords):
+        path = safe_path(device, coords, [p for p, _ in run])
+        if not path:
+            log.warning("Skipped a drag from %d,%d: no safe spot to start", *run[0][0])
+            continue
+        units = sum(n for _, n in run)
+        seconds = max(0.2, sum(_pick(rng, tap_interval) for _ in range(units)) - hold)
+        log.debug("drag %d from %d,%d to %d,%d over %.1fs", units, *path[0], *path[-1],
+                  hold + seconds)
+        try:
+            device.drag(path, hold=hold, seconds=seconds, end_hold=end_hold)
+        except RuntimeError as e:  # UnsafeTap: nothing was pressed
+            if type(e).__name__ != "UnsafeTap":
+                raise
+            log.warning("Skipped a drag: %s", e)
+            continue
+        total += units
+    return total
+
+
 def execute(device, coords: Coords, steps: list[DropStep], stop=None,
             tap_interval: tuple[float, float] = TAP_INTERVAL,
             rng: random.Random | None = None, cards: dict | None = None,
-            empty=None, max_extra: int = 60) -> int:
+            empty=None, max_extra: int = 60, drag: dict | None = None) -> int:
     """Replay a plan. Each drop tap is followed by a wait picked at random in
     tap_interval. Returns how many units were dropped.
 
@@ -352,7 +442,11 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
     card is still in colour after the planned drops it goes round the step's spots again,
     one unit at a time, until the card is grey (at most max_extra more). If empty returns
     "unknown" (card not seen), the step drops its planned count and nothing extra; if it
-    returns "gone" (the battle screen is gone), nothing more is dropped at all."""
+    returns "gone" (the battle screen is gone), nothing more is dropped at all.
+
+    drag: {"hold": s, "end_hold": s} to drag troops instead of tapping each one: press on
+    the first spot, hold so the troops start coming out, then drag through the step's
+    spots (see drag_step). Spells and single units are still tapped."""
     rng = rng or random.Random()
     dropped = 0
     for step in steps:
@@ -374,6 +468,16 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                              *point, *moved)
                 point = moved
             spots.append((point, n))
+
+        units = sum(n for _, n in spots)
+        if (drag and step.drag and check is None and units > 1
+                and hasattr(device, "drag")):
+            dropped += drag_step(device, coords, spots, drag, tap_interval, rng)
+            if step.ability_after is not None:
+                time.sleep(step.ability_after)
+                device.tap(*card, wait=0.2)
+            time.sleep(step.pause_after)
+            continue
 
         def drop(point) -> str:
             """One unit at point: 'ok', 'empty' (card grey now), 'unknown' (card not seen),

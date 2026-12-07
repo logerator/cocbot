@@ -194,6 +194,7 @@ class SimDevice:
         # The army in the troop bar: card -> units (the last card is a hero). Not the
         # config's counts on purpose, so the bot has to drop each card until it's grey.
         self.army: dict[int, int] = dict(SIM_ARMY)
+        self.drags: list[list[tuple[int, int]]] = []   # every drag's path (tests)
         self.selected: int | None = None
         self.base: SimBase | None = None
         self.deployed = 0
@@ -251,6 +252,19 @@ class SimDevice:
 
     def swipe(self, *args, **kwargs) -> None:
         pass
+
+    # The game drops a troop on the press, then one every this many seconds while the
+    # button is held (a guess at the real rate; see battle.drag_hold).
+    DRAG_RATE = 0.1
+
+    def drag(self, path, hold: float, seconds: float, end_hold: float = 0.0) -> None:
+        """Press on path[0], hold, move along the path, let go: troops drop on the press
+        and then every DRAG_RATE s, spread along the path."""
+        self.drags.append(list(path))
+        n = 1 + int((hold + seconds + end_hold) / self.DRAG_RATE)
+        for i in range(n):
+            p = path[min(len(path) - 1, round(i * (len(path) - 1) / max(1, n - 1)))]
+            self.tap(*p)
 
     def zoom_out(self, ticks: int = 10, with_ctrl: bool = False) -> None:
         self.zooms += 1  # the sim has a single fixed zoom
