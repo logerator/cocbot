@@ -2421,3 +2421,27 @@ def test_config_refuses_a_bad_stop_time(tmp_path):
                                  "armies": [{"name": "a", "troops": []}]}))
     with pytest.raises(ValueError):
         load(p)
+
+
+# -- builder menu reading (logan's screenshots, panel only) ------------------------------
+@pytest.mark.parametrize("name,busy,free,lab_free", [
+    ("builders_5busy", [54900, 226800, 273600, 309600, 608400], 1, 0),  # 15H 15M ... 7d 1H
+    ("builders_2busy", [8040, 44100], 4, 1),                            # 2H 14M, 12H 15M
+    ("lab_busy", [86400], 0, 0),                                       # Rage Spell 1d
+    ("builders_scrolled", [], 0, 0),
+])
+def test_builder_menu_reads_timers_and_free_builders(name, busy, free, lab_free):
+    import cv2
+    from cocbot import buildermenu as bm
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.png"))
+    g = bm.Glyphs()
+    assert [b.seconds for b in bm.read_busy(img, g, left=0)] == busy
+    assert bm.free_count(img, g, left=0) == free
+    assert bm.free_count(img, g, bm.LAB_TAB, left=0) == lab_free
+
+
+@pytest.mark.parametrize("text,secs", [("2d 15h", 226800), ("50m 05", 3000), ("1d", 86400),
+                                       ("12h 15m", 44100), ("", None), ("4x", None)])
+def test_parse_duration(text, secs):
+    from cocbot.buildermenu import parse_duration
+    assert parse_duration(text) == secs
