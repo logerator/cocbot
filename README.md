@@ -298,17 +298,21 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
   like this: `{slot: 8, count: 3, role: spell, delay: 6, depth: 0.5}`. The bot doesn't
   read the base, so spells go where the troops walk in.
 - **Troop bar:** before dropping, the bot reads the troop bar: where each card is (the
-  game leaves wider gaps before the Clan Castle, heroes and spells, so a fixed grid
-  missed), what kind it is (troop, Clan Castle, hero or spell, from the card's frame
-  colour and whether it has an "x12" count) and whether it's already grey. The log shows
-  it as `Troop bar: troop, troop, clan, hero, spell`. An army's `slot` is still the
+  game leaves wider gaps before the siege machine, heroes and spells, so a fixed grid
+  missed), what kind it is (troop, siege machine, hero or spell, from the card's frame
+  colour, whether it has an "x12" count, and that spells come after the heroes) and
+  whether it's already grey. The log shows it as
+  `Troop bar: troop, troop, siege, hero, spell`. An army's `slot` is still the
   card's position (0 = leftmost) and keeps its role. A card the army doesn't list is
-  dropped anyway (troops and Clan Castle as `main`, heroes as `hero`, spells as `spell`),
+  dropped anyway (troops as `main`, a siege machine as `siege`, heroes as `hero`,
+  spells as `spell`),
   and a slot with no card, or a grey one, is skipped. If the bar can't be read, the
   army's slots and counts are used as before. `battle: {read_troop_bar: false}` turns
   it off.
 - **Drop until grey:** each card (except heroes, whose card stays in colour) is dropped
-  until it goes grey, checked after every tap. If it runs out before the planned count,
+  until it goes grey, checked after every tap. If a card can't be seen in a screenshot
+  while the battle is still on, it gets its planned count and the next card goes on;
+  only when the battle screen itself is gone does the bot stop dropping. If it runs out before the planned count,
   the bot moves on; if units are left after it, they go round the same spots again, at
   most `battle.max_extra_drops` more (default 60). `battle: {drop_until_empty: false}`
   goes back to dropping exactly the army's counts. The "x12" counts themselves aren't

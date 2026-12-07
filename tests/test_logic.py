@@ -2024,7 +2024,14 @@ def _bar_screen(name):
 
 
 @pytest.mark.parametrize("name, kinds", [
-    ("full_army", ["troop", "troop", "clan", "hero", "hero", "hero", "hero", "spell", "spell"]),
+    ("full_army", ["troop", "troop", "siege", "hero", "hero", "hero", "hero", "spell", "spell"]),
+    # logan's first real run: dragons x9, balloons x12, Minion Prince (faint right side),
+    # Archer Queen, rage x4, freeze x3 (light blue, read as a siege machine before)
+    ("logan_dragons", ["troop", "troop", "hero", "hero", "spell", "spell"]),
+    # balloons, dragons, Battle Blimp, King, Queen, Warden (faint left side), Champion,
+    # rage, freeze
+    ("logan_siege_4_heroes", ["troop", "troop", "siege", "hero", "hero", "hero", "hero",
+                              "spell", "spell"]),
     ("barbarians", ["troop"]),
     ("selected", ["troop"]),
     ("used_and_king", ["troop (used)", "hero"]),
@@ -2042,7 +2049,7 @@ def test_troop_bar_cards_are_read_from_logans_screens(name, kinds):
 def test_troop_bar_cards_sit_where_the_game_draws_them_not_on_a_fixed_grid():
     from cocbot import troopbar
     cards = troopbar.read(_bar_screen("full_army"))
-    # the Clan Castle, heroes and spells start after wider gaps than the fixed 101 px step
+    # the siege machine, heroes and spells start after wider gaps than the fixed 101 px step
     assert [c.centre_x for c in cards] == pytest.approx(
         [277, 378, 497, 603, 704, 806, 906, 1020, 1120], abs=3)
     assert troopbar.tap_point(cards[7], Coords()) == (cards[7].centre_x, 830)
@@ -2071,11 +2078,11 @@ def test_army_is_fitted_to_the_cards_in_the_bar():
     army = Army("t", 1, "one_side", troops=[TroopDrop(0, 12, "tank"), TroopDrop(1, 30, "main"),
                                              TroopDrop(5, 2, "spell")])
     cards = [Card(0, 231, 323, "troop", False), Card(1, 332, 424, "troop", True),
-             Card(2, 452, 543, "clan", False), Card(3, 557, 650, "hero", False),
+             Card(2, 452, 543, "siege", False), Card(3, 557, 650, "hero", False),
              Card(4, 974, 1066, "spell", False)]
     fitted, notes = attack.fit_to_bar(army, cards)
     got = [(t.slot, t.role, t.count) for t in fitted.troops]
-    assert got == [(0, "tank", 12), (2, "main", 1), (3, "hero", 1), (4, "spell", 3)]
+    assert got == [(0, "tank", 12), (2, "siege", 1), (3, "hero", 1), (4, "spell", 3)]
     assert any("Slot 1 is grey" in n for n in notes)
     assert any("slot 5" in n for n in notes)               # listed, but no such card
     assert attack.fit_to_bar(army, []) == (army, [])        # nothing read: army as is
@@ -2167,10 +2174,79 @@ def test_dropping_stops_when_the_troop_bar_is_gone(monkeypatch):
     assert n == 3 and len(taps) == 3            # no more taps once the battle is over
 
 
-def test_a_card_is_gone_when_the_screen_has_no_troop_bar():
+def test_a_card_is_unsure_when_the_screen_has_no_troop_bar():
     import numpy as np
     from cocbot import troopbar
     king = troopbar.read(_bar_screen("used_and_king"))
     assert troopbar.state(_bar_screen("used_and_king"), king[1]) == "colour"
     assert troopbar.state(_bar_screen("used_and_king"), king[0]) == "grey"
-    assert troopbar.state(np.zeros((900, 1600, 3), np.uint8), king[1]) == "gone"
+    assert troopbar.state(np.zeros((900, 1600, 3), np.uint8), king[1]) == "unsure-grey"
+    sky = np.full((900, 1600, 3), (200, 120, 40), np.uint8)   # no bar, nothing grey
+    assert troopbar.state(sky, king[1]) == "unsure"
+
+
+def test_a_selected_card_drawn_wider_is_still_seen():
+    # logan's first run: card 0 read 10 px narrower than it's drawn once selected, and the
+    # attack stopped after its first card
+    from cocbot import troopbar
+    from cocbot.troopbar import Card
+    img = _bar_screen("selected")                     # selected: sides at ~246 and ~344
+    assert troopbar.state(img, Card(0, 243, 335, "troop", False)) == "colour"
+
+
+def test_an_unseen_card_drops_its_planned_count_and_the_next_card_still_drops(monkeypatch):
+    import random
+    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
+    taps = []
+
+    class Dev:
+        def tap(self, x, y, wait=None): pass
+        def tap_many(self, x, y, n, gap=0.08): taps.append((x, y))
+
+    steps = [attack.DropStep(1, [((500, 500), 4)]), attack.DropStep(2, [((600, 500), 2)])]
+    answers = {1: "unknown", 2: False}
+    left = [3]
+
+    def empty(slot):
+        if slot == 2:
+            left[0] -= 1
+            return left[0] == 0
+        return answers[slot]
+
+    n = attack.execute(Dev(), Coords(), steps, rng=random.Random(0), empty=empty)
+    assert taps == [(500, 500)] * 4 + [(600, 500)] * 3 and n == 7
+
+
+def test_bot_keeps_dropping_while_the_battle_is_on_even_if_a_card_isnt_seen(templates, monkeypatch):
+    import numpy as np
+    from cocbot import troopbar
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    army = Army("t", 1, "edge_spread", troops=[TroopDrop(0, 10, "main"), TroopDrop(1, 10, "main")])
+    dev.state, dev.troops = "scout", dict(dev.army)
+    dev._new_base()
+    fitted, spots, empty = b.read_troop_bar(army, b.settings()["battle"])
+    monkeypatch.setattr(troopbar, "state", lambda img, card: "unsure")
+    assert empty(0) == "unknown"                          # scouting screen: battle is on
+    dev.state = "results"
+    assert empty(1) == "gone"                             # battle over: stop dropping
+    monkeypatch.setattr(troopbar, "state", lambda img, card: "unsure-grey")
+    dev.state = "battle"
+    assert empty(0) is True                               # faded grey card: it's used up
+
+
+def test_army_roles_that_cant_fit_the_card_follow_the_card():
+    from cocbot.troopbar import Card
+    # army written for a bar with a siege machine; the game's bar has none, so every slot
+    # after the troops is one off
+    army = Army("t", 1, "one_side", troops=[TroopDrop(0, 9, "main"), TroopDrop(1, 12, "main"),
+                                             TroopDrop(2, 1, "siege"), TroopDrop(3, 1, "hero"),
+                                             TroopDrop(4, 1, "hero"), TroopDrop(5, 4, "spell"),
+                                             TroopDrop(6, 3, "spell")])
+    kinds = ["troop", "troop", "hero", "hero", "spell", "spell"]
+    cards = [Card(i, 238 + 101 * i, 330 + 101 * i, k, False) for i, k in enumerate(kinds)]
+    fitted, notes = attack.fit_to_bar(army, cards)
+    assert [(t.slot, t.role) for t in fitted.troops] == [
+        (0, "main"), (1, "main"), (2, "hero"), (3, "hero"), (4, "spell"), (5, "spell")]
+    assert fitted.troops[4].count == 3          # a hero's count of 1 isn't a spell count
+    assert any("Slot 2 is a hero" in n for n in notes) and any("slot 6" in n for n in notes)

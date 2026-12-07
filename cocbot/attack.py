@@ -271,15 +271,23 @@ def plan_attack(army: Army, coords: Coords, attack_no: int = 0,
 # Cards in the troop bar that the army doesn't list are still dropped, with the role their
 # kind suggests. The count only decides how many spots they're spread over: each card is
 # dropped until it goes grey, so the real number doesn't have to be known.
-BAR_DEFAULTS = {"troop": ("main", 20), "clan": ("main", 1), "hero": ("hero", 1),
+BAR_DEFAULTS = {"troop": ("main", 20), "siege": ("siege", 1), "hero": ("hero", 1),
                 "spell": ("spell", 3)}
+
+
+def _role_clashes(role: str, kind: str) -> bool:
+    """Whether an army role can't be right for a card of this kind."""
+    if kind in ("hero", "spell"):
+        return role != kind
+    return role in ("hero", "spell")
 
 
 def fit_to_bar(army: Army, cards) -> tuple[Army, list[str]]:
     """The army as the troop bar has it: one entry per card in colour, in bar order.
 
-    A card the army lists (by slot) keeps the army's role and count; one it doesn't list
-    gets BAR_DEFAULTS for its kind. Grey cards and slots past the last card are left out.
+    A card the army lists (by slot) keeps the army's role and count, unless the role can't
+    fit the card (a hero or spell slot that isn't one, or the other way round); one it
+    doesn't list gets BAR_DEFAULTS for its kind. Grey cards and slots past the last card are left out.
     Returns the fitted army and lines for the log. With no cards read, the army as is."""
     if not cards:
         return army, []
@@ -299,10 +307,19 @@ def fit_to_bar(army: Army, cards) -> tuple[Army, list[str]]:
             t = TroopDrop(card.index, count, role)
             notes.append(f"Slot {card.index} ({card.kind}) isn't in the army: dropping it "
                          f"as {role}")
+        elif _role_clashes(t.role, card.kind):
+            # The army's slots are off from the game's bar (a hero dropped as a spell, or
+            # a spell spread round the edges): go by what the card is.
+            role, count = BAR_DEFAULTS[card.kind]
+            notes.append(f"Slot {card.index} is a {card.kind} in the troop bar but the "
+                         f"army has it as {t.role}: dropping it as {role}")
+            keep = card.kind != "hero" and t.role != "hero"   # a hero's count is just 1
+            t = replace(t, role=role, count=t.count if keep else count)
         troops.append(t)
     for slot in sorted(s for s in listed if s >= len(cards)):
-        notes.append(f"The army lists slot {slot} but the troop bar has {len(cards)} "
-                     f"card{'s' if len(cards) != 1 else ''}: skipped")
+        notes.append(f"The army lists slot {slot} (card {slot + 1} from the left), but only "
+                     f"{len(cards)} card{'s' if len(cards) != 1 else ''} were found in the "
+                     f"troop bar (slots 0-{len(cards) - 1}): skipped")
     return replace(army, troops=troops), notes
 
 
@@ -334,7 +351,8 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
     it, a step whose until_empty is set stops as soon as its card is grey, and if the
     card is still in colour after the planned drops it goes round the step's spots again,
     one unit at a time, until the card is grey (at most max_extra more). If empty returns
-    "gone" (no troop bar any more: the battle is over), nothing more is dropped."""
+    "unknown" (card not seen), the step drops its planned count and nothing extra; if it
+    returns "gone" (the battle screen is gone), nothing more is dropped at all."""
     rng = rng or random.Random()
     dropped = 0
     for step in steps:
@@ -358,7 +376,8 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
             spots.append((point, n))
 
         def drop(point) -> str:
-            """One unit at point: 'ok', 'empty' (card grey now), 'gone' or 'refused'."""
+            """One unit at point: 'ok', 'empty' (card grey now), 'unknown' (card not seen),
+            'gone' or 'refused'."""
             gap = _pick(rng, tap_interval)
             try:
                 if check is None:
@@ -368,14 +387,16 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                 device.tap_many(point[0], point[1], 1, gap=0)
                 grey = check(step.slot)
                 time.sleep(max(0.0, gap - (time.monotonic() - t0)))
-                return "gone" if grey == "gone" else "empty" if grey else "ok"
+                if grey in ("gone", "unknown"):
+                    return grey
+                return "empty" if grey else "ok"
             except RuntimeError as e:  # UnsafeTap: nothing was tapped, so skip the drop
                 if type(e).__name__ != "UnsafeTap":
                     raise
                 log.warning("Skipped a drop: %s", e)
                 return "refused"
 
-        done, got = False, "ok"
+        done, got, unseen = False, "ok", False
         for point, n in spots:
             log.debug("drop %d at %d,%d", n, point[0], point[1])
             for _ in range(n):
@@ -386,6 +407,7 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                 if got == "refused":
                     break
                 dropped += 1
+                unseen = unseen or got == "unknown"
                 if got in ("empty", "gone"):
                     done = True
                     break
@@ -393,7 +415,7 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                 break
         if got == "gone":
             return dropped
-        if check is not None and not done and spots:
+        if check is not None and not done and not unseen and spots:
             extra = 0
             while extra < max_extra and not (stop is not None and stop.is_set()):
                 point = spots[extra % len(spots)][0]
@@ -404,7 +426,7 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                 dropped += 1
                 if got == "gone":
                     return dropped
-                if got == "empty":
+                if got in ("empty", "unknown"):
                     break
             if extra:
                 log.info("Slot %d: %d more than planned, until its card went grey%s",
