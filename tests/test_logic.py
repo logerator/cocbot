@@ -2139,7 +2139,8 @@ def test_bot_reads_the_sim_troop_bar_and_drops_every_card_until_grey(templates):
     dev._new_base()
     cards = troopbar.read(dev.screenshot())
     assert troopbar.describe(cards) == "troop, troop, troop, hero"
-    fitted, spots, empty = b.read_troop_bar(army, b.settings()["battle"])
+    on = {"read_troop_bar": True, "drop_until_empty": True}
+    fitted, spots, empty = b.read_troop_bar(army, on)
     assert [t.slot for t in fitted.troops] == [0, 1, 2, 3]   # 2 and the hero added
     steps = attack.plan_attack(fitted, b.c, side="bottom_left")
     attack.execute(b.d, b.c, steps, cards=spots, empty=empty, tap_interval=(0, 0))
@@ -2153,8 +2154,9 @@ def test_troop_bar_reading_can_be_turned_off(templates):
     army = Army("t", 1, "edge_spread", troops=[TroopDrop(0, 10, "main")])
     dev.state, dev.troops = "scout", dict(dev.army)
     dev._new_base()
+    assert b.read_troop_bar(army, {}) == (army, None, None)    # off by default
     assert b.read_troop_bar(army, {"read_troop_bar": False}) == (army, None, None)
-    fitted, spots, empty = b.read_troop_bar(army, {"drop_until_empty": False})
+    fitted, spots, empty = b.read_troop_bar(army, {"read_troop_bar": True})
     assert spots and empty is None
 
 
@@ -2225,7 +2227,8 @@ def test_bot_keeps_dropping_while_the_battle_is_on_even_if_a_card_isnt_seen(temp
     army = Army("t", 1, "edge_spread", troops=[TroopDrop(0, 10, "main"), TroopDrop(1, 10, "main")])
     dev.state, dev.troops = "scout", dict(dev.army)
     dev._new_base()
-    fitted, spots, empty = b.read_troop_bar(army, b.settings()["battle"])
+    fitted, spots, empty = b.read_troop_bar(army, {"read_troop_bar": True,
+                                                   "drop_until_empty": True})
     monkeypatch.setattr(troopbar, "state", lambda img, card: "unsure")
     assert empty(0) == "unknown"                          # scouting screen: battle is on
     dev.state = "results"
@@ -2250,3 +2253,84 @@ def test_army_roles_that_cant_fit_the_card_follow_the_card():
         (0, "main"), (1, "main"), (2, "hero"), (3, "hero"), (4, "spell"), (5, "spell")]
     assert fitted.troops[4].count == 3          # a hero's count of 1 isn't a spell count
     assert any("Slot 2 is a hero" in n for n in notes) and any("slot 6" in n for n in notes)
+
+
+def test_rows_drop_in_the_army_order_not_the_troop_bar_order():
+    # logan: balloons (card 1) listed above dragons (card 0) must drop first
+    import random
+    from cocbot.troopbar import Card
+    army = Army("t", 1, "one_side", side="top_left",
+                troops=[TroopDrop(1, 12, "main"), TroopDrop(0, 9, "main"),
+                        TroopDrop(3, 1, "hero"), TroopDrop(2, 1, "hero"),
+                        TroopDrop(4, 4, "spell"), TroopDrop(5, 3, "spell")])
+    kinds = ["troop", "troop", "hero", "hero", "spell", "spell"]
+    cards = [Card(i, 238 + 101 * i, 330 + 101 * i, k, False) for i, k in enumerate(kinds)]
+    fitted, _ = attack.fit_to_bar(army, cards)
+    assert [t.slot for t in fitted.troops] == [1, 0, 3, 2, 4, 5]
+    steps = attack.plan_attack(fitted, Coords(), side="top_left", rng=random.Random(0))
+    assert [s.slot for s in steps] == [1, 0, 3, 2, 4, 5]
+
+
+def test_troops_are_dragged_along_their_spots_and_spells_and_heroes_tapped(monkeypatch):
+    import random
+    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
+    calls = []
+
+    class Dev:
+        def tap(self, x, y, wait=None): calls.append(("card", x, y))
+        def tap_many(self, x, y, n, gap=0.08): calls.append(("tap", x, y))
+        def drag(self, path, hold, seconds, end_hold=0.0):
+            calls.append(("drag", path, hold, seconds, end_hold))
+
+    c = Coords()
+    a, b = c.edge("top_left")
+    pts = attack.points_on_edge(a, b, 4)
+    steps = [attack.DropStep(0, [(p, 3) for p in pts]),
+             attack.DropStep(3, [((700, 300), 1)], until_empty=False),
+             attack.DropStep(4, [((600, 400), 2)], drag=False)]
+    n = attack.execute(Dev(), c, steps, rng=random.Random(0), tap_interval=(0.1, 0.2),
+                       drag={"hold": 0.5, "end_hold": 0.3})
+    drags = [x for x in calls if x[0] == "drag"]
+    assert len(drags) == 1 and n == 12 + 1 + 2
+    path, hold, seconds, end = drags[0][1:]
+    assert path[0] == pts[0] and path[-1] == pts[-1] and hold == 0.5 and end == 0.3
+    assert all(abs(p[0] - q[0]) <= attack.DRAG_SAMPLE + 1 and abs(p[1] - q[1]) <= attack.DRAG_SAMPLE + 1
+               for p, q in zip(path, path[1:]))           # moved along the line in small steps
+    assert 12 * 0.1 - 0.5 <= seconds <= 12 * 0.2 - 0.5   # about tap_interval per unit
+    assert [x for x in calls if x[0] == "tap"] == [("tap", 700, 300), ("tap", 600, 400),
+                                                    ("tap", 600, 400)]
+
+
+def test_drags_on_different_edges_are_separate_and_never_cross_the_base():
+    c = Coords()
+    pts = []
+    for e in ("top_left", "bottom_right"):
+        pts += [(p, 2) for p in attack.points_on_edge(*c.edge(e), 3)]
+    runs = attack.drag_runs(pts, c)
+    assert len(runs) == 2 and all(len(r) == 3 for r in runs)
+
+
+def test_a_drag_never_starts_or_passes_in_a_no_tap_zone(templates):
+    from cocbot.bot import GuardedDevice
+    dev = sim.SimDevice(seed=1)
+    c = Coords()
+    g = GuardedDevice(dev, c)
+    a, b = c.edge("bottom_right")            # ends under the Shop button
+    path = attack.safe_path(g, c, [a, b])
+    assert path and all(g.safe(*p) for p in path)
+    for x, y in path:                         # and on the battlefield
+        assert 40 <= x <= 1560 and 60 <= y <= 760
+    import pytest as _p
+    with _p.raises(RuntimeError):            # the guard refuses an unsafe drag outright
+        g.drag([(1474, 458), (1500, 470)] + [(1570, 860)], hold=0, seconds=0)
+
+
+def test_bot_drags_the_sim_army_and_the_attack_goes_on(templates):
+    dev = sim.SimDevice(seed=3)
+    b = _bot(templates, dev)
+    from cocbot import config as cfgmod
+    army = cfgmod.active_army(b.cfg)
+    b.go_home()
+    base = b.find_target(army)
+    b.fight(army, base)
+    assert dev.drags and dev.deployed > 0 and b.tracker.attacks == 1

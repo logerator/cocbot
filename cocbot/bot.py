@@ -193,6 +193,14 @@ class GuardedDevice:
         self._check(x, y)
         self._d.tap_many(x, y, count, gap)
 
+    def drag(self, path, hold: float, seconds: float, end_hold: float = 0.0) -> None:
+        """Press on path[0], hold, move through the path, let go. Refused (UnsafeTap)
+        if any point on it is in a no-tap zone."""
+        for x, y in path:
+            self._check(x, y)
+        log.debug("drag %d,%d -> %d,%d (%d points)", *path[0], *path[-1], len(path))
+        self._d.drag(path, hold=hold, seconds=seconds, end_hold=end_hold)
+
 
 class Bot:
     def __init__(self, device, cfg: dict, templates: Templates, tracker: LootTracker,
@@ -908,7 +916,10 @@ class Bot:
         attack.execute(self.d, self.c, steps, self.stop,
                        tap_interval=config.range_setting(b, "tap_interval", attack.TAP_INTERVAL, top=5),
                        cards=cards, empty=empty,
-                       max_extra=int(b.get("max_extra_drops", 60)))
+                       max_extra=int(b.get("max_extra_drops", 60)),
+                       drag={"hold": float(b.get("drag_hold", attack.DRAG_HOLD)),
+                             "end_hold": float(b.get("drag_end_hold", attack.DRAG_END_HOLD))}
+                       if b.get("drag", True) else None)
 
         reason = self.watch_battle(b)
         if reason:
@@ -934,7 +945,7 @@ class Bot:
         there, where, and what kind. Returns (army, slot -> tap spot, slot -> card grey?);
         the last two are None when it's off or nothing was read, and the army's own slots
         and counts are used as before."""
-        if not b.get("read_troop_bar", True):
+        if not b.get("read_troop_bar", False):
             return army, None, None
         cards = troopbar.read(self.d.screenshot())
         if not cards:
@@ -951,7 +962,7 @@ class Bot:
         by_slot = {c.index: c for c in cards}
         spots = {c.index: troopbar.tap_point(c, self.c) for c in cards}
         empty = None
-        if b.get("drop_until_empty", True):
+        if b.get("drop_until_empty", False):
             said = set()
 
             def empty(slot: int):
