@@ -348,8 +348,13 @@ class BuildingUpgrader(WallUpgrader):
             self._close_dialog()
 
 
+SPECIAL_NAMES = {"pekka": "P.E.K.K.A", "x_bow": "X-Bow", "builders_hut": "Builder's Hut",
+                 "multi_archer_tower": "Multi-Archer Tower"}
+
+
 def pretty(slug: str) -> str:
-    return slug.replace("_", " ").title().replace("Builders", "Builder's").replace("X Bow", "X-Bow")
+    """The name as the game writes it: town_hall -> Town Hall."""
+    return SPECIAL_NAMES.get(slug, slug.replace("_", " ").title())
 
 
 def title_name_mask(img, coords=None):

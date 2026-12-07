@@ -69,6 +69,8 @@ class LootTracker:
         self.cart_elixir = 0      # village elixir they brought in (when the amount was read)
         self.mode_seconds = dict.fromkeys(MODES, 0.0)
         self._mode, self._mode_since = "home", None
+        self.upgrades: list[dict] = []       # building/hero/lab upgrades started, oldest first
+        self.spent_upgrades = Loot()
         self.walls_seen: int | None = None   # walls left at the last count the game showed
         self.wall_price: int | None = None   # price of the last Wall row read
         self.feed: deque = deque(maxlen=200)  # (time, text, level) log lines for the dashboards
@@ -198,6 +200,14 @@ class LootTracker:
                 self.walls_seen -= 1
         self._log("wall", Loot(), cost)
         self.save_lifetime()
+
+    def record_upgrade(self, name: str, cost: Loot) -> None:
+        """A building, hero or lab upgrade the bot started."""
+        with self._lock:
+            self.upgrades.append({"time": time.strftime("%H:%M"), "name": name,
+                                  "cost": asdict(cost)})
+            self.spent_upgrades += cost
+        self._log("upgrade", Loot(), cost)
 
     def record_bb_wall(self, cost: Loot) -> None:
         """A builder base wall (paid with builder base loot: kept apart from the village's)."""
@@ -331,6 +341,8 @@ class LootTracker:
                             "walls_spent": asdict(self.bb_walls_spent),
                             "per_hour": asdict(bb_ph),
                             "hours": self._mode_hours("builder")},
+                "upgrades": {"done": len(self.upgrades), "recent": list(self.upgrades[-8:]),
+                             "spent": asdict(self.spent_upgrades)},
                 "lifetime": life,
                 "log": list(self.feed)[-60:],
             }

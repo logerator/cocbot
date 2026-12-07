@@ -260,6 +260,9 @@ function render(s) {
   const sch = s.schedule || {};
   if (sch.phase == "farm" && sch.until && sch.until != sch.stop_at) bits.push("rest at " + sch.until);
   if (sch.stop_at) bits.push("stops at " + sch.stop_at);
+  const bl = (s.builders || {}).builders || {};
+  if (bl.free_in != null) bits.push(bl.free_in <= 0 ? "builder free" : "next builder in " + dur(bl.free_in));
+  if ((s.builders || {}).saving_for) bits.push("saving for " + s.builders.saving_for);
   $("sub").textContent = bits.join(" \\u00b7 ");
   $("rg").textContent = short(s.per_hour.gold); $("re").textContent = short(s.per_hour.elixir);
   $("rd").textContent = short(s.per_hour.dark);

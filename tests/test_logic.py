@@ -2616,3 +2616,46 @@ def test_lab_research_never_uses_the_hammer_of_fighting():
     # the lab shows 0/1 (Freeze Spell under way), so nothing is started
     assert dev.confirmed == 0 and dev.hammer_taps == 0
     assert up.builders.free == 0 and up.builders.busy and up.builders.busy[0] == 16 * 3600 + 19 * 60
+
+
+def test_gem_priced_new_builders_hut_row_is_never_a_target():
+    import cv2
+    from cocbot import buildermenu as bm
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / "upg_builders_hut_new.jpg"))
+    rows = bm.read_rows(img, bm.Names(), only=bm.Names().known("builders"))
+    assert "builders_hut" not in [r.slug for r in rows]          # its name is drawn green
+    assert [r.slug for r in rows if r.busy] == ["army_camp", "barracks", "town_hall"]
+
+
+def test_walls_wait_while_saving_for_an_upgrade(templates):
+    dev = sim.SimDevice(seed=1)
+    bot = _bot(templates, dev)
+    bot.cfg["walls"].update(enabled=True, keep_gold=0, keep_elixir=0)
+    bot.cfg["upgrades"].update(enabled=True, save_loot=True)
+    bot._saving = "town_hall"
+    bot.storages_full = lambda img=None: {"gold": False, "elixir": False}
+    taps = len(getattr(dev, "taps", []) or [])
+    bot.walls()
+    assert bot.tracker.walls_upgraded == 0
+    bot.storages_full = lambda img=None: {"gold": True, "elixir": True}   # full: dump into walls
+    bot.walls()
+    assert bot.tracker.walls_upgraded > 0
+
+
+def test_rests_until_a_builder_is_free_when_storages_are_full(templates):
+    import time as _t
+    bot = _bot(templates, sim.SimDevice(seed=1))
+    bot.cfg["upgrades"].update(enabled=True, rest_when_busy=True, builders=["mortar"], lab=[])
+    bot._builders.free, bot._builders.busy, bot._builders.read_at = 0, [3600, 7200], _t.monotonic()
+    rested = []
+    bot.rest = lambda seconds=None, why="": rested.append((seconds, why))
+    bot.storages_full = lambda img=None: {"gold": True, "elixir": False}
+    bot.rest_if_all_busy()
+    assert not rested                                   # elixir isn't full: keep farming
+    bot.storages_full = lambda img=None: {"gold": True, "elixir": True}
+    bot.rest_if_all_busy()
+    assert rested and 3500 < rested[0][0] < 3700 and "busy" in rested[0][1]
+    bot._builders.free = 1
+    rested.clear()
+    bot.rest_if_all_busy()
+    assert not rested                                   # a builder is free: farm and upgrade
