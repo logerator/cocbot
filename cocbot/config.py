@@ -40,22 +40,6 @@ BUILDER_DEFAULTS = {
     # red_line (just outside the red no-deploy line, when it shows). Cards not listed: edge.
     "placement": {},
 }
-# Building, hero and lab upgrades (cocbot/upgrades.py). The lists hold names the bot can
-# find (templates/names/), best first; the dashboard's Upgrades tab edits them.
-UPGRADE_DEFAULTS = {
-    "enabled": False,
-    "builders": [],          # buildings and heroes, best first
-    "lab": [],               # troops and spells, best first
-    "check_minutes": 30,     # look at the builder menu at least this often
-    "place_new": True,       # place New buildings a Town Hall upgrade unlocks (gold or
-                             # elixir only, never gems), where the game puts them
-    "save_loot": True,       # no walls while a builder is free but the wanted upgrade costs
-                             # more than there is (unless the storages are full)
-    "rest_when_full": True,  # rest while the gold and elixir storages are full (an attack
-                             # brings nothing home): until a builder is free, or
-                             # max_rest_minutes
-    "max_rest_minutes": 180,
-}
 PLACEMENT = {"edge": "Map edge", "red_line": "Red line"}
 ABILITY_WHEN = {"never": "Never", "deploy": "On deploy", "after": "After N s",
                 "every": "Every N s", "star": "At first star"}
@@ -188,12 +172,12 @@ def load(path: Path = CONFIG_PATH) -> dict:
     for k, v in SCHEDULE_DEFAULTS.items():
         sch.setdefault(k, v)
     parse_clock(sch["stop_at"])      # refuse a bad time at load, not mid-run
-    up = cfg.get("upgrades") or {}
-    cfg["upgrades"] = up
-    if "rest_when_busy" in up:          # renamed: resting now goes by full storages only
-        up.setdefault("rest_when_full", up.pop("rest_when_busy"))
-    for k, v in UPGRADE_DEFAULTS.items():
-        up.setdefault(k, copy.deepcopy(v))
+    # building/hero/lab upgrades were taken out: keep what their rest settings said
+    up = cfg.pop("upgrades", None) or {}
+    if "rest_when_full" in up or "rest_when_busy" in up:
+        sch["rest_when_full"] = bool(up.get("rest_when_full", up.get("rest_when_busy")))
+    if "max_rest_minutes" in up:
+        sch["full_rest_minutes"] = up["max_rest_minutes"]
     cfg.pop("mode", None)   # an early builder base build had a mode switch: the bot now
                             # farms whichever village it is started in
     bb = cfg.setdefault("builder_base", {})

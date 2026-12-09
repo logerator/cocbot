@@ -39,6 +39,8 @@ schedule:
   farm_minutes: 0                   # farm this long, then rest. 0 = no rests
   rest_minutes: 30                  # rest this long
   stop_at: ""                       # stop at this local time, e.g. "23:30". "" = never
+  rest_when_full: true              # rest while the gold and elixir storages are full
+  full_rest_minutes: 180            # how long each of those rests is
 
 active_army: Goblin spread
 
