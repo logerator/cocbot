@@ -365,32 +365,18 @@ game reopens the list wherever it was left, and when neither resource covers a w
 moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel
 stays open then) gets a second look in a freshly opened panel before it counts.
 
-## Scheduled runs
+## Stop time
 
-Farm for a while, rest for a while, and stop at a set time. On the dashboard: Farm min,
-Rest min and Stop at (both village tabs show the same boxes).
+Stop at a set time: Stop at on the dashboard (both village tabs show the same box).
 
 ```yaml
 schedule:
-  farm_minutes: 120   # farm this long, then rest. 0 = no rests
-  rest_minutes: 30    # rest this long
   stop_at: "23:30"    # stop at this local time (24 h clock). "" = never
-  rest_when_full: true    # rest while the gold and elixir storages are full
-  full_rest_minutes: 180  # how long each of those rests is
 ```
 
-**Full storages**: when the gold and elixir bars are both full after walls have had their
-go, another attack can't bring anything home, so the bot rests `full_rest_minutes`, then
-looks again (walls get the loot first when "Dump excess loot into walls" is on). Turn it
-off with "Rest while gold and elixir are full" on the Home village tab. Dark elixir isn't
-looked at.
-
-A rest starts between steps, so an attack under way finishes first. The bot goes to the
-home screen and leaves the game alone; rest time doesn't count toward loot/hr. The game
-disconnects after a few idle minutes ("Anyone there?"), so after a rest the bot presses
-RELOAD GAME (`btn_reload.png`, cut from your screenshots) and waits up to 90 s for the
-village to load. A stop time earlier than when you press Start means tomorrow.
-`stop_after: minutes` still counts from Start, rests included.
+The stop is checked between steps, so an attack under way finishes first. A stop time
+earlier than when you press Start means tomorrow. If the game went idle ("Anyone there?"),
+the bot presses RELOAD GAME (`btn_reload.png`, cut from your screenshots).
 
 ## Builder base mode
 

@@ -62,7 +62,7 @@ SCREENS = [
     ("star_bonus", "star_bonus"),       # village "Star Bonus received!" popup: press Claim
     ("bb_star_bonus", "bb_star_bonus"), # builder base "Star Bonus!" popup: press its Okay
     ("notify_popup", "notify_popup"),   # "Notifications" (All Builders are busy...): Not now
-    ("idle_reload", "btn_reload"),      # "Anyone there?" after a rest: press its Reload
+    ("idle_reload", "btn_reload"),      # "Anyone there?" after idling: press its Reload
     ("multiplayer", "btn_find_match"),
     ("bb_match", "bb_btn_find_now"),  # builder base: the window after pressing Attack
     ("bb_cart", "bb_cart_window"),    # builder base: the Elixir Cart window
@@ -74,9 +74,6 @@ SCREENS = [
 OPTIONAL_PREFIXES = ("bb_",)
 # Other templates that are fine to be without (cut later from logan's screenshots).
 OPTIONAL_TEMPLATES = ("btn_reload",)
-
-# After a rest the game may need reloading: wait this long at most for the home screen.
-RELOAD_SECONDS = 90
 
 
 # Templates the bot can't navigate without. Start refuses to run if any is missing.
@@ -146,18 +143,6 @@ def _red_around(img, centre, r: int = 14) -> bool:
 # least FILL_MIN_LOOT of a resource but the storage grew by less than FILL_GROWTH of it.
 FILL_MIN_LOOT = 50_000
 FILL_GROWTH = 0.2
-
-
-def storage_full(img) -> dict[str, bool]:
-    """Whether the gold and elixir bars are full, on the home screen (bars fill from the
-    right: the left end is coloured only when full)."""
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-
-    def avg(y):
-        return hsv[y - 3:y + 3, 1316:1340].reshape(-1, 3).mean(0)
-    g, e = avg(40), avg(92)
-    return {"gold": bool(15 <= g[0] <= 35 and g[1] > 100 and g[2] > 180),
-            "elixir": bool(135 <= e[0] <= 165 and e[1] > 90 and e[2] > 150)}
 
 
 class BotStopped(Exception):
@@ -799,102 +784,20 @@ class Bot:
             self.check_storages_full()
         self.check_stop_after()
 
-    # -- scheduled runs ------------------------------------------------------------
+    # -- scheduled stop --------------------------------------------------------------
     def schedule_info(self) -> dict:
-        """For the dashboards: farming or resting, until when, and the stop time."""
+        """For the dashboards: the stop time."""
         sch = self._schedule
-        state, left = sch.state(self.settings().get("schedule"), time.monotonic(),
-                                datetime.datetime.now())
-        until = None
-        if state != sch.phase:
-            left = 0.0      # due now: the step under way finishes first
-        if left is not None and self.running:
-            until = (datetime.datetime.now() + datetime.timedelta(seconds=left)).strftime("%H:%M")
-        return {"phase": sch.phase if self.running else None, "until": until,
-                "stop_at": sch.stop_at.strftime("%H:%M") if sch.stop_at and self.running else None}
+        sch.update_stop(self.settings().get("schedule"), datetime.datetime.now())
+        return {"stop_at": sch.stop_at.strftime("%H:%M") if sch.stop_at and self.running else None}
 
     def check_schedule(self) -> None:
-        """Between steps: stop at schedule.stop_at, rest once farm_minutes have passed."""
+        """Between steps: stop at schedule.stop_at."""
         state, _ = self._schedule.state(self.settings().get("schedule"), time.monotonic(),
                                         datetime.datetime.now())
         if state == "stop":
             self.finish(f"It's {self._schedule.stop_at:%H:%M} (schedule: stop at), "
                         "so the bot stops.")
-        if state == "rest":
-            self.rest()
-
-    def rest(self, seconds: float | None = None, why: str = "schedule") -> None:
-        """Leave the game on the home screen, then carry on: for schedule.rest_minutes, or
-        for `seconds` (the storages are full). The stop time still
-        applies. Rest time isn't farming time, so the loot/hr clock is paused meanwhile."""
-        where = self.go_home(("home", "bb_home"))
-        end = time.monotonic() + seconds if seconds is not None else None
-        if end is None:
-            self._schedule.begin_rest(time.monotonic())
-        self.tracker.pause()
-        announced = False
-        try:
-            while True:
-                state, left = self._schedule.state(self.settings().get("schedule"),
-                                                   time.monotonic(), datetime.datetime.now())
-                if state == "stop":
-                    self.finish(f"It's {self._schedule.stop_at:%H:%M} (schedule: stop at), "
-                                "so the bot stops.")
-                if end is not None:
-                    left = end - time.monotonic()
-                    if left <= 0:
-                        break
-                elif state != "rest":
-                    break
-                if not announced:
-                    until = datetime.datetime.now() + datetime.timedelta(seconds=left or 0)
-                    self.emit("status", f"Resting until {until:%H:%M}")
-                    self.emit("log", f"Resting until {until:%H:%M} ({why})")
-                    announced = True
-                self.wait(min(5.0, left or 5.0))
-        finally:
-            if end is None:
-                self._schedule.end_rest(time.monotonic())
-        self.tracker.start()
-        self.emit("status", "Running")
-        self.emit("log", "Rest over, back to farming")
-        self.wake_game(where)
-
-    def storages_full(self, img=None) -> dict:
-        img = self.d.screenshot() if img is None else img
-        return storage_full(img)
-
-    def rest_if_full(self) -> None:
-        """Gold and elixir storages full after walls had their go: another attack can't
-        bring anything home, so rest schedule.full_rest_minutes, then look again."""
-        sch = self.settings().get("schedule") or {}
-        if not sch.get("rest_when_full", True):
-            return
-        name, img = self.screen()
-        if name != "home":
-            return
-        full = self.storages_full(img)
-        if not (full["gold"] and full["elixir"]):
-            return
-        self.emit("log", "The gold and elixir storages are full: another attack brings "
-                         "nothing home")
-        self.rest(float(sch.get("full_rest_minutes", 180)) * 60, why="storages full")
-
-    def wake_game(self, where: str = "home") -> None:
-        """After a rest: the game may show "Anyone there?" or be loading. Wait for a screen
-        the bot knows (pressing Reload when it's recognised), then go home as usual."""
-        end = time.monotonic() + RELOAD_SECONDS
-        while time.monotonic() < end:
-            name, img = self.screen()
-            if name in ("home", "bb_home"):
-                return
-            if name == "idle_reload":
-                self.reload_game(img)
-                continue
-            if name != "unknown":
-                break       # a window or popup go_home knows how to close
-            self.wait(2.0)
-        self.go_home(("home", "bb_home"))
 
     def reload_game(self, img) -> bool:
         """Press Reload on the "Anyone there?" dialog: a strong match on 2 of 4 frames."""
@@ -905,7 +808,7 @@ class Bot:
                         CONFIRM_THRESHOLD)
         if not hit:
             return False
-        self.emit("log", "The game went idle during the rest: pressing Reload")
+        self.emit("log", "The game went idle: pressing Reload")
         self.d.tap(*hit, wait=5.0)
         return True
 
@@ -1324,7 +1227,6 @@ class Bot:
         army = config.active_army(self.settings())
         self.train(army)
         self.walls()
-        self.rest_if_full()
         base = self.find_target(army)
         if base is not None:
             self.fight(army, base)

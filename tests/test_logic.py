@@ -2338,21 +2338,14 @@ def test_bot_drags_the_sim_army_and_the_attack_goes_on(templates):
     assert dev.drags and dev.deployed > 0 and b.tracker.attacks == 1
 
 
-# -- scheduled runs -------------------------------------------------------------------
-def test_schedule_farms_rests_and_stops_at_the_set_time():
+# -- scheduled stop -------------------------------------------------------------------
+def test_schedule_stops_at_the_set_time():
     import datetime as dt
     from cocbot.schedule import Schedule
-    s = {"farm_minutes": 120, "rest_minutes": 30, "stop_at": "23:30"}
+    s = {"stop_at": "23:30"}
     t0 = dt.datetime(2026, 12, 7, 20, 0)
     sch = Schedule(s, 0.0, t0)
-    assert sch.state(s, 0.0, t0) == ("farm", 7200)
-    assert sch.state(s, 7200.0, t0 + dt.timedelta(hours=2))[0] == "rest"
-    sch.begin_rest(7200.0)
-    assert sch.state(s, 7300.0, t0 + dt.timedelta(seconds=7300)) == ("rest", 1700)
-    assert sch.state(s, 9000.0, t0 + dt.timedelta(seconds=9000))[0] == "farm"
-    sch.end_rest(9000.0)
-    # 22:30: an hour to the stop time, sooner than the next rest
-    assert sch.state(s, 9000.0, t0 + dt.timedelta(seconds=9000)) == ("farm", 3600)
+    assert sch.state(s, 0.0, t0) == ("farm", 3.5 * 3600)
     assert sch.state(s, 9100.0, dt.datetime(2026, 12, 7, 23, 30))[0] == "stop"
 
 
@@ -2365,13 +2358,12 @@ def test_schedule_stop_time_before_start_means_tomorrow():
         ("farm", 5 * 3600)
 
 
-def test_schedule_without_rests_or_stop_just_farms():
+def test_schedule_without_stop_just_farms():
     import datetime as dt
     from cocbot.schedule import Schedule
     now = dt.datetime(2026, 12, 7, 12, 0)
     sch = Schedule({}, 0.0, now)
-    assert sch.state({"farm_minutes": 0, "rest_minutes": 30, "stop_at": ""}, 1e6, now) == \
-        ("farm", None)
+    assert sch.state({"stop_at": ""}, 1e6, now) == ("farm", None)
 
 
 @pytest.mark.parametrize("text", ["25:00", "abc", "12"])
@@ -2379,31 +2371,6 @@ def test_bad_stop_time_is_refused(text):
     from cocbot.schedule import parse_clock
     with pytest.raises(ValueError):
         parse_clock(text)
-
-
-def test_bot_rests_on_schedule_with_the_loot_clock_paused(templates):
-    bot = _bot(templates, sim.SimDevice(seed=1))
-    bot.cfg["schedule"] = {"farm_minutes": 60, "rest_minutes": 30, "stop_at": ""}
-    import datetime as dt
-    from cocbot.schedule import Schedule
-    bot._schedule = Schedule(bot.cfg["schedule"], time.monotonic(), dt.datetime.now())
-    bot.check_schedule()                          # not yet
-    assert bot._schedule.phase == "farm"
-    bot._schedule.since -= 3600
-    bot.tracker.start()
-    rested = []
-
-    def wait(s):  # move the rest along instead of sleeping
-        rested.append(s)
-        assert bot.tracker._running_since is None   # loot/hr clock paused
-        bot._schedule.since -= s
-    bot.wait = wait
-    bot.check_schedule()
-    assert sum(rested) >= 29 * 60 and bot._schedule.phase == "farm"
-    assert bot.tracker._running_since is not None
-    feed = [line[1] for line in bot.tracker.feed]
-    assert any(f.startswith("Resting until") for f in feed)
-    assert any("back to farming" in f for f in feed)
 
 
 def test_bot_stops_at_the_stop_time(templates):
@@ -2425,46 +2392,19 @@ def test_config_refuses_a_bad_stop_time(tmp_path):
         load(p)
 
 
-# -- resting while the storages are full ------------------------------------------------
-def test_rests_while_storages_are_full(templates):
-    bot = _bot(templates, sim.SimDevice(seed=1))
-    bot.cfg["schedule"].update(rest_when_full=True, full_rest_minutes=180)
-    rested = []
-    bot.rest = lambda seconds=None, why="": rested.append((seconds, why))
-    bot.screen = lambda: ("home", None)
-    bot.storages_full = lambda img=None: {"gold": True, "elixir": False}
-    bot.rest_if_full()
-    assert not rested                                   # elixir isn't full: keep farming
-    bot.storages_full = lambda img=None: {"gold": True, "elixir": True}
-    bot.rest_if_full()                                  # logan's TH3 run kept attacking here
-    assert rested == [(180 * 60, "storages full")]
-    bot.cfg["schedule"]["rest_when_full"] = False
-    rested.clear()
-    bot.rest_if_full()
-    assert not rested
-
-
-@pytest.mark.parametrize("name,full", [("home_storages_full", True), ("home_full_th3", True),
-                                       ("upg_home", False)])
-def test_full_storages_from_the_bars(name, full):
-    import cv2
-    from cocbot.bot import storage_full
-    img = cv2.imread(str(Path(__file__).parent / "fixtures" / f"{name}.jpg"))
-    assert storage_full(img) == {"gold": full, "elixir": full}
-
-
-def test_old_upgrade_settings_are_dropped_and_their_rest_kept(tmp_path):
+def test_old_upgrade_and_rest_settings_are_dropped(tmp_path):
     import yaml
     from cocbot import config as c
     raw = yaml.safe_load(open(c.CONFIG_PATH, encoding="utf-8"))
     raw["upgrades"] = {"enabled": True, "builders": ["mortar"], "rest_when_busy": False,
                        "max_rest_minutes": 60}
+    raw["schedule"].update(farm_minutes=120, rest_minutes=30, rest_when_full=True,
+                           full_rest_minutes=180)
     p = tmp_path / "config.yaml"
     p.write_text(yaml.safe_dump(raw))
     cfg = c.load(p)
     assert "upgrades" not in cfg
-    assert cfg["schedule"]["rest_when_full"] is False
-    assert cfg["schedule"]["full_rest_minutes"] == 60
+    assert cfg["schedule"] == {"stop_at": raw["schedule"]["stop_at"]}
 
 
 # -- Detect army: whatever the troop bar holds -------------------------------------------
