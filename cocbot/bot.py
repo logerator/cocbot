@@ -57,6 +57,7 @@ SCREENS = [
     ("builder", "builder_window"),
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("reward_crate", "reward_tap"),     # star bonus crate: "Tap!" above it until it opens
+    ("reward_crate", "reward_pins"),    # the same crate while "Tap!" blinks off: the pin bar
     ("reward_done", "btn_continue"),    # what the crate held: press Continue
     ("star_bonus", "star_bonus"),       # village "Star Bonus received!" popup: press Claim
     ("bb_star_bonus", "bb_star_bonus"), # builder base "Star Bonus!" popup: press its Okay
@@ -102,6 +103,9 @@ CONFIRM_THRESHOLD = 0.9
 # The star bonus crate's middle, this many px (1600x900) below its "Tap!" label.
 REWARD_CRATE_BELOW = 280
 REWARD_CRATE_TAPS = 4  # taps that open it, done in a row
+# The "Tap!" label blinks off about every second; the bar of rolling pins under the crate
+# stays. The crate's middle is this many px (1600x900) above the bar's middle.
+REWARD_CRATE_ABOVE_PINS = 305
 
 # Star Bonus popups and the button that collects each: pressed only once the popup's title
 # matched and the button itself matches strongly (a green button alone looks like others).
@@ -646,8 +650,13 @@ class Bot:
             unknown = 0
             if name == "reward_crate":
                 # the crate sits below its "Tap!" label; a few taps open it
-                x, y = find_one(img, self.t.get("reward_tap"), self.thr())
-                y += self.c.scale(0, REWARD_CRATE_BELOW)[1]
+                label = find_one(img, self.t.get("reward_tap"), self.thr())
+                if label:
+                    x, y = label
+                    y += self.c.scale(0, REWARD_CRATE_BELOW)[1]
+                else:  # "Tap!" blinked off: go by the pin bar under the crate
+                    x, y = find_one(img, self.t.get("reward_pins"), self.thr())
+                    y -= self.c.scale(0, REWARD_CRATE_ABOVE_PINS)[1]
                 for i in range(REWARD_CRATE_TAPS):  # it takes four taps: no need to look between
                     self.d.tap(x, y, wait=0.35 if i < REWARD_CRATE_TAPS - 1 else 1.0)
                 continue
@@ -672,7 +681,7 @@ class Bot:
                 ok = find_one(img, self.t.get(button, warn=False), CONFIRM_THRESHOLD)
                 if ok:
                     self.emit("log", msg)
-                    self.d.tap(*ok, wait=1.2)
+                    self.d.tap(*ok, wait=2.5)  # the reward crate takes a moment to come in
                 else:
                     self.wait(1.0)  # the button pops in after the title
                 continue
@@ -989,7 +998,11 @@ class Bot:
             if name == "multiplayer":   # it opened just as the wait ran out
                 img = shot
                 break
-            if name == "notify_popup" or (name == "home" and attempt > 0):
+            if name in COVERING_POPUPS or name == "unknown":
+                # e.g. the Star Bonus crate came in after Battle was pressed (its "Tap!"
+                # blinks, so it can also read as unknown): clear it, then Battle again
+                self.go_home()
+            elif name == "home" and attempt > 0:
                 self.clear_popup(shot)   # a popup over the village can swallow the tap
             elif name != "home":
                 break
