@@ -40,8 +40,8 @@ recognises, so a missing template means it stops instead of guessing.
 | `bb_star_bonus.png`, `bb_star_bonus_okay.png` | **shipped with the bot**: the builder base "Star Bonus!" title and its Okay | the bot presses Okay |
 | `star_bonus.png`, `btn_claim.png` | **shipped with the bot**: the village "Star Bonus received!" title and its green Claim button | the bot presses Claim (then opens the crate and presses Continue) |
 | `reward_tap.png`, `btn_continue.png` | **shipped with the bot**: the "Tap!" over the star bonus crate, and Continue on what it held | the bot taps the crate below "Tap!" four times in a row, then presses Continue |
-| `reward_pick.png` | **shipped with the bot**: the "Pick a Reward!" banner (event cards mid-battle at 30/70/100% damage) | the bot takes the left card the 1st and 2nd time in a battle and the far right one the 3rd (`battle.reward_picks`, e.g. `[left, left, right]`) |
 | `reward_pins.png` | **shipped with the bot**: the bar of rolling pins under the star bonus crate | the crate is recognised by it while "Tap!" blinks off; the bot taps the crate above it |
+| `reward_pick.png` | **shipped with the bot**: the "Pick a Reward!" banner (event cards mid-battle at 30/70/100% damage) | the bot takes the left card the 1st and 2nd time in a battle and the far right one the 3rd (`battle.reward_picks`, e.g. `[left, left, right]`) |
 | `confirm_attack.png`, `btn_cancel.png` | **shipped with the bot**: the "Confirm Attack" title and its Cancel button | **safety**: that dialog means a Ranked Battle attack. The bot presses Cancel and closes the army window, never Attack! |
 | `btn_return_home.png` | "Return Home" on the results screen | detecting results |
 | `shop_window.png` | **shipped with the bot**: two tabs of the Shop's top tab row | **safety**: if the Shop ever opens, the bot closes it instead of stopping there |
@@ -99,9 +99,3 @@ mode needs the first four; the bot names any that are missing once it sees the b
 (the "Available Loot" numbers). The scouting screen reads them before anything
 else. Tesseract missed digits on these small numbers, which are often drawn
 grey, so bases read much poorer than they were and got skipped.
-
-## Scheduled runs (shipped, cut from logan's screenshots 2026-12-07)
-
-| File | What it is |
-|------|------------|
-| `btn_reload.png`, `btn_reload_2.png` | RELOAD GAME on the "Anyone there?" dialog after a rest |

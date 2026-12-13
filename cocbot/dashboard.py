@@ -18,7 +18,6 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import config
-from .schedule import parse_clock
 
 BG, PANEL, FG, MUTED, ACCENT = "#16181d", "#1f2229", "#e8e8e8", "#8a8f98", "#4caf50"
 COLOURS = {"gold": "#f2c94c", "elixir": "#d16ad8", "dark": "#9b8cff"}
@@ -27,11 +26,6 @@ SIDES = ["random", "rotate", "bottom_left", "bottom_right", "top_left", "top_rig
 ROLES = ["tank", "siege", "support", "main", "hero", "cleanup", "spell"]
 PHASE_COLOURS = {"searching": "#5b9cf0", "attacking": "#f0a35e", "walls": "#5fd38d",
                  "other": "#555b66"}
-
-
-def schedule_bits(sch: dict) -> list[str]:
-    """"stops at 23:30" for the status line."""
-    return [f"stops at {sch['stop_at']}"] if sch.get("stop_at") else []
 
 
 def dur(seconds) -> str:
@@ -340,16 +334,13 @@ class Dashboard:
             e.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=3)
             e.bind("<FocusOut>", lambda ev: self.apply())
             e.bind("<Return>", lambda ev: self.apply())
-        # the same boxes as on the Home village tab: one limit and one stop time for whichever
-        # village runs
-        shared = [("Stop after min (0 = never)", self.vars[("stop_after", "minutes")]),
-                  ("Stop at (hh:mm, blank = never)", self.stop_at)]
-        for i, (label, var) in enumerate(shared, start=len(rows)):
-            self._label(grid, label, 10, MUTED).grid(row=i, column=0, sticky="w", pady=3)
-            e = self._entry(grid, var, 8)
-            e.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=3)
-            e.bind("<FocusOut>", lambda ev: self.apply())
-            e.bind("<Return>", lambda ev: self.apply())
+        # the same box as on the Home village tab: one limit for whichever village runs
+        self._label(grid, "Stop after min (0 = never)", 10, MUTED).grid(row=len(rows), column=0,
+                                                                        sticky="w", pady=3)
+        e = self._entry(grid, self.vars[("stop_after", "minutes")], 8)
+        e.grid(row=len(rows), column=1, sticky="w", padx=(10, 0), pady=3)
+        e.bind("<FocusOut>", lambda ev: self.apply())
+        e.bind("<Return>", lambda ev: self.apply())
         self.bb_walls_on = tk.BooleanVar(value=bool((bb.get("walls") or {}).get("enabled")))
         tk.Checkbutton(box, text="Upgrade walls above the keep amounts",
                        variable=self.bb_walls_on, command=self.apply, bg=PANEL, fg=FG,
@@ -415,21 +406,14 @@ class Dashboard:
                     justify="left").pack(anchor="w", pady=(4, 0))
         self.ed_rows: list[dict] = []
         self._refresh_army_lists()
-        self._load_army(self._editable_army())
-
-    def _editable_army(self) -> str:
-        """The preset the army maker opens on: the active one, or the first with Detect."""
-        name = config.active_army(self.cfg).name
-        if name == config.DETECT:
-            return self.cfg["armies"][0].get("name") if self.cfg.get("armies") else ""
-        return name
+        self._load_army(config.active_army(self.cfg).name)
 
     def _refresh_army_lists(self) -> None:
         names = [a.get("name") for a in self.cfg.get("armies", [])]
         self.ed_pick_cb.config(values=names)
         if hasattr(self, "army_cb"):
-            self.army_cb.config(values=[config.DETECT] + names)
-            if self.army.get() not in [config.DETECT] + names:
+            self.army_cb.config(values=names)
+            if self.army.get() not in names:
                 self.army.set(config.active_army(self.cfg).name)
 
     def _load_army(self, name: str | None) -> None:
@@ -518,7 +502,7 @@ class Dashboard:
 
     def _delete_army(self) -> None:
         if not self.ed_original:
-            self._load_army(self._editable_army())
+            self._load_army(config.active_army(self.cfg).name)
             return
         try:
             with self.lock:
@@ -530,7 +514,7 @@ class Dashboard:
             return
         gone = self.ed_original
         self._refresh_army_lists()
-        self._load_army(self._editable_army())
+        self._load_army(config.active_army(self.cfg).name)
         self.ed_msg.config(text=f"Deleted {gone}", fg=MUTED)
         self._show_strategy()
 
@@ -567,7 +551,7 @@ class Dashboard:
         grid.pack(fill="x")
         self._label(grid, "Army", 10, MUTED).grid(row=0, column=0, sticky="w", pady=(0, 4))
         self.army = tk.StringVar(value=config.active_army(self.cfg).name)
-        names = config.army_names(self.cfg)   # Detect (troop bar) first, then the presets
+        names = [a.name for a in self.cfg["_armies"]]
         cb = ttk.Combobox(grid, textvariable=self.army, values=names, state="readonly", width=18)
         cb.grid(row=0, column=1, columnspan=2, sticky="w", pady=(0, 4))
         cb.bind("<<ComboboxSelected>>", lambda e: self.apply())
@@ -592,15 +576,6 @@ class Dashboard:
             e.bind("<FocusOut>", lambda ev: self.apply())
             e.bind("<Return>", lambda ev: self.apply())
             self.vars[(section, key)] = v
-        row = 2 + len(fields) // 2
-        self._label(grid, "Stop at (hh:mm)", 10, MUTED).grid(row=row, column=0, sticky="w",
-                                                             padx=(0, 6), pady=3)
-        self.stop_at = tk.StringVar(value=str(self.cfg["schedule"].get("stop_at") or ""))
-        e = tk.Entry(grid, textvariable=self.stop_at, width=9, bg=BG, fg=FG,
-                     insertbackground=FG, relief="flat")
-        e.grid(row=row, column=1, sticky="w", padx=(0, 12), pady=3)
-        e.bind("<FocusOut>", lambda ev: self.apply())
-        e.bind("<Return>", lambda ev: self.apply())
         self.walls_on = tk.BooleanVar(value=bool(w.get("enabled")))
         self.star_on = tk.BooleanVar(value=bool(self.cfg["battle"].get("end_on_star", True)))
         for var, text in ((self.walls_on, "Dump excess loot into walls"),
@@ -612,9 +587,7 @@ class Dashboard:
     # -- actions ---------------------------------------------------------------------
     def _show_strategy(self) -> None:
         a = config.active_army(self.cfg)
-        # Detect: the strategy is detect_army's in config.yaml (one side by default)
-        self.strategy.config(text="from the bar" if a.name == config.DETECT
-                             else a.strategy.replace("_", " "))
+        self.strategy.config(text=a.strategy.replace("_", " "))
 
     def apply(self) -> None:
         """Copy widget values into the shared config and save it to disk."""
@@ -625,13 +598,6 @@ class Dashboard:
                     self.cfg[section][key] = int(v.get().replace(",", "").replace(" ", ""))
                 except ValueError:
                     v.set(str(self.cfg[section].get(key, 0)))
-            text = self.stop_at.get().strip()
-            try:
-                hm = parse_clock(text)
-                self.cfg["schedule"]["stop_at"] = f"{hm[0]:02d}:{hm[1]:02d}" if hm else ""
-            except ValueError:
-                pass
-            self.stop_at.set(self.cfg["schedule"].get("stop_at") or "")
             self._apply_builder()
             self.cfg["walls"]["enabled"] = self.walls_on.get()
             self.cfg["battle"]["end_on_star"] = self.star_on.get()
@@ -737,7 +703,6 @@ class Dashboard:
         stop = s["stop"]
         if stop["minutes_left"] is not None:
             bits.append(f"stops in {dur(stop['minutes_left'] * 60)}")
-        bits += schedule_bits(s.get("schedule") or {})
         if stop["walls_left"] is not None:
             bits.append(f"{stop['walls_left']} walls to the limit")
         self.sub.config(text="   ·   ".join(bits))

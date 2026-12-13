@@ -284,7 +284,7 @@ def _role_clashes(role: str, kind: str) -> bool:
     return role in ("hero", "spell")
 
 
-def fit_to_bar(army: Army, cards, quiet: bool = False) -> tuple[Army, list[str]]:
+def fit_to_bar(army: Army, cards) -> tuple[Army, list[str]]:
     """The army as the troop bar has it: one entry per card in colour.
 
     The army's rows keep their order (within a role, the top row drops first), so
@@ -326,9 +326,8 @@ def fit_to_bar(army: Army, cards, quiet: bool = False) -> tuple[Army, list[str]]
             continue
         role, count = BAR_DEFAULTS[card.kind]
         troops.append(TroopDrop(card.index, count, role))
-        if not quiet:     # quiet: the Detect army, where no card is listed
-            notes.append(f"Slot {card.index} ({card.kind}) isn't in the army: dropping it "
-                         f"as {role}")
+        notes.append(f"Slot {card.index} ({card.kind}) isn't in the army: dropping it "
+                     f"as {role}")
     return replace(army, troops=troops), notes
 
 
@@ -447,8 +446,7 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
 
     drag: {"hold": s, "end_hold": s} to drag troops instead of tapping each one: press on
     the first spot, hold so the troops start coming out, then drag through the step's
-    spots (see drag_step). Spells and single units are still tapped. With empty too, a
-    card still in colour after its drag gets the rest tapped down until it's grey."""
+    spots (see drag_step). Spells and single units are still tapped."""
     rng = rng or random.Random()
     dropped = 0
     for step in steps:
@@ -471,6 +469,16 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                 point = moved
             spots.append((point, n))
 
+        units = sum(n for _, n in spots)
+        if (drag and step.drag and check is None and units > 1
+                and hasattr(device, "drag")):
+            dropped += drag_step(device, coords, spots, drag, tap_interval, rng)
+            if step.ability_after is not None:
+                time.sleep(step.ability_after)
+                device.tap(*card, wait=0.2)
+            time.sleep(step.pause_after)
+            continue
+
         def drop(point) -> str:
             """One unit at point: 'ok', 'empty' (card grey now), 'unknown' (card not seen),
             'gone' or 'refused'."""
@@ -492,35 +500,25 @@ def execute(device, coords: Coords, steps: list[DropStep], stop=None,
                 log.warning("Skipped a drop: %s", e)
                 return "refused"
 
-        units = sum(n for _, n in spots)
         done, got, unseen = False, "ok", False
-        if drag and step.drag and units > 1 and hasattr(device, "drag"):
-            dropped += drag_step(device, coords, spots, drag, tap_interval, rng)
-            if check is not None:      # anything left on the card gets tapped down below
-                left = check(step.slot)
-                if left == "gone":
-                    return dropped
-                done = left is True
-                unseen = left == "unknown"
-        else:
-            for point, n in spots:
-                log.debug("drop %d at %d,%d", n, point[0], point[1])
-                for _ in range(n):
-                    if stop is not None and stop.is_set():
-                        done = True
-                        break
-                    got = drop(point)
-                    if got == "refused":
-                        break
-                    dropped += 1
-                    unseen = unseen or got == "unknown"
-                    if got in ("empty", "gone"):
-                        done = True
-                        break
-                if done:
+        for point, n in spots:
+            log.debug("drop %d at %d,%d", n, point[0], point[1])
+            for _ in range(n):
+                if stop is not None and stop.is_set():
+                    done = True
                     break
-            if got == "gone":
-                return dropped
+                got = drop(point)
+                if got == "refused":
+                    break
+                dropped += 1
+                unseen = unseen or got == "unknown"
+                if got in ("empty", "gone"):
+                    done = True
+                    break
+            if done:
+                break
+        if got == "gone":
+            return dropped
         if check is not None and not done and not unseen and spots:
             extra = 0
             while extra < max_extra and not (stop is not None and stop.is_set()):

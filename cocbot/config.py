@@ -166,15 +166,6 @@ def load(path: Path = CONFIG_PATH) -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coords", {})
     cfg.setdefault("stop_after", {"walls": 0, "minutes": 0})  # 0 = keep going
-    from .schedule import DEFAULTS as SCHEDULE_DEFAULTS, REMOVED as SCHEDULE_REMOVED, parse_clock
-    sch = cfg.get("schedule") or {}
-    cfg["schedule"] = sch
-    for k, v in SCHEDULE_DEFAULTS.items():
-        sch.setdefault(k, v)
-    for k in SCHEDULE_REMOVED:
-        sch.pop(k, None)
-    parse_clock(sch["stop_at"])      # refuse a bad time at load, not mid-run
-    cfg.pop("upgrades", None)        # building/hero/lab upgrades were taken out
     cfg.pop("mode", None)   # an early builder base build had a mode switch: the bot now
                             # farms whichever village it is started in
     bb = cfg.setdefault("builder_base", {})
@@ -187,6 +178,8 @@ def load(path: Path = CONFIG_PATH) -> dict:
     for card in list(bb["placement"] or {}):
         placement_for(bb["placement"], card)
     _drop_old_keys(cfg)
+    for k in ("schedule", "upgrades", "detect_army"):  # later builds' settings, taken out
+        cfg.pop(k, None)
     cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
     if not cfg["_armies"]:
         raise ValueError("config.yaml needs at least one army under 'armies'")
@@ -219,29 +212,8 @@ def placement_for(placement: dict, card: int) -> str:
     return where
 
 
-# The army choice that reads the troop bar instead of using a preset: every card is
-# dropped (troops as main, siege machine as siege, heroes, spells) until it goes grey, so
-# it keeps working when army camps grow. Strategy and side: detect_army in config.yaml.
-DETECT = "Detect (troop bar)"
-
-
-def detect_army(cfg: dict) -> Army:
-    d = cfg.get("detect_army") or {}
-    strategy = d.get("strategy", "one_side")
-    if strategy not in VALID_STRATEGIES:
-        strategy = "one_side"
-    return Army(DETECT, 1, strategy, side=d.get("side", "random"), troops=[])
-
-
-def army_names(cfg: dict) -> list[str]:
-    """Every army to pick from: Detect, then the presets."""
-    return [DETECT] + [a.name for a in cfg["_armies"]]
-
-
 def active_army(cfg: dict) -> Army:
     name = cfg.get("active_army")
-    if name == DETECT:
-        return detect_army(cfg)
     for a in cfg["_armies"]:
         if a.name == name:
             return a
@@ -258,8 +230,6 @@ def save_army(cfg: dict, old_name: str | None, army: dict) -> Army:
     name = str(army.get("name", "")).strip()
     if not name:
         raise ValueError("Give the army a name")
-    if name == DETECT:
-        raise ValueError(f"'{DETECT}' is the troop bar choice; give the army another name")
     if name != old_name and any(a.get("name") == name for a in cfg.get("armies", [])):
         raise ValueError(f"There is already an army called '{name}'")
     armies = cfg.setdefault("armies", [])

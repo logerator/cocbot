@@ -469,8 +469,6 @@ class WindowDevice:
     def _click(self, x: float, y: float) -> None:
         self._check_user_mouse()
         sx, sy = self.to_screen(x, y)
-        log.debug("tap %d,%d (screen %d,%d, foreground %s)", x, y, sx, sy,
-                  user32.GetForegroundWindow() == self._hwnd())
         # Keep this timing. A longer settle/hold (50/80 ms) was tried and Play Games
         # then ignored taps on dialogs and menus (Okay, the Wall row, Battle).
         self._send(MOUSEEVENTF_MOVE, sx, sy)

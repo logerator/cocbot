@@ -310,14 +310,6 @@ Roles set the drop order: `tank` → `siege` → `support` → `main` → `hero`
   single units are still tapped. `battle: {drag: false}` goes back to tapping each unit.
   If troops are left over after a drag, raise `drag_end_hold`; if too many bunch up on
   the first spot, lower `drag_hold`.
-- **Detect army:** pick **Detect (troop bar)** in the Army box instead of a preset and the
-  bot uses whatever army is in the game: before each attack it reads the troop bar
-  (troops, siege machine, heroes, spells), drags each troop along its spots like a preset
-  army, then taps whatever is left on the card until it goes grey. Nothing to keep up to
-  date when army camps grow. Heroes fire their ability as usual; spells land inside the
-  base. Strategy and side come from `detect_army` in config.yaml (default
-  `{strategy: one_side, side: random}`). If no troop bar is found, the bot stops with a
-  screenshot rather than guess. Presets work exactly as before.
 - **Troop bar reading (off by default):** `battle: {read_troop_bar: true}` makes the
   bot read the troop bar before dropping (where each card is, its kind, whether it's
   grey) and fit the army to it; `drop_until_empty: true` then also keeps dropping each
@@ -364,19 +356,6 @@ The bot scrolls the whole list for it, first up to the top and then down to the 
 game reopens the list wherever it was left, and when neither resource covers a wall it
 moves the Wall row down under "Other upgrades". A miss right after an upgrade (the panel
 stays open then) gets a second look in a freshly opened panel before it counts.
-
-## Stop time
-
-Stop at a set time: Stop at on the dashboard (both village tabs show the same box).
-
-```yaml
-schedule:
-  stop_at: "23:30"    # stop at this local time (24 h clock). "" = never
-```
-
-The stop is checked between steps, so an attack under way finishes first. A stop time
-earlier than when you press Start means tomorrow. If the game went idle ("Anyone there?"),
-the bot presses RELOAD GAME (`btn_reload.png`, cut from your screenshots).
 
 ## Builder base mode
 

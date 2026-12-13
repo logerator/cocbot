@@ -2036,8 +2036,6 @@ def _bar_screen(name):
     ("selected", ["troop"]),
     ("used_and_king", ["troop (used)", "hero"]),
     ("used", ["troop (used)"]),
-    # logan's new TH1 account: Barbarians x20 and empty dashed slots
-    ("th1_barbarians_only", ["troop"]),
 ])
 def test_troop_bar_cards_are_read_from_logans_screens(name, kinds):
     from cocbot import troopbar
@@ -2338,245 +2336,6 @@ def test_bot_drags_the_sim_army_and_the_attack_goes_on(templates):
     assert dev.drags and dev.deployed > 0 and b.tracker.attacks == 1
 
 
-# -- scheduled stop -------------------------------------------------------------------
-def test_schedule_stops_at_the_set_time():
-    import datetime as dt
-    from cocbot.schedule import Schedule
-    s = {"stop_at": "23:30"}
-    t0 = dt.datetime(2026, 12, 7, 20, 0)
-    sch = Schedule(s, 0.0, t0)
-    assert sch.state(s, 0.0, t0) == ("farm", 3.5 * 3600)
-    assert sch.state(s, 9100.0, dt.datetime(2026, 12, 7, 23, 30))[0] == "stop"
-
-
-def test_schedule_stop_time_before_start_means_tomorrow():
-    import datetime as dt
-    from cocbot.schedule import Schedule
-    sch = Schedule({"stop_at": "06:00"}, 0.0, dt.datetime(2026, 12, 7, 23, 0))
-    assert sch.stop_at == dt.datetime(2026, 12, 8, 6, 0)
-    assert sch.state({"stop_at": "06:00"}, 10.0, dt.datetime(2026, 12, 8, 1, 0)) == \
-        ("farm", 5 * 3600)
-
-
-def test_schedule_without_stop_just_farms():
-    import datetime as dt
-    from cocbot.schedule import Schedule
-    now = dt.datetime(2026, 12, 7, 12, 0)
-    sch = Schedule({}, 0.0, now)
-    assert sch.state({"stop_at": ""}, 1e6, now) == ("farm", None)
-
-
-@pytest.mark.parametrize("text", ["25:00", "abc", "12"])
-def test_bad_stop_time_is_refused(text):
-    from cocbot.schedule import parse_clock
-    with pytest.raises(ValueError):
-        parse_clock(text)
-
-
-def test_bot_stops_at_the_stop_time(templates):
-    import datetime as dt
-    from cocbot.bot import BotStopped
-    bot = _bot(templates, sim.SimDevice(seed=1))
-    bot._schedule.stop_at = dt.datetime.now() - dt.timedelta(minutes=1)
-    bot._schedule._stop_text = bot.cfg["schedule"]["stop_at"]
-    with pytest.raises(BotStopped):
-        bot.check_schedule()
-
-
-def test_config_refuses_a_bad_stop_time(tmp_path):
-    import yaml
-    p = tmp_path / "c.yaml"
-    p.write_text(yaml.safe_dump({"schedule": {"stop_at": "7pm"},
-                                 "armies": [{"name": "a", "troops": []}]}))
-    with pytest.raises(ValueError):
-        load(p)
-
-
-def test_old_upgrade_and_rest_settings_are_dropped(tmp_path):
-    import yaml
-    from cocbot import config as c
-    raw = yaml.safe_load(open(c.CONFIG_PATH, encoding="utf-8"))
-    raw["upgrades"] = {"enabled": True, "builders": ["mortar"], "rest_when_busy": False,
-                       "max_rest_minutes": 60}
-    raw["schedule"].update(farm_minutes=120, rest_minutes=30, rest_when_full=True,
-                           full_rest_minutes=180)
-    p = tmp_path / "config.yaml"
-    p.write_text(yaml.safe_dump(raw))
-    cfg = c.load(p)
-    assert "upgrades" not in cfg
-    assert cfg["schedule"] == {"stop_at": raw["schedule"]["stop_at"]}
-
-
-# -- Detect army: whatever the troop bar holds -------------------------------------------
-def test_detect_is_an_army_choice_and_not_a_preset_name():
-    from cocbot import config as c
-    cfg = load()
-    assert c.army_names(cfg)[0] == c.DETECT
-    cfg["active_army"] = c.DETECT
-    a = c.active_army(cfg)
-    assert a.name == c.DETECT and a.troops == [] and a.strategy == "one_side" and a.side == "random"
-    cfg["detect_army"] = {"strategy": "edge_spread"}
-    assert c.active_army(cfg).strategy == "edge_spread"
-    with pytest.raises(ValueError):
-        c.save_army(cfg, None, {"name": c.DETECT, "strategy": "one_side",
-                                "troops": [{"slot": 0, "count": 1, "role": "main"}]})
-
-
-def test_detect_army_drags_every_card_and_taps_the_rest_until_grey(templates):
-    from cocbot import config as c
-    dev = sim.SimDevice(seed=4)
-    dev.DRAG_RATE = 1.0                       # the drags leave troops on the cards
-    b = _bot(templates, dev)
-    b.cfg["active_army"] = c.DETECT
-    b.cfg["battle"]["tap_interval"] = [0, 0]
-    army = c.active_army(b.cfg)
-    b.go_home()
-    base = b.find_target(army)
-    b.fight(army, base)
-    assert dev.drags                                         # dragged first...
-    assert all(v == 0 for v in dev.troops.values())             # ...then every card to grey
-    assert b.tracker.attacks == 1
-    feed = [line[1] for line in b.tracker.feed]
-    assert any("Troop bar: troop, troop, troop, hero" in f for f in feed)
-    assert not any("isn't in the army" in f for f in feed)  # no noise for Detect
-
-
-def test_detect_army_without_a_troop_bar_stops_instead_of_guessing(templates, monkeypatch):
-    from cocbot import config as c, troopbar
-    dev = sim.SimDevice(seed=1)
-    b = _bot(templates, dev)
-    monkeypatch.setattr(troopbar, "read", lambda img: [])
-    b.cfg["active_army"] = c.DETECT
-    army = c.active_army(b.cfg)
-    b.go_home()
-    b.find_target(army)                                   # on the scouting screen
-    with pytest.raises(RuntimeError, match="Is an army trained"):
-        b.read_troop_bar(army, b.settings()["battle"])
-
-
-def test_scouting_screen_closing_before_the_attack_starts_over_without_dropping(templates):
-    """logan's new account: the game was back on the village a few seconds after the
-    base was read. Nothing is dropped and no attack is counted; 3 in a row stops."""
-    from cocbot import config as c
-    dev = sim.SimDevice(seed=1)
-    b = _bot(templates, dev)
-    b.cfg["active_army"] = c.DETECT
-    army = c.active_army(b.cfg)
-    for _ in range(2):
-        b.go_home()                                       # the village, not scouting
-        b.fight(army, None)
-        assert b.tracker.attacks == 0 and not dev.drags and dev.state == "home"
-    feed = [line[1] for line in b.tracker.feed]
-    assert any("scouting screen closed before the attack" in f for f in feed)
-    with pytest.raises(RuntimeError, match="3 times in a row"):
-        b.fight(army, None)
-
-
-def test_detect_reading_the_village_by_mistake_starts_over(templates, monkeypatch):
-    """The bar read finds nothing because the screen is the village: not a Detect stop."""
-    from cocbot import config as c, troopbar
-    dev = sim.SimDevice(seed=1)
-    b = _bot(templates, dev)
-    b.cfg["active_army"] = c.DETECT
-    b.go_home()
-    assert b.read_troop_bar(c.active_army(b.cfg), b.settings()["battle"]) == (None, None, None)
-
-
-def test_a_drag_with_drop_until_grey_taps_what_the_drag_left(monkeypatch):
-    import random
-    monkeypatch.setattr(attack.time, "sleep", lambda s: None)
-    left = [10]
-    taps = []
-
-    class Dev:
-        def tap(self, x, y, wait=None): pass
-        def tap_many(self, x, y, n, gap=0.08):
-            taps.append((x, y))
-            left[0] -= 1
-        def drag(self, path, hold, seconds, end_hold=0.0):
-            left[0] -= 7                                      # the drag got 7 of 10 out
-
-    c = Coords()
-    pts = attack.points_on_edge(*c.edge("top_left"), 3)
-    attack.execute(Dev(), c, [attack.DropStep(0, [(p, 3) for p in pts])], rng=random.Random(0),
-                   empty=lambda s: left[0] <= 0, drag={"hold": 0.5, "end_hold": 0.3})
-    assert left[0] == 0 and len(taps) == 3                   # 3 taps for the 3 left over
-
-
-def _one_village_frame(bot):
-    """The next screen read shows the village once (logan's new account, mid-scouting)."""
-    real, fired = bot.screen, []
-
-    def screen():
-        name, img = real()
-        if not fired:
-            fired.append(1)
-            return "home", img
-        return name, img
-    bot.screen = screen
-
-
-def test_one_frame_of_the_village_while_scouting_does_not_count_as_home(templates):
-    from cocbot import config as c
-    dev = sim.SimDevice(seed=1)
-    b = _bot(templates, dev)
-    b.go_home()
-    b.find_target(c.active_army(b.cfg))
-    assert dev.state == "scout"
-    _one_village_frame(b)
-    assert b.go_home() == "home" and dev.state == "home"   # really went home first
-
-
-def test_already_scouting_is_noticed_instead_of_pressing_battle(templates):
-    from cocbot import config as c
-    dev = sim.SimDevice(seed=1)
-    b = _bot(templates, dev)
-    b.go_home()
-    b.find_target(c.active_army(b.cfg))
-    taps = []
-    real_tap = dev.tap
-    dev.tap = lambda *a, **k: (taps.append(a), real_tap(*a, **k))
-    shot = b._open_scouting()
-    assert shot is not None and dev.state == "scout" and not taps
-
-
-def test_th1_multiplayer_screen_is_recognised_and_its_find_a_match_pressed():
-    """logan's new account: Ranked Battle locked, Find a Match costs 10 gold, Edit Army."""
-    import cv2
-
-    class Dev(sim.SimDevice):
-        pressed = []
-
-        def screenshot(self):
-            return cv2.imread(str(FIXTURES / "multiplayer_th1.jpg"))
-
-        def tap(self, x, y, wait=None):
-            self.pressed.append((x, y))
-    b = _bot(vision.Templates(ROOT_TEMPLATES), Dev(seed=1))
-    name, img = b.screen()
-    assert name == "multiplayer"
-    b.tap_find_match(img)
-    x, y = Dev.pressed[-1]
-    assert 130 < x < 430 and 580 < y < 680       # the orange Find a Match button
-
-
-def test_multiplayer_opening_just_after_the_wait_is_used(templates, monkeypatch):
-    from cocbot import config as c
-    dev = sim.SimDevice(seed=1)
-    b = _bot(templates, dev)
-    b.go_home()
-    real = b.wait_for
-    late = []
-
-    def wait_for(target, timeout=20, poll=1.0):
-        if target == "multiplayer" and not late:   # timed out a moment before it opened
-            late.append(1)
-            return None
-        return real(target, timeout, poll)
-    b.wait_for = wait_for
-    assert b._open_scouting() is not None and dev.state == "scout"
-
-
 class _StarBonusScreens:
     """logan's village with the "Star Bonus received!" popup (Claim button) over it: the
     Battle button still shows through, which once left the bot pressing Battle in vain."""
@@ -2619,88 +2378,6 @@ def test_builder_base_star_bonus_is_not_taken_for_the_village_one():
     t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
     assert not find_one(img, t.get("star_bonus"), 0.75)
     assert not find_one(img, t.get("btn_claim"), 0.75)
-
-
-class _RewardScreens:
-    """logan's battle with "Pick a Reward!" up (event, 30/70/100% damage). A tap on a
-    card closes it; `shows` is how many more times it comes back (on the next tap)."""
-
-    def __init__(self, shows: int = 1):
-        import cv2
-        self.overlay = cv2.imread(str(FIXTURES / "reward_pick_battle.jpg"))
-        self.plain = self.overlay.copy()
-        self.plain[80:220, 450:1150] = (40, 120, 60)    # the banner gone: battle only
-        self.open, self.shows, self.taps = shows > 0, shows - 1, []
-
-    def resolution(self):
-        return 1600, 900
-
-    def screenshot(self):
-        return self.overlay if self.open else self.plain
-
-    def tap(self, x, y, wait=None, allow=False):
-        self.taps.append((x, y))
-        if self.open and 270 < y < 690:
-            self.open = False
-        elif self.shows > 0:      # a drop: the next milestone's cards come up after it
-            self.shows -= 1
-            self.open = True
-
-    def tap_many(self, x, y, count, gap=0.08):
-        self.tap(x, y)
-
-
-def _real_bot(dev):
-    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
-    return _bot(real, dev)
-
-
-def test_pick_a_reward_banner_is_recognised_only_on_its_screen():
-    dev = _RewardScreens()
-    bot = _real_bot(dev)
-    assert bot.reward_showing(dev.overlay)
-    assert not bot.reward_showing(dev.plain)
-    import cv2
-    for other in ("star_bonus_claim.jpg", "home_full_th3.jpg", "settings_window.jpg",
-                  "bb_notify_popup.jpg"):
-        assert not bot.reward_showing(cv2.resize(cv2.imread(str(FIXTURES / other)), (1600, 900)))
-
-
-def test_rewards_left_left_then_far_right_and_count_resets_each_battle():
-    dev = _RewardScreens(shows=3)
-    bot = _real_bot(dev)
-    bot.d.before_tap = bot._guard_rewards
-    for _ in range(3):
-        bot.d.tap_many(800, 450, 1)       # a drop: the cards are picked before it lands
-    left, right = bot.c.p("reward_left"), bot.c.p("reward_right")
-    assert dev.taps == [left, (800, 450), left, (800, 450), right, (800, 450)]
-    bot._reward_picks = 0                 # what fight() does at each battle's start
-    dev.open = True
-    assert bot.pick_reward() and dev.taps[-1] == left
-
-
-def test_no_reward_tap_without_the_banner():
-    dev = _RewardScreens(shows=0)
-    bot = _real_bot(dev)
-    bot.d.before_tap = bot._guard_rewards
-    bot.d.tap(800, 450)
-    assert dev.taps == [(800, 450)] and bot._reward_picks == 0
-
-
-def test_a_reward_that_wont_close_stops_the_bot(tmp_path, monkeypatch):
-    dev = _RewardScreens()
-    dev.tap = lambda x, y, wait=None, allow=False: dev.taps.append((x, y))   # ignored
-    bot = _real_bot(dev)
-    monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
-    with pytest.raises(RuntimeError, match="Pick a Reward"):
-        bot.pick_reward()
-    assert len(dev.taps) == 3 and set(dev.taps) == {bot.c.p("reward_left")}
-
-
-def test_reward_picks_setting_overrides_the_order():
-    bot = _real_bot(_RewardScreens())
-    bot.cfg["battle"]["reward_picks"] = ["middle"]
-    assert [bot.reward_side(n) for n in range(3)] == ["middle"] * 3
 
 
 def _crate_without_label():
@@ -2794,44 +2471,86 @@ def test_battle_press_clears_a_crate_that_came_in_late():
     assert dev.crate_taps == 4 and dev.state == "scout"
 
 
-class _EndsAtHome:
-    """A battle that ends straight onto the village home screen on End Battle's last look
-    (logan's stop of 2026-12-13: "the battle didn't end" with home on screen)."""
+class _RewardScreens:
+    """logan's battle with "Pick a Reward!" up (event, 30/70/100% damage). A tap on a
+    card closes it; `shows` is how many more times it comes back (on the next tap)."""
 
-    def __init__(self, battle_looks: int):
+    def __init__(self, shows: int = 1):
         import cv2
-        self.battle = _RewardScreens(shows=0).plain
-        self.home = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
-        self.looks, self.taps = battle_looks, []
+        self.overlay = cv2.imread(str(FIXTURES / "reward_pick_battle.jpg"))
+        self.plain = self.overlay.copy()
+        self.plain[80:220, 450:1150] = (40, 120, 60)    # the banner gone: battle only
+        self.open, self.shows, self.taps = shows > 0, shows - 1, []
 
     def resolution(self):
         return 1600, 900
 
     def screenshot(self):
-        self.looks -= 1
-        return self.battle if self.looks >= 0 else self.home
+        return self.overlay if self.open else self.plain
 
     def tap(self, x, y, wait=None, allow=False):
         self.taps.append((x, y))
+        if self.open and 270 < y < 690:
+            self.open = False
+        elif self.shows > 0:      # a drop: the next milestone's cards come up after it
+            self.shows -= 1
+            self.open = True
+
+    def tap_many(self, x, y, count, gap=0.08):
+        self.tap(x, y)
 
 
-def test_end_battle_that_lands_home_on_the_last_look_is_not_stuck():
-    dev = _EndsAtHome(battle_looks=9)    # the first press, then 8 looks: home only after
+def _real_bot(dev):
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    return _bot(real, dev)
+
+
+def test_pick_a_reward_banner_is_recognised_only_on_its_screen():
+    dev = _RewardScreens()
     bot = _real_bot(dev)
-    bot.end_battle()                      # no "battle didn't end" stop
+    assert bot.reward_showing(dev.overlay)
+    assert not bot.reward_showing(dev.plain)
+    import cv2
+    for other in ("star_bonus_claim.jpg", "home_full_th3.jpg", "settings_window.jpg",
+                  "bb_notify_popup.jpg"):
+        assert not bot.reward_showing(cv2.resize(cv2.imread(str(FIXTURES / other)), (1600, 900)))
 
 
-def test_end_battle_still_stops_when_the_battle_really_stays(monkeypatch):
-    dev = _EndsAtHome(battle_looks=10_000)
+def test_rewards_left_left_then_far_right_and_count_resets_each_battle():
+    dev = _RewardScreens(shows=3)
+    bot = _real_bot(dev)
+    bot.d.before_tap = bot._guard_rewards
+    for _ in range(3):
+        bot.d.tap_many(800, 450, 1)       # a drop: the cards are picked before it lands
+    left, right = bot.c.p("reward_left"), bot.c.p("reward_right")
+    assert dev.taps == [left, (800, 450), left, (800, 450), right, (800, 450)]
+    bot._reward_picks = 0                 # what fight() does at each battle's start
+    dev.open = True
+    assert bot.pick_reward() and dev.taps[-1] == left
+
+
+def test_no_reward_tap_without_the_banner():
+    dev = _RewardScreens(shows=0)
+    bot = _real_bot(dev)
+    bot.d.before_tap = bot._guard_rewards
+    bot.d.tap(800, 450)
+    assert dev.taps == [(800, 450)] and bot._reward_picks == 0
+
+
+def test_a_reward_that_wont_close_stops_the_bot(tmp_path, monkeypatch):
+    dev = _RewardScreens()
+    dev.tap = lambda x, y, wait=None, allow=False: dev.taps.append((x, y))   # ignored
     bot = _real_bot(dev)
     monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
-    with pytest.raises(RuntimeError, match="Screens seen: battle, battle"):
-        bot.end_battle()
+    with pytest.raises(RuntimeError, match="Pick a Reward"):
+        bot.pick_reward()
+    assert len(dev.taps) == 3 and set(dev.taps) == {bot.c.p("reward_left")}
 
 
-def test_results_wait_ends_when_already_home():
-    bot = _real_bot(_EndsAtHome(battle_looks=2))
-    assert bot.wait_results(timeout=30) == "home"
+def test_reward_picks_setting_overrides_the_order():
+    bot = _real_bot(_RewardScreens())
+    bot.cfg["battle"]["reward_picks"] = ["middle"]
+    assert [bot.reward_side(n) for n in range(3)] == ["middle"] * 3
 
 
 def test_gem_offer_is_found_and_closed_by_its_x_on_logans_screenshot():
@@ -2898,38 +2617,17 @@ def test_walls_try_gold_when_the_elixir_price_is_too_high(templates):
     assert dev.storage["gold"] == 5_200_000 - 300_000 and dev.storage["elixir"] == 100_000
 
 
-def test_battle_is_pressed_again_while_the_village_plainly_stays(templates):
-    """logan's stuck_20261213_015410: three Battle presses came to nothing on a plain
-    village. The bot keeps pressing (up to BATTLE_PRESSES) instead of stopping."""
-    from cocbot.bot import BATTLE_PRESSES
-    dev = sim.SimDevice(seed=1)
+def test_loot_is_not_read_from_a_village_frame_mid_scouting(templates):
+    """logan, 2026-12-13: bases skipped as "gold 0" that had gold. A passing frame of the
+    village (or numbers not in yet) must not be read as the base's loot."""
+    import cv2
+    dev = sim.SimDevice(seed=3)
     b = _bot(templates, dev)
     b.go_home()
-    presses = []
-    real_tap = dev.tap
-
-    def tap(x, y, *a, **k):
-        if dev.state == "home" and len(presses) < 3:   # the game ignores the first three
-            presses.append((x, y))
-            return None
-        return real_tap(x, y, *a, **k)
-    dev.tap = tap
-    b.wait_for = lambda target, timeout=20, poll=1.0: (
-        b.screen()[1] if b.screen()[0] == target else None)
-    assert BATTLE_PRESSES >= 4
-    assert b._open_scouting() is not None and dev.state == "scout"
-    assert len(presses) == 3
-
-
-def test_battle_gives_up_after_its_presses_on_a_village_that_never_changes(templates):
-    from cocbot.bot import BATTLE_PRESSES
-    dev = sim.SimDevice(seed=1)
-    b = _bot(templates, dev)
-    b.go_home()
-    taps = []
-    dev.tap = lambda x, y, *a, **k: taps.append((x, y))
-    b.wait_for = lambda target, timeout=20, poll=1.0: None
-    b.stuck = lambda what, img=None: RuntimeError(what)
-    with pytest.raises(RuntimeError, match="Multiplayer"):
-        b._open_scouting()
-    assert len(taps) == BATTLE_PRESSES
+    b._open_scouting()
+    real = dev.screenshot
+    village = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+    frames = [village]
+    dev.screenshot = lambda: frames.pop() if frames else real()
+    img, base = b.read_scouted_loot()
+    assert base.gold > 0 and base.elixir > 0 and not frames
