@@ -2832,3 +2832,40 @@ def test_end_battle_still_stops_when_the_battle_really_stays(monkeypatch):
 def test_results_wait_ends_when_already_home():
     bot = _real_bot(_EndsAtHome(battle_looks=2))
     assert bot.wait_results(timeout=30) == "home"
+
+
+def test_battle_is_pressed_again_while_the_village_plainly_stays(templates):
+    """logan's stuck_20261213_015410: three Battle presses came to nothing on a plain
+    village. The bot keeps pressing (up to BATTLE_PRESSES) instead of stopping."""
+    from cocbot.bot import BATTLE_PRESSES
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    b.go_home()
+    presses = []
+    real_tap = dev.tap
+
+    def tap(x, y, *a, **k):
+        if dev.state == "home" and len(presses) < 3:   # the game ignores the first three
+            presses.append((x, y))
+            return None
+        return real_tap(x, y, *a, **k)
+    dev.tap = tap
+    b.wait_for = lambda target, timeout=20, poll=1.0: (
+        b.screen()[1] if b.screen()[0] == target else None)
+    assert BATTLE_PRESSES >= 4
+    assert b._open_scouting() is not None and dev.state == "scout"
+    assert len(presses) == 3
+
+
+def test_battle_gives_up_after_its_presses_on_a_village_that_never_changes(templates):
+    from cocbot.bot import BATTLE_PRESSES
+    dev = sim.SimDevice(seed=1)
+    b = _bot(templates, dev)
+    b.go_home()
+    taps = []
+    dev.tap = lambda x, y, *a, **k: taps.append((x, y))
+    b.wait_for = lambda target, timeout=20, poll=1.0: None
+    b.stuck = lambda what, img=None: RuntimeError(what)
+    with pytest.raises(RuntimeError, match="Multiplayer"):
+        b._open_scouting()
+    assert len(taps) == BATTLE_PRESSES
