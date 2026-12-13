@@ -25,7 +25,7 @@ import time
 from . import attack, config, troopbar
 from .coords import Coords
 from .loot import Loot, LootTracker
-from .scout import evaluate, read_base
+from .scout import BaseInfo, evaluate, read_base
 from .vision import Templates, crop, find_all, find_one, has_digit_templates, read_number, read_rows
 from .walls import WallUpgrader, gem_offer_close_point
 
@@ -69,8 +69,6 @@ SCREENS = [
 # Templates only builder base mode uses: not warned about, or listed in stuck reports, when
 # they are missing.
 OPTIONAL_PREFIXES = ("bb_",)
-# Other templates that are fine to be without (cut later from logan's screenshots).
-OPTIONAL_TEMPLATES = ("gem_buy_dialog",)
 
 
 # Templates the bot can't navigate without. Start refuses to run if any is missing.
@@ -912,6 +910,29 @@ class Bot:
         # on the scouting screen, which sent the bot home in a loop). Stop and show it.
         raise self.stuck("Pressed Find a Match but the scouting screen never appeared.")
 
+    def read_scouted_loot(self, tries: int = 3):
+        """Read the available loot, only from a frame that shows the scouting screen's Next
+        button. A 0 (often a passing frame of the village, or numbers still coming in)
+        is read again from fresh frames, keeping the highest read of each resource."""
+        tess = self.cfg["connection"].get("tesseract_cmd")
+        img, best = None, None
+        for attempt in range(tries):
+            shot = self.d.screenshot()
+            if find_one(shot, self.t.get("btn_next"), self.thr()):
+                img = shot
+                b = read_base(shot, self.c, self.t, tess)
+                best = b if best is None else BaseInfo(max(best.gold, b.gold),
+                                                       max(best.elixir, b.elixir),
+                                                       max(best.dark, b.dark))
+                if best.gold and best.elixir:
+                    break
+            if attempt < tries - 1:
+                self.wait(0.6)
+        if best is None:  # Next never showed: read the last frame as before
+            img = shot
+            best = read_base(img, self.c, self.t, tess)
+        return img, best
+
     def find_target(self, army: config.Army):
         """Open matchmaking and press Next until a base passes `evaluate`."""
         s = self.settings()["scouting"]
@@ -929,8 +950,7 @@ class Bot:
         for skip in range(int(s.get("max_skips", 60)) + 1):
             self.wait(1.5)  # let clouds clear and numbers settle
             self.zoom_out()  # the drop edges assume full zoom-out
-            img = self.d.screenshot()
-            base = read_base(img, self.c, self.t, self.cfg["connection"].get("tesseract_cmd"))
+            img, base = self.read_scouted_loot()
             v = evaluate(base, s)
             label = f"{base.gold:,}g {base.elixir:,}e {base.dark:,}d"
             if v.attack or skip == int(s.get("max_skips", 60)):

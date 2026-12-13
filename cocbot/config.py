@@ -178,6 +178,8 @@ def load(path: Path = CONFIG_PATH) -> dict:
     for card in list(bb["placement"] or {}):
         placement_for(bb["placement"], card)
     _drop_old_keys(cfg)
+    for k in ("schedule", "upgrades", "detect_army"):  # later builds' settings, taken out
+        cfg.pop(k, None)
     cfg["_armies"] = [Army.from_dict(a) for a in cfg.get("armies", [])]
     if not cfg["_armies"]:
         raise ValueError("config.yaml needs at least one army under 'armies'")

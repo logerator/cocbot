@@ -2615,3 +2615,19 @@ def test_walls_try_gold_when_the_elixir_price_is_too_high(templates):
     w.w["max_per_cycle"] = 1
     assert w.run() == 1
     assert dev.storage["gold"] == 5_200_000 - 300_000 and dev.storage["elixir"] == 100_000
+
+
+def test_loot_is_not_read_from_a_village_frame_mid_scouting(templates):
+    """logan, 2026-12-13: bases skipped as "gold 0" that had gold. A passing frame of the
+    village (or numbers not in yet) must not be read as the base's loot."""
+    import cv2
+    dev = sim.SimDevice(seed=3)
+    b = _bot(templates, dev)
+    b.go_home()
+    b._open_scouting()
+    real = dev.screenshot
+    village = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+    frames = [village]
+    dev.screenshot = lambda: frames.pop() if frames else real()
+    img, base = b.read_scouted_loot()
+    assert base.gold > 0 and base.elixir > 0 and not frames
