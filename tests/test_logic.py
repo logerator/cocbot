@@ -2621,6 +2621,88 @@ def test_builder_base_star_bonus_is_not_taken_for_the_village_one():
     assert not find_one(img, t.get("btn_claim"), 0.75)
 
 
+class _RewardScreens:
+    """logan's battle with "Pick a Reward!" up (event, 30/70/100% damage). A tap on a
+    card closes it; `shows` is how many more times it comes back (on the next tap)."""
+
+    def __init__(self, shows: int = 1):
+        import cv2
+        self.overlay = cv2.imread(str(FIXTURES / "reward_pick_battle.jpg"))
+        self.plain = self.overlay.copy()
+        self.plain[80:220, 450:1150] = (40, 120, 60)    # the banner gone: battle only
+        self.open, self.shows, self.taps = shows > 0, shows - 1, []
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        return self.overlay if self.open else self.plain
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((x, y))
+        if self.open and 270 < y < 690:
+            self.open = False
+        elif self.shows > 0:      # a drop: the next milestone's cards come up after it
+            self.shows -= 1
+            self.open = True
+
+    def tap_many(self, x, y, count, gap=0.08):
+        self.tap(x, y)
+
+
+def _real_bot(dev):
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    return _bot(real, dev)
+
+
+def test_pick_a_reward_banner_is_recognised_only_on_its_screen():
+    dev = _RewardScreens()
+    bot = _real_bot(dev)
+    assert bot.reward_showing(dev.overlay)
+    assert not bot.reward_showing(dev.plain)
+    import cv2
+    for other in ("star_bonus_claim.jpg", "home_full_th3.jpg", "settings_window.jpg",
+                  "bb_notify_popup.jpg"):
+        assert not bot.reward_showing(cv2.resize(cv2.imread(str(FIXTURES / other)), (1600, 900)))
+
+
+def test_rewards_left_left_then_far_right_and_count_resets_each_battle():
+    dev = _RewardScreens(shows=3)
+    bot = _real_bot(dev)
+    bot.d.before_tap = bot._guard_rewards
+    for _ in range(3):
+        bot.d.tap_many(800, 450, 1)       # a drop: the cards are picked before it lands
+    left, right = bot.c.p("reward_left"), bot.c.p("reward_right")
+    assert dev.taps == [left, (800, 450), left, (800, 450), right, (800, 450)]
+    bot._reward_picks = 0                 # what fight() does at each battle's start
+    dev.open = True
+    assert bot.pick_reward() and dev.taps[-1] == left
+
+
+def test_no_reward_tap_without_the_banner():
+    dev = _RewardScreens(shows=0)
+    bot = _real_bot(dev)
+    bot.d.before_tap = bot._guard_rewards
+    bot.d.tap(800, 450)
+    assert dev.taps == [(800, 450)] and bot._reward_picks == 0
+
+
+def test_a_reward_that_wont_close_stops_the_bot(tmp_path, monkeypatch):
+    dev = _RewardScreens()
+    dev.tap = lambda x, y, wait=None, allow=False: dev.taps.append((x, y))   # ignored
+    bot = _real_bot(dev)
+    monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
+    with pytest.raises(RuntimeError, match="Pick a Reward"):
+        bot.pick_reward()
+    assert len(dev.taps) == 3 and set(dev.taps) == {bot.c.p("reward_left")}
+
+
+def test_reward_picks_setting_overrides_the_order():
+    bot = _real_bot(_RewardScreens())
+    bot.cfg["battle"]["reward_picks"] = ["middle"]
+    assert [bot.reward_side(n) for n in range(3)] == ["middle"] * 3
+
+
 def _crate_without_label():
     """logan's star bonus crate in the half second its blinking "Tap!" is off."""
     import cv2

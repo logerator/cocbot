@@ -115,6 +115,13 @@ STAR_BONUS_BUTTONS = {
 COVERING_POPUPS = ("star_bonus", "bb_star_bonus", "notify_popup", "reward_crate",
                    "reward_done")
 
+# "Pick a Reward!" (an event: three cards over the battle at 30%, 70% and 100% damage).
+# Which card to take the 1st, 2nd, 3rd time in a battle (battle.reward_picks overrides);
+# later ones take the last entry. logan, 2026-12-13: left, left, then far right.
+REWARD_PICKS = ("left", "left", "right")
+REWARD_SIDES = ("left", "middle", "right")
+REWARD_TRIES = 3   # taps on the card before giving up (it stopped the battle stuck)
+
 # "No walls left" needs this many wall passes in a row without a Wall row, and is never
 # concluded while the last Wall row read showed at least WALLS_SEEN_NOT_DONE walls: a
 # missed row once ended wall upgrading with "Wall x 259" still in the list.
@@ -191,6 +198,19 @@ class GuardedDevice:
     def __init__(self, device, coords: Coords):
         self._d = device
         self._zones = [coords.scale(x, y) + coords.scale(w, h) for x, y, w, h in NO_TAP_ZONES]
+        # Called before every tap, tap_many and drag while set (village battles: picks a
+        # "Pick a Reward!" card first, so a drop never lands on the cards).
+        self.before_tap = None
+        self._in_before = False
+
+    def _before(self) -> None:
+        if self.before_tap is None or self._in_before:
+            return
+        self._in_before = True
+        try:
+            self.before_tap()
+        finally:
+            self._in_before = False
 
     def __getattr__(self, name):
         return getattr(self._d, name)
@@ -209,12 +229,14 @@ class GuardedDevice:
     def tap(self, x: int, y: int, wait: float | None = None, allow: bool = False) -> None:
         if not allow:
             self._check(x, y)
+        self._before()
         log.debug("tap %d,%d", x, y)
         self._d.tap(x, y, wait=wait)
         log.debug("tap %d,%d done", x, y)
 
     def tap_many(self, x: int, y: int, count: int, gap: float = 0.08) -> None:
         self._check(x, y)
+        self._before()
         self._d.tap_many(x, y, count, gap)
 
     def drag(self, path, hold: float, seconds: float, end_hold: float = 0.0) -> None:
@@ -222,6 +244,7 @@ class GuardedDevice:
         if any point on it is in a no-tap zone."""
         for x, y in path:
             self._check(x, y)
+        self._before()
         log.debug("drag %d,%d -> %d,%d (%d points)", *path[0], *path[-1], len(path))
         self._d.drag(path, hold=hold, seconds=seconds, end_hold=end_hold)
 
@@ -245,6 +268,7 @@ class Bot:
         self._fill_full: dict[str, int] = {}  # resource -> looks in a row it didn't grow
         self._attacks: dict[str, int] = {}  # army name -> attacks so far (side: rotate)
         self._left_scouting = 0  # attacks in a row where the scouting screen closed first
+        self._reward_picks = 0   # "Pick a Reward!" cards taken this battle
         self._started = time.monotonic()
         self._walls_at_start = 0
         self._schedule = Schedule({}, self._started, datetime.datetime.now())
@@ -971,6 +995,58 @@ class Bot:
             self.tap_tpl("btn_next", "next_base", img, wait=1.0)
         return None
 
+    def reward_showing(self, img) -> bool:
+        """Whether the "Pick a Reward!" banner is over the battle."""
+        return bool(find_one(crop(img, self.c.r("reward_banner")),
+                             self.t.get("reward_pick", warn=False), self.thr()))
+
+    def reward_side(self, n: int) -> str:
+        """Which card the n-th pick (0 = first) of a battle takes."""
+        picks = self.settings()["battle"].get("reward_picks") or REWARD_PICKS
+        side = str(picks[min(n, len(picks) - 1)]).lower()
+        if side not in REWARD_SIDES:
+            raise ValueError(f"battle.reward_picks: {side!r} isn't one of {REWARD_SIDES}")
+        return side
+
+    def pick_reward(self, img=None) -> bool:
+        """If "Pick a Reward!" is up, tap the card for this pick (see REWARD_PICKS) and wait
+        for the cards to go. Returns whether there was one. Only ever taps once the banner
+        matched; if the cards stay after REWARD_TRIES taps, stops with a screenshot."""
+        img = self.d.screenshot() if img is None else img
+        if not self.reward_showing(img):
+            return False
+        n = self._reward_picks
+        side = self.reward_side(n)
+        for attempt in range(REWARD_TRIES):
+            self.emit("log", f"Pick a Reward #{n + 1}: taking the {side} card"
+                             + (f" (try {attempt + 1})" if attempt else ""))
+            self.d.tap(*self.c.p(f"reward_{side}"), wait=0.6)
+            for _ in range(5):
+                img = self.d.screenshot()
+                if not self.reward_showing(img):
+                    self._reward_picks = n + 1
+                    return True
+                self.wait(0.4)
+        raise self.stuck(f"Tapped the {side} reward card {REWARD_TRIES} times but "
+                         "\"Pick a Reward!\" stayed up.", img)
+
+    def _guard_rewards(self) -> None:
+        """GuardedDevice.before_tap during a village battle."""
+        self.pick_reward()
+
+    def wait_results(self, timeout: float):
+        """wait_for("results"), picking any reward shown on the way (the 100% one comes
+        as the battle ends)."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            name, img = self.screen()
+            if name == "results":
+                return img
+            if self.pick_reward(img):
+                continue
+            self.wait(1.0)
+        return None
+
     def watch_battle(self, b: dict) -> str | None:
         """Wait while the battle is going somewhere. Returns why to end it, or None if it ended.
 
@@ -986,6 +1062,10 @@ class Bot:
             name, img = self.screen()
             if name == "results":
                 return None
+            if self.pick_reward(img):
+                still_since = time.monotonic()   # the cards hid the damage box meanwhile
+                last = None
+                continue
             if b.get("end_on_star", True) and find_one(
                     crop(img, self.c.r("star_box")), self.t.get("star_earned", warn=False),
                     self.thr()):
@@ -1007,6 +1087,14 @@ class Bot:
             return
         n = self._attacks.get(army.name, 0)
         self._attacks[army.name] = n + 1
+        self._reward_picks = 0
+        self.d.before_tap = self._guard_rewards
+        try:
+            self._fight(army, base, b, n, started)
+        finally:
+            self.d.before_tap = None
+
+    def _fight(self, army: config.Army, base, b: dict, n: int, started: float) -> None:
         side = attack.side_for(army, n)
         army, cards, empty = self.read_troop_bar(army, b)
         if army is None:   # the scouting screen closed while the bar was read
@@ -1029,9 +1117,10 @@ class Bot:
             self.emit("log", f"Ending battle: {reason}")
             self.end_battle()
 
-        img = self.wait_for("results", timeout=b.get("max_seconds", 150))
+        img = self.wait_results(timeout=b.get("max_seconds", 150))
         if img is None:
             raise RuntimeError("Results screen never appeared")
+        self.d.before_tap = None
         seconds = time.monotonic() - started
         won, img = self.read_results(img)
         self.tracker.record_attack(

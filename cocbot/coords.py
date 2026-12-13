@@ -44,6 +44,11 @@ POINTS = {
     "bb_end_battle":        (96, 673),    # MEASURED "End Battle" (stage 2, after deploying)
     "bb_cart_collect":      (1180, 762),  # MEASURED "Collect" in the Elixir Cart window
     "bb_cart_close":        (1343, 90),   # MEASURED red X of the Elixir Cart window
+    # "Pick a Reward!" cards (event, mid-battle at 30/70/100% damage), MEASURED 2026-12-13:
+    # a spot on each card's name, clear of the thumbs-up on the left one.
+    "reward_left":          (484, 565),
+    "reward_middle":        (806, 565),
+    "reward_right":         (1127, 565),
 }
 
 # Quick-train saved army slots ("Train" buttons for Army 1/2/3) -- GUESS, quick_train only
@@ -67,6 +72,7 @@ REGIONS = {
     # Battle progress -- MEASURED from logan's 1-star screenshot
     "damage_box":    (1380, 670, 215, 75),  # "Overall Damage" box, bottom-right
     "star_box":      (1380, 690, 110, 45),  # where the stars light up inside it
+    "reward_banner": (480, 100, 640, 110),  # "Pick a Reward!" banner over the cards
     "loot_panel":    (30, 70, 220, 100),    # "Available Loot" numbers, top-left
     # Results screen "You got:" numbers -- MEASURED gold/elixir
     "result_gold":   (621, 420, 224, 47),
