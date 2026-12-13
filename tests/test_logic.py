@@ -2832,3 +2832,67 @@ def test_end_battle_still_stops_when_the_battle_really_stays(monkeypatch):
 def test_results_wait_ends_when_already_home():
     bot = _real_bot(_EndsAtHome(battle_looks=2))
     assert bot.wait_results(timeout=30) == "home"
+
+
+def test_gem_offer_is_found_and_closed_by_its_x_on_logans_screenshot():
+    """logan, 2026-12-13: Confirm on a 4,000,000 elixir wall without the elixir opened
+    "You need more Elixir / Buy the missing 1951688 Elixir? [435 gems]"."""
+    import cv2
+    from cocbot.walls import gem_offer_close_point
+    img = cv2.imread(str(FIXTURES / "walls_gem_offer_elixir.jpg"))
+    x, y = gem_offer_close_point(img, vision.Templates(ROOT_TEMPLATES), Coords())
+    assert abs(x - 1075) <= 8 and abs(y - 303) <= 8      # the red X
+    assert not (650 <= x <= 950 and 480 <= y <= 630)      # nowhere near the gem button
+    home = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+    assert gem_offer_close_point(home, vision.Templates(ROOT_TEMPLATES), Coords()) is None
+
+
+def test_wall_dialog_charge_icon_is_read_as_elixir_on_logans_screenshot(templates):
+    import cv2
+    from cocbot.walls import WallUpgrader
+    img = cv2.imread(str(FIXTURES / "walls_gem_offer_elixir.jpg"))
+    w = WallUpgrader(sim.SimDevice(seed=1), Coords(), vision.Templates(ROOT_TEMPLATES), load())
+    assert w._dialog_charge(img)[1] == "elixir"
+
+
+def test_walls_never_confirm_a_dialog_that_costs_more_than_storage(templates):
+    from cocbot.walls import WallUpgrader
+    cfg = load()
+    cfg["walls"].update(keep_gold=0, keep_elixir=500_000)
+    w = WallUpgrader(sim.SimDevice(seed=1), Coords(), templates, cfg)
+    w._dialog_charge = lambda img=None: (4_000_000, "elixir")
+    assert "only 2,048,312" in w._short_of(Loot(9_000_000, 2_048_312, 0), "gold")
+    assert "keep_elixir" in w._short_of(Loot(0, 4_200_000, 0), "elixir")
+    assert w._short_of(Loot(0, 4_600_000, 0), "elixir") is None
+    w._dialog_charge = lambda img=None: (None, None)   # unreadable: the other checks decide
+    assert w._short_of(Loot(0, 0, 0), "gold") is None
+
+
+def test_walls_close_a_gem_offer_and_never_buy(templates):
+    """Confirm without enough loot (the red-price check missed it) offers the rest for
+    gems: close that offer with its X, then the Wall dialog, and get home."""
+    dev, notes = sim.SimDevice(seed=1), []
+    dev.storage["gold"] = dev.storage["elixir"] = 100_000  # less than a sim wall costs
+    dev.red_price, dev.gem_offer = False, True
+    assert _walls(templates, dev, notes).run() == 0
+    assert dev.gems_spent == 0 and dev.wrong_upgrades == 0
+    assert dev.state == "home" and any("for gems" in m for m in notes)
+    assert not any("didn't drop" in m for m in notes)  # Confirm wasn't pressed again
+
+
+def test_go_home_closes_a_gem_offer_with_its_x(templates):
+    dev = sim.SimDevice(seed=1)
+    dev.state, dev.pending, dev.gem_offer = "gem_offer", "elixir", True
+    assert _bot(templates, dev).go_home() == "home"
+    assert dev.gems_spent == 0
+
+
+def test_walls_try_gold_when_the_elixir_price_is_too_high(templates):
+    dev, notes = sim.SimDevice(seed=1), []
+    dev.storage["elixir"] = 100_000
+    dev.keep_selection = True
+    w = _walls(templates, dev, notes)
+    w.w["resource"], w.next_resource = "alternate", "elixir"
+    w.w["max_per_cycle"] = 1
+    assert w.run() == 1
+    assert dev.storage["gold"] == 5_200_000 - 300_000 and dev.storage["elixir"] == 100_000

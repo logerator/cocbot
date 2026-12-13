@@ -32,7 +32,7 @@ from .coords import Coords
 from .loot import Loot, LootTracker
 from .scout import evaluate, read_base
 from .vision import Templates, crop, find_all, find_one, has_digit_templates, read_number, read_rows
-from .walls import WallUpgrader
+from .walls import WallUpgrader, gem_offer_close_point
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,9 @@ SCREENS = [
     ("battle", "bb_battle"),           # builder base: the "Defender" label, every stage
     ("ranked_confirm", "confirm_attack"),  # "Confirm Attack": a Ranked Battle. Always Cancel
     ("train", "train_window"),
+    # "You need more Elixir -- Buy the missing ...?" over a Wall dialog: its button spends
+    # gems, so only its red X is ever pressed (walls.gem_offer_close_point)
+    ("gem_buy", "gem_buy_dialog"),
     # Builder base versions first: the village builder_window matches the builder base
     # panel too (same title), and it shows behind the builder base wall dialog, whose X is
     # elsewhere. bb_upgrade_window matched none of logan's village screens.
@@ -73,7 +76,7 @@ SCREENS = [
 # they are missing.
 OPTIONAL_PREFIXES = ("bb_",)
 # Other templates that are fine to be without (cut later from logan's screenshots).
-OPTIONAL_TEMPLATES = ("btn_reload",)
+OPTIONAL_TEMPLATES = ("btn_reload", "gem_buy_dialog")
 
 
 # Templates the bot can't navigate without. Start refuses to run if any is missing.
@@ -624,7 +627,7 @@ class Bot:
         one to farm.
         """
         targets = (target,) if isinstance(target, str) else tuple(target)
-        unknown, remeasured, x_presses = 0, False, 0
+        unknown, remeasured, x_presses, gem_misses = 0, False, 0, 0
         for _ in range(20):
             name, img = self.screen()
             if name in targets:
@@ -718,6 +721,19 @@ class Bot:
                     self.tap_tpl("btn_return_home", "return_home", img, wait=2)
             elif name in ("scout", "battle"):
                 self.end_battle(img)
+            elif name == "gem_buy":
+                x = gem_offer_close_point(img, self.t, self.c)
+                if x and self.confirmed("gem_buy", img):
+                    self.emit("log", "The game offered to buy missing loot with gems; closing "
+                                     "that offer with its X (nothing bought)")
+                    self.d.tap(*x, wait=1.2)
+                else:
+                    gem_misses += 1
+                    if gem_misses >= 3:
+                        raise self.stuck("A 'You need more ...' gem offer is open but its X "
+                                         "wasn't clearly found. Close it yourself; never press "
+                                         "its gem button.", img)
+                    self.wait(1.0)
             elif name == "upgrade":
                 self.d.tap(*self.c.p("upgrade_close"), wait=1, allow=True)
             elif name in ("builder", "bb_builder"):
