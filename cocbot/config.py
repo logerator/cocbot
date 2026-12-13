@@ -166,18 +166,15 @@ def load(path: Path = CONFIG_PATH) -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coords", {})
     cfg.setdefault("stop_after", {"walls": 0, "minutes": 0})  # 0 = keep going
-    from .schedule import DEFAULTS as SCHEDULE_DEFAULTS, parse_clock
+    from .schedule import DEFAULTS as SCHEDULE_DEFAULTS, REMOVED as SCHEDULE_REMOVED, parse_clock
     sch = cfg.get("schedule") or {}
     cfg["schedule"] = sch
     for k, v in SCHEDULE_DEFAULTS.items():
         sch.setdefault(k, v)
+    for k in SCHEDULE_REMOVED:
+        sch.pop(k, None)
     parse_clock(sch["stop_at"])      # refuse a bad time at load, not mid-run
-    # building/hero/lab upgrades were taken out: keep what their rest settings said
-    up = cfg.pop("upgrades", None) or {}
-    if "rest_when_full" in up or "rest_when_busy" in up:
-        sch["rest_when_full"] = bool(up.get("rest_when_full", up.get("rest_when_busy")))
-    if "max_rest_minutes" in up:
-        sch["full_rest_minutes"] = up["max_rest_minutes"]
+    cfg.pop("upgrades", None)        # building/hero/lab upgrades were taken out
     cfg.pop("mode", None)   # an early builder base build had a mode switch: the bot now
                             # farms whichever village it is started in
     bb = cfg.setdefault("builder_base", {})
