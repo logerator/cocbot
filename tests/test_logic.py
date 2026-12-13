@@ -2635,3 +2635,47 @@ def test_multiplayer_opening_just_after_the_wait_is_used(templates, monkeypatch)
         return real(target, timeout, poll)
     b.wait_for = wait_for
     assert b._open_scouting() is not None and dev.state == "scout"
+
+
+class _StarBonusScreens:
+    """logan's village with the "Star Bonus received!" popup (Claim button) over it: the
+    Battle button still shows through, which once left the bot pressing Battle in vain."""
+
+    def __init__(self):
+        import cv2
+        self.popup = cv2.imread(str(FIXTURES / "star_bonus_claim.jpg"))
+        self.home = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+        self.open, self.taps = True, []
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        return self.popup if self.open else self.home
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((x, y))
+        if 690 < x < 920 and 675 < y < 755:      # Claim
+            self.open = False
+
+
+def test_village_star_bonus_popup_is_recognised_not_home():
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    bot = _bot(real, _StarBonusScreens())
+    assert bot.screen()[0] == "star_bonus"
+
+
+def test_village_star_bonus_popup_gets_claimed():
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    dev = _StarBonusScreens()
+    assert _bot(real, dev).go_home() == "home"
+    assert len(dev.taps) == 1 and not dev.open
+
+
+def test_builder_base_star_bonus_is_not_taken_for_the_village_one():
+    import cv2
+    from cocbot.vision import find_one
+    img = cv2.imread(str(FIXTURES / "bb_star_bonus.png"))
+    t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    assert not find_one(img, t.get("star_bonus"), 0.75)
+    assert not find_one(img, t.get("btn_claim"), 0.75)
