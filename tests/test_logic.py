@@ -2631,3 +2631,39 @@ def test_loot_is_not_read_from_a_village_frame_mid_scouting(templates):
     dev.screenshot = lambda: frames.pop() if frames else real()
     img, base = b.read_scouted_loot()
     assert base.gold > 0 and base.elixir > 0 and not frames
+
+
+def test_open_scouting_carries_on_when_already_scouting(templates):
+    """logan, 2026-12-13 13:18: stopped with "Multiplayer didn't show" while scouting."""
+    dev = sim.SimDevice(seed=3)
+    b = _bot(templates, dev)
+    b.go_home()
+    assert b._open_scouting() is not None     # a real scouting screen with a base
+    taps = []
+    real_tap = dev.tap
+    dev.tap = lambda x, y, wait=None, **k: (taps.append((x, y)), real_tap(x, y, wait))
+    assert b._open_scouting() is not None and dev.state == "scout" and not taps
+
+
+def test_open_scouting_carries_on_from_multiplayer(templates):
+    """logan, 2026-12-13 13:29: Multiplayer was open when the bot stopped."""
+    dev = sim.SimDevice(seed=3)
+    b = _bot(templates, dev)
+    dev.state = "multiplayer"
+    assert b._open_scouting() is not None and dev.state == "scout"
+
+
+def test_open_scouting_takes_scouting_right_after_battle(templates):
+    """Multiplayer went by between looks: the scouting screen after Battle is fine too."""
+    dev = sim.SimDevice(seed=3)
+    b = _bot(templates, dev)
+    b.go_home()
+    real_tap = dev.tap
+
+    def tap(x, y, wait=None, **k):
+        real_tap(x, y, wait)
+        if dev.state == "multiplayer":      # the game moves on before the bot looks
+            dev.tap = real_tap
+            b.tap_find_match(dev.screenshot())
+    dev.tap = tap
+    assert b._open_scouting() is not None and dev.state == "scout"

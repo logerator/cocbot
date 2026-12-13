@@ -858,6 +858,17 @@ class Bot:
         hit = min(left, key=lambda h: h[0])[:2] if left else self.c.p("find_match")
         self.d.tap(*hit, wait=1.5)
 
+    def _wait_past_battle(self, timeout: float):
+        """After Battle: wait for Multiplayer, or the scouting screen if the game is already
+        there. Returns (name, screenshot), or (None, None) when neither showed."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            name, img = self.screen()
+            if name in ("multiplayer", "scout"):
+                return name, img
+            self.wait(1.0)
+        return None, None
+
     def _open_scouting(self):
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
         if the game ended up back on the village (a press it ignored)."""
@@ -866,10 +877,25 @@ class Bot:
             name, shot = self.screen()
             if name in COVERING_POPUPS:  # e.g. Star Bonus received!: Claim it first
                 self.go_home()
-            self.tap_tpl("btn_attack", "attack_button", wait=1.5)
-            img = self.wait_for("multiplayer", timeout=6)
-            if img is not None:
+                name, shot = self.screen()
+            if name == "scout":        # already past Battle: carry on from here
+                log.info("Already on the scouting screen")
+                return shot
+            if name == "multiplayer":
+                img = shot
                 break
+            # Press Battle only where its button is seen: its fixed spot is End Battle on
+            # the scouting screen.
+            hit = find_one(shot, self.t.get("btn_attack"), self.thr()) if name == "home" else None
+            if hit:
+                self.d.tap(*hit, wait=1.5)
+            name, img = self._wait_past_battle(timeout=10)
+            if name == "scout":
+                log.info("The game went straight on to scouting")
+                return img
+            if name == "multiplayer":
+                break
+            img = None
             name, shot = self.screen()
             if name in COVERING_POPUPS and name != "notify_popup" or name == "unknown":
                 # e.g. the Star Bonus crate came in after Battle was pressed (its "Tap!"
