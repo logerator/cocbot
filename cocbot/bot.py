@@ -99,6 +99,9 @@ CONFIRM_THRESHOLD = 0.9
 
 # The star bonus crate's middle, this many px (1600x900) below its "Tap!" label.
 REWARD_CRATE_BELOW = 280
+# Presses of Battle before giving up on reaching Multiplayer.
+BATTLE_PRESSES = 5
+
 REWARD_CRATE_TAPS = 4  # taps that open it, done in a row
 # The "Tap!" label blinks off about every second; the bar of rolling pins under the crate
 # stays. The crate's middle is this many px (1600x900) above the bar's middle.
@@ -451,6 +454,20 @@ class Bot:
             log.exception("Could not save stuck screenshot")
         where = f" Screenshot saved to {path}." if path else ""
         return RuntimeError(f"{what} Stopped instead of tapping blindly.{where}")
+
+    def _save_shot(self, img, name: str) -> str | None:
+        """Keep a screen as screenshots/<name>_<date>_<time>.png, to send in."""
+        try:
+            import cv2
+            from pathlib import Path
+            out = Path(__file__).resolve().parent.parent / "screenshots"
+            out.mkdir(exist_ok=True)
+            path = out / f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.png"
+            cv2.imwrite(str(path), img)
+            return str(path)
+        except Exception:
+            log.exception("Could not save a screenshot")
+            return None
 
     def _remeasure(self) -> bool:
         """Measure the game window again (it may have been moved, resized or redrawn)."""
@@ -914,7 +931,10 @@ class Bot:
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
         if the game ended up back on the village (a press it ignored)."""
         img = None
-        for attempt in range(3):  # a tap right after the builder menu closes is sometimes ignored
+        # A tap right after the builder menu closes is sometimes ignored, and logan has had
+        # three presses in a row come to nothing on a plain village: keep pressing while
+        # the village is plainly there, waiting a little longer each time.
+        for attempt in range(BATTLE_PRESSES):
             name, shot = self.screen()
             if name in COVERING_POPUPS:  # e.g. Star Bonus received!: Claim it first
                 self.go_home()
@@ -925,10 +945,13 @@ class Bot:
             # Only on the Battle button itself: its spot is End Battle on the scouting screen.
             hit = find_one(shot, self.t.get("btn_attack"), self.thr()) if name == "home" else None
             if hit:
+                if attempt:
+                    self.emit("log", f"Battle didn't open Multiplayer; pressing it again "
+                                     f"({attempt + 1}/{BATTLE_PRESSES})")
                 self.d.tap(*hit, wait=1.5)
             else:
                 self.wait(1.0)
-            img = self.wait_for("multiplayer", timeout=10)
+            img = self.wait_for("multiplayer", timeout=10 + 3 * attempt)
             if img is not None:
                 break
             name, shot = self.screen()
@@ -940,6 +963,12 @@ class Bot:
             if name in COVERING_POPUPS or name == "unknown":
                 # e.g. the Star Bonus crate came in after Battle was pressed (its "Tap!"
                 # blinks, so it can also read as unknown): clear it, then Battle again
+                if name == "unknown" and not getattr(self, "_battle_unknown_saved", False):
+                    # if this is a Multiplayer screen the bot doesn't know, this is the picture
+                    self._battle_unknown_saved = True
+                    path = self._save_shot(shot, "battle_pressed_unknown")
+                    self.emit("log", "After pressing Battle the screen wasn't recognised"
+                                     + (f" (screenshot: {path})" if path else ""))
                 self.go_home()
             elif name == "home" and attempt > 0:
                 self.clear_popup(shot)   # a popup over the village can swallow the tap
