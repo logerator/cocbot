@@ -400,6 +400,9 @@ class BuilderBase:
             img = b.wait_for("bb_match", timeout=6)
             if img is None:
                 name, shot = b.screen()
+                if name in ("star_bonus", "bb_star_bonus", "reward_crate", "reward_done"):
+                    b.go_home("bb_home")  # a Star Bonus popup: collect it, then Battle again
+                    continue
                 if name == "notify_popup" or (name == "bb_home" and attempt > 0):
                     # a popup over the builder base swallows the tap while Battle still shows
                     # through the dim: Not now / its close X, then Battle again

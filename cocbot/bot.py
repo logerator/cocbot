@@ -53,6 +53,7 @@ SCREENS = [
     ("shop", "shop_window"),       # never wanted: closed with its own X if it shows up
     ("reward_crate", "reward_tap"),     # star bonus crate: "Tap!" above it until it opens
     ("reward_done", "btn_continue"),    # what the crate held: press Continue
+    ("star_bonus", "star_bonus"),       # village "Star Bonus received!" popup: press Claim
     ("bb_star_bonus", "bb_star_bonus"), # builder base "Star Bonus!" popup: press its Okay
     ("notify_popup", "notify_popup"),   # "Notifications" (All Builders are busy...): Not now
     ("multiplayer", "btn_find_match"),
@@ -90,6 +91,17 @@ CONFIRM_THRESHOLD = 0.9
 # The star bonus crate's middle, this many px (1600x900) below its "Tap!" label.
 REWARD_CRATE_BELOW = 280
 REWARD_CRATE_TAPS = 4  # taps that open it, done in a row
+
+# Star Bonus popups and the button that collects each: pressed only once the popup's title
+# matched and the button itself matches strongly (a green button alone looks like others).
+STAR_BONUS_BUTTONS = {
+    "star_bonus": ("btn_claim", "Village Star Bonus received; pressing Claim"),
+    "bb_star_bonus": ("bb_star_bonus_okay", "Builder base Star Bonus collected; pressing Okay"),
+}
+# Popups that can cover the home screen (Battle still shows through the dim). go_home
+# clears each of them.
+COVERING_POPUPS = ("star_bonus", "bb_star_bonus", "notify_popup", "reward_crate",
+                   "reward_done")
 
 # "No walls left" needs this many wall passes in a row without a Wall row, and is never
 # concluded while the last Wall row read showed at least WALLS_SEEN_NOT_DONE walls: a
@@ -612,10 +624,11 @@ class Bot:
                                          "its close X was found.", img)
                     self.wait(1.0)
                 continue
-            if name == "bb_star_bonus":
-                ok = find_one(img, self.t.get("bb_star_bonus_okay", warn=False), CONFIRM_THRESHOLD)
+            if name in STAR_BONUS_BUTTONS:
+                button, msg = STAR_BONUS_BUTTONS[name]
+                ok = find_one(img, self.t.get(button, warn=False), CONFIRM_THRESHOLD)
                 if ok:
-                    self.emit("log", "Builder base Star Bonus collected; pressing Okay")
+                    self.emit("log", msg)
                     self.d.tap(*ok, wait=1.2)
                 else:
                     self.wait(1.0)  # the button pops in after the title
@@ -801,6 +814,9 @@ class Bot:
         if the game ended up back on the village (a press it ignored)."""
         img = None
         for attempt in range(3):  # a tap right after the builder menu closes is sometimes ignored
+            name, shot = self.screen()
+            if name in COVERING_POPUPS:  # e.g. Star Bonus received!: Claim it first
+                self.go_home()
             self.tap_tpl("btn_attack", "attack_button", wait=1.5)
             img = self.wait_for("multiplayer", timeout=6)
             if img is not None:
