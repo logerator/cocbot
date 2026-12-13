@@ -2792,3 +2792,43 @@ def test_battle_press_clears_a_crate_that_came_in_late():
     bot.tap_find_match = find_match
     assert bot._open_scouting() is not None
     assert dev.crate_taps == 4 and dev.state == "scout"
+
+
+class _EndsAtHome:
+    """A battle that ends straight onto the village home screen on End Battle's last look
+    (logan's stop of 2026-12-13: "the battle didn't end" with home on screen)."""
+
+    def __init__(self, battle_looks: int):
+        import cv2
+        self.battle = _RewardScreens(shows=0).plain
+        self.home = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+        self.looks, self.taps = battle_looks, []
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        self.looks -= 1
+        return self.battle if self.looks >= 0 else self.home
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((x, y))
+
+
+def test_end_battle_that_lands_home_on_the_last_look_is_not_stuck():
+    dev = _EndsAtHome(battle_looks=9)    # the first press, then 8 looks: home only after
+    bot = _real_bot(dev)
+    bot.end_battle()                      # no "battle didn't end" stop
+
+
+def test_end_battle_still_stops_when_the_battle_really_stays(monkeypatch):
+    dev = _EndsAtHome(battle_looks=10_000)
+    bot = _real_bot(dev)
+    monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
+    with pytest.raises(RuntimeError, match="Screens seen: battle, battle"):
+        bot.end_battle()
+
+
+def test_results_wait_ends_when_already_home():
+    bot = _real_bot(_EndsAtHome(battle_looks=2))
+    assert bot.wait_results(timeout=30) == "home"

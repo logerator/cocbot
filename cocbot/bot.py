@@ -520,8 +520,10 @@ class Bot:
         # It's the dialog we just opened, and the spot is mid-map, away from the Shop.
         blind_okays = 0
         home_reads = 0
+        seen = []
         for attempt in range(8):
             name, img = self.screen()
+            seen.append(name)
             if name == "results":
                 return
             # A single "home" read right after End Battle has turned out to be a
@@ -546,9 +548,19 @@ class Bot:
                 press_end(img)  # no dialog after a while: the first press didn't register
             else:
                 self.wait(1.0)
+        # The battle may have ended on the last look: logan's stop of 2026-12-13 saved the
+        # village home screen. Look a few more times before calling it stuck.
+        if self.back_home():
+            self.emit("log", "The battle ended (back on the home screen)")
+            return
         self.check_uncovered()
-        raise self.stuck("Pressed End Battle and Okay several times but the battle didn't end.",
-                         img)
+        raise self.stuck("Pressed End Battle and Okay several times but the battle didn't end. "
+                         f"Screens seen: {', '.join(seen)}.", img)
+
+    def back_home(self) -> bool:
+        """Whether the village home (or the multiplayer window over it) is really showing:
+        a strong match on 2 of up to 4 frames."""
+        return self.confirmed("home") or self.confirmed("multiplayer")
 
     def zoom_out(self) -> None:
         """Zoom fully out so the deployment edges in coords.py sit on the grass."""
@@ -1044,6 +1056,8 @@ class Bot:
                 return img
             if self.pick_reward(img):
                 continue
+            if name in ("home", "multiplayer") and self.back_home():
+                return "home"
             self.wait(1.0)
         return None
 
@@ -1121,6 +1135,10 @@ class Bot:
         if img is None:
             raise RuntimeError("Results screen never appeared")
         self.d.before_tap = None
+        if isinstance(img, str):   # already home: the results went by unseen
+            self.emit("log", "Back home before the results screen was seen: this battle's "
+                             "loot isn't counted", "warn")
+            return
         seconds = time.monotonic() - started
         won, img = self.read_results(img)
         self.tracker.record_attack(
