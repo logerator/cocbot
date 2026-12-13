@@ -2378,3 +2378,94 @@ def test_builder_base_star_bonus_is_not_taken_for_the_village_one():
     t = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
     assert not find_one(img, t.get("star_bonus"), 0.75)
     assert not find_one(img, t.get("btn_claim"), 0.75)
+
+
+def _crate_without_label():
+    """logan's star bonus crate in the half second its blinking "Tap!" is off."""
+    import cv2
+    img = cv2.imread(str(FIXTURES / "reward_crate_pins.jpg"))
+    img[150:205, 715:835] = img[150:205, 600:720]   # paint the label over with the wall
+    return img
+
+
+def test_star_bonus_crate_is_known_while_tap_blinks_off():
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    import cv2
+    with_label = cv2.imread(str(FIXTURES / "reward_crate_pins.jpg"))
+
+    class Dev:
+        def __init__(self, img):
+            self.img = img
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return self.img
+    assert _bot(real, Dev(with_label)).screen()[0] == "reward_crate"
+    assert _bot(real, Dev(_crate_without_label())).screen()[0] == "reward_crate"
+
+
+def test_crate_is_tapped_by_its_pin_bar_when_tap_is_off():
+    import cv2
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    crate, home = _crate_without_label(), cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+
+    class Dev:
+        taps = []
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return home if len(self.taps) >= 4 else crate
+
+        def tap(self, x, y, wait=None, allow=False):
+            self.taps.append((x, y))
+    dev = Dev()
+    assert _bot(real, dev).go_home() == "home"
+    assert len(dev.taps) == 4
+    for x, y in dev.taps:                       # on the crate, not the "Tap!" spot or table
+        assert 650 < x < 930 and 330 < y < 560
+
+
+def test_battle_press_clears_a_crate_that_came_in_late():
+    """Claim -> village for two frames -> the crate: Battle must not give up on it."""
+    import cv2
+    import numpy as np
+    from cocbot.bot import Bot
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    crate = _crate_without_label()
+    home = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+    mp = cv2.imread(str(FIXTURES / "multiplayer_th1.jpg"))
+
+    class Dev:
+        state, crate_taps, taps = "crate", 0, []
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return {"crate": crate, "home": home, "mp": mp}[self.state]
+
+        def tap(self, x, y, wait=None, allow=False):
+            self.taps.append((x, y))
+            if self.state == "crate":
+                self.crate_taps += 1
+                if self.crate_taps == 4:
+                    self.state = "home"
+            elif self.state == "home":
+                self.state = "mp"
+    dev = Dev()
+    bot = _bot(real, dev)
+    scout = np.full((900, 1600, 3), 70, np.uint8)
+    _paste(scout, real.get("btn_next")[0], 1300, 700)
+    crate_shot = {"scout": scout}
+    Dev.screenshot = lambda self: {"crate": crate, "home": home, "mp": mp,
+                                   **crate_shot}[self.state]
+
+    def find_match(img):
+        dev.state = "scout"
+    bot.tap_find_match = find_match
+    assert bot._open_scouting() is not None
+    assert dev.crate_taps == 4 and dev.state == "scout"
