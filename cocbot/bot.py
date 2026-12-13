@@ -946,7 +946,7 @@ class Bot:
     def _open_scouting(self):
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
         if the game ended up back on the village (a press it ignored)."""
-        img = None
+        img, seen = None, []
         # A tap right after the builder menu closes is sometimes ignored, and logan has had
         # three presses in a row come to nothing on a plain village: keep pressing while
         # the village is plainly there, waiting a little longer each time.
@@ -971,6 +971,9 @@ class Bot:
             if img is not None:
                 break
             name, shot = self.screen()
+            seen.append(f"press {attempt + 1}: " + (name if hit else f"{name} (not pressed)"))
+            log.info("Battle press %d of %d: Multiplayer didn't show, now on %s",
+                     attempt + 1, BATTLE_PRESSES, name)
             if name == "scout":
                 return shot
             if name == "multiplayer":   # it opened just as the wait ran out
@@ -991,7 +994,8 @@ class Bot:
             elif name != "home":
                 break
         if img is None:
-            raise self.stuck("Pressed Battle but the Multiplayer screen didn't show.")
+            raise self.stuck("Pressed Battle but the Multiplayer screen didn't show ("
+                             + ", ".join(seen) + ").")
         self.tap_find_match(img)
         end = time.monotonic() + 25
         seen = {"home": 0, "multiplayer": 0}
