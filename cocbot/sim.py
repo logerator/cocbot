@@ -52,6 +52,10 @@ BUTTONS = {
     "btn_return_home":   ("return_home", (280, 70), (60, 170, 60), "RETURN HOME"),
     "shop_window":       ((800, 170), (360, 60), (40, 120, 200), "SHOP"),
     "shop_x":            ("shop_close", (60, 60), (40, 40, 210), "X"),
+    # "You need more Elixir / Buy the missing ...?" with its gem button and its own X
+    "gem_buy_dialog":    ((800, 292), (320, 40), (90, 90, 90), "NEED MORE"),
+    "gem_buy_close":     ((1075, 303), (48, 48), (30, 30, 220), "x"),
+    "gem_buy_gems":      ((800, 553), (250, 110), (60, 200, 120), "435 GEMS"),
     # builder base
     "bb_btn_attack":     ("bb_attack_button", (150, 70), (200, 90, 40), "BB GO"),
     "bb_btn_find_now":   ("bb_find_now", (240, 80), (0, 170, 120), "FIND NOW"),
@@ -89,6 +93,7 @@ SCREEN_BUTTONS = {
     "end_confirm": ["btn_surrender", "btn_okay"],
     "results": ["btn_return_home"],
     "shop": ["shop_window", "shop_x"],
+    "gem_offer": ["upgrade_window", "upgrade_x", "gem_buy_dialog", "gem_buy_close", "gem_buy_gems"],
     "blank": [],
 }
 
@@ -208,6 +213,9 @@ class SimDevice:
         self.wrong_upgrades = 0      # confirmed upgrades of something that isn't a wall
         self.missed: dict[str, int] = {}  # tests: button -> how many taps on it get ignored
         self.red_price = True        # the game draws an unaffordable Confirm price red
+        self.gem_offer = False       # tests: Confirm without the loot offers it for gems
+        self.gems_spent = 0          # taps on that offer's gem button (must stay 0)
+        self.keep_selection = False  # tests: closing a Wall dialog leaves the wall selected
         # builder base
         self.bb_storage = {"gold": 1_000_000, "elixir": 1_000_000}
         self.on_builder = start == "builder"  # on the builder base (start="builder")
@@ -428,11 +436,20 @@ class SimDevice:
                 self.wrong_upgrades += 1
             elif hit == "confirm" and self.storage[self.pending] >= 300_000:
                 self.storage[self.pending] -= 300_000
-            elif hit == "confirm":  # not enough loot: the game opens the Shop
-                self.state = "shop"
+            elif hit == "confirm":  # not enough loot: a gem offer, or the Shop
+                self.state = "gem_offer" if self.gem_offer else "shop"
                 return
-            if hit in ("confirm", "upgrade_x"):
+            if hit == "upgrade_x" and self.keep_selection and s == "wall_confirm":
+                self.state = "wall_selected"
+            elif hit in ("confirm", "upgrade_x"):
                 self.state = "home"
+        elif s == "gem_offer":
+            if hit == "gem_buy_gems":
+                self.gems_spent += 1
+                self.storage[self.pending] -= self.storage[self.pending]
+                self.state = "home"
+            elif hit == "gem_buy_close":
+                self.state = "wall_confirm"  # back to the Wall dialog behind it
         elif s in ("scout", "battle"):
             if hit == "btn_next" and s == "scout":
                 self._new_base()
@@ -520,7 +537,7 @@ class SimDevice:
             img[y:y + h, x:x + w] = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
         if s == "wall_selected":     # "Wall (Level N)" label over the selected wall
             _paste(img, _wall_word(1.8), (500, 650))
-        if s == "wall_confirm":      # "Upgrade Wall to Level N?" title
+        if s in ("wall_confirm", "gem_offer"):  # "Upgrade Wall to Level N?" title
             _paste(img, _wall_word(2.0), (800, 70))
             if self.red_price and self.storage[self.pending] < 300_000:
                 cv2.rectangle(img, (1050, 790), (1180, 814), (110, 140, 230), -1)  # red price
@@ -537,7 +554,7 @@ def make_templates(folder: str | Path) -> Path:
         if not name.startswith(("btn_", "train_window", "builder_window", "builder_wall",
                                 "shop_window", "upgrade_window", "bb_btn_", "bb_stage", "bb_battle",
                                 "bb_elixir_cart", "bb_cart_window", "bb_star",
-                                )):
+                                "gem_buy_dialog", "gem_buy_close")):
             continue
         img = np.full((H, W, 3), MAP_BG, np.uint8)
         _draw_button(img, name)

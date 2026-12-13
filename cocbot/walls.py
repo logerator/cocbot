@@ -42,6 +42,40 @@ LIST_AREA = (1175, 60, 425, 740)   # the builder list, for telling whether it st
 # there isn't enough loot; pressing Confirm then only opens the Shop.
 CONFIRM_PRICE_AREA = (1040, 785, 1190, 818)
 RED_PRICE_SHARE = 0.1  # measured: red price ~0.24 of the area, white price 0
+# The same price as a number box for the digit templates (x, y, w, h), and the gold or
+# elixir icon right of it, which says what the dialog charges (logan's stuck screenshot,
+# 2026-12-13: "4 000 000" + elixir drop on a level 16 wall).
+CONFIRM_NUMBER_AREA = (1005, 782, 188, 40)
+CONFIRM_ICON_AREA = (1198, 782, 46, 46)
+# "You need more Gold/Elixir -- Buy the missing ... for <gems>?": what the game opens when
+# Confirm is pressed without enough loot. Its green button spends gems, so it is never
+# tapped: only the dialog's red X (gem_buy_close.png, or this far from the title's
+# middle, 1600x900) and then the upgrade dialog's X behind it.
+GEM_OFFER = "gem_buy_dialog"
+GEM_OFFER_CLOSE = "gem_buy_close"
+GEM_OFFER_X_FROM_TITLE = (275, 11)
+GEM_OFFER_THRESHOLD = 0.85
+GEM_OFFER_WAIT = 1.5  # the dialog pops in a moment after Confirm
+
+
+def gem_offer_close_point(img, templates, coords, thr: float = GEM_OFFER_THRESHOLD):
+    """Where to tap to close a "You need more ..." gem offer on `img`, or None if none shows.
+
+    Only its red X: matched by template inside the dialog's title row, else the fixed
+    offset from the title. Never anywhere near the gem button below the text."""
+    title = find_one(img, templates.get(GEM_OFFER, warn=False), thr)
+    if not title:
+        return None
+    tx, ty = title
+    dx, dy = coords.scale(*GEM_OFFER_X_FROM_TITLE)
+    # look for the X only right of the title and within its row
+    rw, rh = coords.scale(200, 70)
+    x0, y0 = max(0, tx + dx - rw // 2), max(0, ty + dy - rh // 2)
+    part = crop(img, (x0, y0, rw, rh))
+    hit = find_one(part, templates.get(GEM_OFFER_CLOSE, warn=False), thr) if part.size else None
+    if hit:
+        return x0 + hit[0], y0 + hit[1]
+    return tx + dx, ty + dy
 
 # What differs between the village's builder menu and the builder base's: the same game UI,
 # but the builder base's templates ship in templates/ (cut from logan's screenshots,
@@ -418,6 +452,81 @@ class WallUpgrader:
     def _close_dialog(self) -> None:
         self.d.tap(*self.c.p(self.ui["upgrade_close"]), wait=1.0, allow=True)
 
+    def _gem_offer(self, img=None):
+        """Where the X of a "You need more ..." gem offer is, or None if none shows."""
+        img = self.d.screenshot() if img is None else img
+        return gem_offer_close_point(img, self.t, self.c)
+
+    def _escape_gem_offer(self, thr: float, wait: float = 0.0) -> bool:
+        """If the game offers to buy missing loot with gems (now, or within `wait` s), close
+        that offer with its X, then the Wall upgrade dialog behind it. Never taps the gem
+        button. True if an offer was there."""
+        if not self._poll(lambda: self._gem_offer() is not None, wait):
+            return False
+        path = self._debug_shot("gem_offer")
+        for _ in range(3):
+            x = self._gem_offer()
+            if x is None:
+                break
+            self.d.tap(*x, wait=1.0)
+        if self._gem_offer() is not None:
+            self.note("Walls: the game offered to buy the missing loot with gems and its X "
+                      "didn't close it. Stopped walls; nothing was bought"
+                      f"{self._shot_note(path)}")
+            return True
+        for _ in range(2):  # then the Wall dialog it came from, verified first
+            img = self.d.screenshot()
+            if not (find_one_scaled(img, self.t.get(self.ui["upgrade_window"], warn=False), thr)
+                    or self._says_wall(self.ui["title_area"], img)):
+                break
+            self._close_dialog()
+        self.note("Walls: not enough loot for the next wall, and the game offered the rest "
+                  "for gems. Closed that (nothing bought) and stopped walls until the next "
+                  f"round{self._shot_note(path)}")
+        return True
+
+    def _dialog_charge(self, img=None):
+        """What the open village Wall dialog's Confirm charges: (price, "gold"/"elixir"),
+        either part None when it can't be told (unreadable number, icon not clear)."""
+        if self.ui is not VILLAGE_UI:
+            return None, None  # the builder base dialog's spots aren't measured for this
+        import numpy as np
+        img = self.d.screenshot() if img is None else img
+        tess = self.cfg["connection"].get("tesseract_cmd")
+        x, y = self.c.scale(*CONFIRM_NUMBER_AREA[:2])
+        w, h = self.c.scale(*CONFIRM_NUMBER_AREA[2:])
+        try:
+            price = read_number(img, (x, y, w, h), tess, self.t) or None
+        except RuntimeError:  # no digit templates and no Tesseract
+            price = None
+        x, y = self.c.scale(*CONFIRM_ICON_AREA[:2])
+        w, h = self.c.scale(*CONFIRM_ICON_AREA[2:])
+        roi = crop(img, (x, y, w, h)).astype(np.int16)
+        res = None
+        if roi.size:
+            b, g, r = roi[..., 0], roi[..., 1], roi[..., 2]
+            gold = ((r - b > 60) & (g - b > 40) & (r > 100)).mean()     # yellow
+            elixir = ((r - g > 40) & (b - g > 40) & (r > 60)).mean()   # purple / pink
+            if max(gold, elixir) > 0.08:
+                res = "gold" if gold > elixir else "elixir"
+        return price, res
+
+    def _short_of(self, have: Loot, pay: str, img=None) -> str | None:
+        """Why Confirm must not be pressed for loot reasons (None = fine to press): the
+        dialog's price is more than storage holds of what it charges, or would take it
+        below the keep amount."""
+        price, res = self._dialog_charge(img)
+        res = res or pay
+        if not price:
+            return None
+        left = getattr(have, res) - price
+        if left < 0:
+            return (f"the next wall costs {price:,} {res} and there is only "
+                    f"{getattr(have, res):,}")
+        if left < self.w.get(f"keep_{res}", 0):
+            return f"the next wall costs {price:,} {res}, more than there is above keep_{res}"
+        return None
+
     def _pick(self, use: list[str], have: Loot) -> str | None:
         """Which resource to pay with: the one whose turn it is (resource: alternate), else
         gold first, skipping one the row's price would take below its keep amount."""
@@ -508,45 +617,72 @@ class WallUpgrader:
                 self.note(f"Walls: the next wall costs {self.row_price:,}, more than there is "
                           "to spend above the keep amounts")
                 break
-            btn, tpl = self._find_upgrade([pay] + [r for r in use if r != pay], thr)
-            if not btn:
-                path = self._debug_shot("no_upgrade")
-                self.note("Walls: a wall is selected but its Upgrade button wasn't found"
-                          f"{self._shot_note(path)}")
-                break  # the wall just stays selected; go_home doesn't mind
-            # Only ever confirm an upgrade whose dialog title says Wall. Anything else
-            # (a mis-tapped building) gets closed. The fixed Confirm point is the gold
-            # one; the Hammer (magic item) Confirm next to it is never tapped.
-            self.d.tap(*btn, wait=1.0)
-            if not self._poll(lambda: self._says_wall(self.ui["title_area"]), DIALOG_TIMEOUT / 2):
-                if tpl and find_one_scaled(self.d.screenshot(), tpl, thr, scales=BUTTON_SCALES):
-                    log.info("Walls: no dialog yet and Upgrade is still there, tapping it again")
-                    self.d.tap(*btn, wait=1.0)
-            if not self._poll(lambda: self._says_wall(self.ui["title_area"]), DIALOG_TIMEOUT / 2):
-                path = self._debug_shot("not_wall_dialog")
-                self.note("Walls: no Wall upgrade dialog showed, so nothing was confirmed"
-                          f"{self._shot_note(path)}")
-                if find_one_scaled(self.d.screenshot(), self.t.get(self.ui["upgrade_window"], warn=False),
-                                   thr):
-                    self._close_dialog()
+            # Each resource the wall takes, the chosen one first: a dialog that charges more
+            # than storage holds is closed and the other one tried (an elixir-only shortfall
+            # can still be a gold upgrade).
+            order = [pay] + [r for r in use if r != pay]
+            ready, why = False, None
+            for i, res in enumerate(order):
+                btn, tpl = self._find_upgrade([res] + [r for r in use if r != res], thr)
+                if not btn and why:  # closing the dialog also let go of the wall
+                    self.note(f"Walls: not enough loot for the next wall ({why}), so walls "
+                              "stop until the next round")
+                    break
+                if not btn:
+                    path = self._debug_shot("no_upgrade")
+                    self.note("Walls: a wall is selected but its Upgrade button wasn't found"
+                              f"{self._shot_note(path)}")
+                    break  # the wall just stays selected; go_home doesn't mind
+                # Only ever confirm an upgrade whose dialog title says Wall. Anything else
+                # (a mis-tapped building) gets closed. The fixed Confirm point is the gold
+                # one; the Hammer (magic item) Confirm next to it is never tapped.
+                self.d.tap(*btn, wait=1.0)
+                if not self._poll(lambda: self._says_wall(self.ui["title_area"]), DIALOG_TIMEOUT / 2):
+                    if tpl and find_one_scaled(self.d.screenshot(), tpl, thr, scales=BUTTON_SCALES):
+                        log.info("Walls: no dialog yet and Upgrade is still there, tapping it again")
+                        self.d.tap(*btn, wait=1.0)
+                if not self._poll(lambda: self._says_wall(self.ui["title_area"]), DIALOG_TIMEOUT / 2):
+                    path = self._debug_shot("not_wall_dialog")
+                    self.note("Walls: no Wall upgrade dialog showed, so nothing was confirmed"
+                              f"{self._shot_note(path)}")
+                    if find_one_scaled(self.d.screenshot(), self.t.get(self.ui["upgrade_window"], warn=False),
+                                       thr):
+                        self._close_dialog()
+                    break
+                self._wait(0.5)  # a Confirm tap while the dialog is still popping in gets ignored
+                img = self.d.screenshot()
+                # Not enough loot for this wall: Confirm would only offer the rest for gems.
+                why = ("its price is red" if self._price_is_red(img)
+                       else self._short_of(before, res, img))
+                if not why:
+                    ready = True
+                    break
+                self._close_dialog()
+                if i + 1 < len(order):
+                    log.info("Walls: not enough %s for this wall (%s); trying %s", res, why,
+                             order[i + 1])
+                    self._wait(0.5)
+                    continue
+                self.note(f"Walls: not enough loot for the next wall ({why}), so walls stop "
+                          "until the next round")
+            if not ready:
                 break
             dialog = self.t.get(self.ui["upgrade_window"], warn=False)
-            self._wait(0.5)  # a Confirm tap while the dialog is still popping in gets ignored
-            if self._price_is_red():
-                # Not enough loot for this wall: Confirm would only open the Shop.
-                self.note("Walls: not enough loot for the next wall (its price is red), "
-                          "so walls stop until the next round")
-                self._close_dialog()
-                break
             after, dropped = before, False
             for attempt in range(2):
                 confirm = find_one_scaled(self.d.screenshot(),
                                           self.t.get(self.ui["btn_confirm"], warn=False), thr)
                 self.d.tap(*(confirm or self.c.p(self.ui["upgrade_confirm"])), wait=1.0)
-                if self._close_shop(thr):
+                if self._close_shop(thr) or self._escape_gem_offer(thr, GEM_OFFER_WAIT):
+                    self._close_builder(thr)
                     return done
-                # Wait for the loot to come off (a lagging game takes a few seconds).
-                dropped = self._poll(lambda: self._dropped(before), DIALOG_TIMEOUT)
+                # Wait for the loot to come off (a lagging game takes a few seconds), and
+                # watch for a late gem offer meanwhile: Confirm is never pressed over one.
+                dropped = self._poll(lambda: self._gem_offer() is not None
+                                     or self._dropped(before), DIALOG_TIMEOUT)
+                if self._escape_gem_offer(thr):
+                    self._close_builder(thr)
+                    return done
                 after = self._settled_storage()
                 if dropped:
                     break
