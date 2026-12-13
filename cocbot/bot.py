@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 # Screen name -> template that only appears on that screen. Order matters:
 # the scouting screen also shows "End battle", so it is checked before battle.
 SCREENS = [
+    # "End Battle?" (Cancel / Okay) over a battle: first, since End Battle shows through
+    ("end_confirm", "end_battle_dialog"),
     ("results", "btn_return_home"),
     ("results", "bb_btn_return_home"),  # builder base versions, only if they look different
     ("scout", "btn_next"),
@@ -487,6 +489,18 @@ class Bot:
             self.tracker.pause()
             self.emit("status", "Stopped")
 
+    def confirm_end_battle(self, img) -> None:
+        """The "End Battle?" dialog is up: press its Okay (where btn_okay is seen, else its
+        measured spot; the dialog's title was recognised, so the spot is its Okay)."""
+        okay = find_one(img, self.t.get("btn_okay", warn=False), self.thr())
+        self._end_okays = getattr(self, "_end_okays", 0) + 1
+        if self._end_okays > 4:
+            self._end_okays = 0
+            raise self.stuck("The End Battle? dialog stayed open after pressing Okay 4 times.",
+                             img)
+        self.emit("log", "End Battle? dialog: pressing Okay")
+        self.d.tap(*(okay or self.c.p("end_battle_confirm")), wait=1.5)
+
     def end_battle(self, img=None) -> None:
         """Press "End Battle" (scouting) or "Surrender" (mid-battle), same spot.
 
@@ -501,7 +515,11 @@ class Bot:
                    or find_one(shot, self.t.get("btn_end_battle"), self.thr()))
             self.d.tap(*(hit or self.c.p("end_battle")), wait=1.2)
 
-        press_end(img)
+        self._end_okays = 0
+        if find_one(img, self.t.get("end_battle_dialog", warn=False), self.thr()):
+            self.confirm_end_battle(img)   # already asking: a tap behind it could close it
+        else:
+            press_end(img)
         # A tap can land while the dialog is still popping in and get ignored, so
         # keep checking until the battle is really over instead of tapping once.
         # The dialog after a star ("End Battle") isn't always the one btn_okay.png was
@@ -523,7 +541,9 @@ class Bot:
                 continue
             home_reads = 0
             okay = find_one(img, self.t.get("btn_okay", warn=False), self.thr())
-            if okay:
+            if name == "end_confirm":
+                self.confirm_end_battle(img)
+            elif okay:
                 self.emit("log", f"Pressing Okay (try {attempt + 1})")
                 self.d.tap(*okay, wait=1.5)
             elif blind_okays < 3 and attempt % 2 == 0:
@@ -679,7 +699,7 @@ class Bot:
                     self.d.tap(*hit, wait=2)
                 else:
                     self.tap_tpl("btn_return_home", "return_home", img, wait=2)
-            elif name in ("scout", "battle"):
+            elif name in ("scout", "battle", "end_confirm"):
                 self.end_battle(img)
             elif name == "gem_buy":
                 x = gem_offer_close_point(img, self.t, self.c)
@@ -1036,6 +1056,9 @@ class Bot:
             name, img = self.screen()
             if name == "results":
                 return img
+            if name == "end_confirm":
+                self.confirm_end_battle(img)
+                continue
             if self.pick_reward(img):
                 continue
             self.wait(1.0)
@@ -1056,6 +1079,8 @@ class Bot:
             name, img = self.screen()
             if name == "results":
                 return None
+            if name == "end_confirm":   # the battle is being ended already: finish that
+                return "End Battle? dialog open"
             if self.pick_reward(img):
                 still_since = time.monotonic()   # the cards hid the damage box meanwhile
                 last = None
@@ -1080,6 +1105,7 @@ class Bot:
         n = self._attacks.get(army.name, 0)
         self._attacks[army.name] = n + 1
         self._reward_picks = 0
+        self._end_okays = 0
         self.d.before_tap = self._guard_rewards
         try:
             self._fight(army, base, b, n, started)
@@ -1109,7 +1135,7 @@ class Bot:
 
         img = self.wait_results(timeout=b.get("max_seconds", 150))
         if img is None:
-            raise RuntimeError("Results screen never appeared")
+            raise self.stuck("The results screen never appeared after the battle.")
         self.d.before_tap = None
         seconds = time.monotonic() - started
         won, img = self.read_results(img)

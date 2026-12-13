@@ -2667,3 +2667,55 @@ def test_open_scouting_takes_scouting_right_after_battle(templates):
             b.tap_find_match(dev.screenshot())
     dev.tap = tap
     assert b._open_scouting() is not None and dev.state == "scout"
+
+
+class _EndBattleDialog:
+    """logan, 2026-12-13: "End Battle?" (Cancel / Okay) sat open for the rest of the battle.
+    Okay closes it to the results screen unless `ignore` taps are swallowed first."""
+
+    def __init__(self, ignore: int = 0):
+        import cv2
+        import numpy as np
+        self.dialog = cv2.imread(str(FIXTURES / "end_battle_dialog.jpg"))
+        real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+        self.results = np.full((900, 1600, 3), 60, np.uint8)
+        _paste(self.results, real.get("btn_return_home")[0], 800, 800)
+        self.open, self.ignore, self.taps = True, ignore, []
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        return self.dialog if self.open else self.results
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((x, y))
+        if 830 < x < 1070 and 510 < y < 610:     # Okay
+            if self.ignore:
+                self.ignore -= 1
+            else:
+                self.open = False
+
+
+def test_end_battle_dialog_is_recognised():
+    assert _real_bot(_EndBattleDialog()).screen()[0] == "end_confirm"
+
+
+def test_end_battle_presses_okay_on_an_open_dialog_and_not_end_battle():
+    dev = _EndBattleDialog(ignore=1)
+    _real_bot(dev).end_battle()
+    assert not dev.open and all(830 < x < 1070 for x, _ in dev.taps)
+
+
+def test_waiting_for_results_presses_okay_on_the_dialog():
+    dev = _EndBattleDialog()
+    assert _real_bot(dev).wait_results(timeout=10) is not None and not dev.open
+
+
+def test_end_battle_dialog_that_wont_close_stops_the_bot(monkeypatch):
+    dev = _EndBattleDialog(ignore=99)
+    bot = _real_bot(dev)
+    monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
+    with pytest.raises(RuntimeError, match="End Battle"):
+        bot.wait_results(timeout=60)
+    assert len(dev.taps) == 4

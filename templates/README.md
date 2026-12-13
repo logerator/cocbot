@@ -34,6 +34,7 @@ recognises, so a missing template means it stops instead of guessing.
 | `btn_end_battle.png` | "End Battle" button while scouting | detecting scouting/battle |
 | `btn_surrender.png` | "Surrender" button (same spot, once troops are down) | detecting a battle in progress |
 | `btn_okay.png` | "Okay" on the "Surrender?" dialog (optional) | confirming a surrender |
+| `end_battle_dialog.png` | **shipped with the bot**: the "End Battle?" title of the Cancel / Okay dialog (cut from logan's screenshot, 2026-12-13) | pressing its Okay instead of waiting out the battle; stops with a screenshot if it stays open |
 | `btn_close_x.png` .. `btn_close_x_3.png` | **shipped with the bot**: the game's red close X (builder panel size, My Army size, and the darker rimmed X on Settings) | **recovery**: on a screen the bot doesn't recognise, it presses a close X it clearly sees (strong match on 2 frames, red around it), at most twice, before stopping |
 | `gem_buy_dialog.png`, `gem_buy_close.png` | **shipped with the bot**: the "You need more" title of the gem offer the game shows when Confirm is pressed without enough loot, and that offer's red X | walls close the offer with its X (never its gem button) and then the Wall dialog |
 | `notify_popup.png`, `btn_not_now.png` | **shipped with the bot**: the "Notifications" title of the "All Builders are busy" popup and its Not now button | the bot presses Not now (or the popup's red X) |
