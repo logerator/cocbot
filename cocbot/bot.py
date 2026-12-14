@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import random
 import queue
 import threading
 import time
@@ -148,9 +149,8 @@ COVERING_POPUPS = ("star_bonus", "bb_star_bonus", "notify_popup", "reward_crate"
                    "reward_done")
 
 # "Pick a Reward!" (an event: three cards over the battle at 30%, 70% and 100% damage).
-# Which card to take the 1st, 2nd, 3rd time in a battle (battle.reward_picks overrides);
-# later ones take the last entry. logan, 2026-12-13: left, left, then far right.
-REWARD_PICKS = ("left", "left", "right")
+# Which card to take: logan, 2026-12-14: a random one each time the cards show (it was
+# left, left, then far right). battle.reward_picks, if set, still fixes the order.
 REWARD_SIDES = ("left", "middle", "right")
 REWARD_TRIES = 3   # taps on the card before giving up (it stopped the battle stuck)
 
@@ -205,6 +205,11 @@ def changed(a, b, tol: float = 3.0) -> bool:
 
 class UnsafeTap(RuntimeError):
     pass
+
+
+class StarEarned(Exception):
+    """Raised before a drop tap once the first star shows (battle.end_on_star): the
+    deployment stops there and the battle is ended."""
 
 
 WARN_WORDS = ("couldn't", "didn't", "missing", "no wall row", "stuck", "not enough",
@@ -973,7 +978,7 @@ class Bot:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             name, img = self.screen()
-            if name in ("multiplayer", "scout", "covered") or name in COVERING_POPUPS:
+            if name in ("multiplayer", "scout", "covered", "train") or name in COVERING_POPUPS:
                 return name, img   # a popup (the Star Bonus crate) is cleared by the caller
             self.wait(1.0)
         return None, None
@@ -987,6 +992,15 @@ class Bot:
             if attempt >= 3:  # a tap right after the builder menu closes is sometimes ignored
                 break
             name, shot = self.screen()
+            if name == "train":
+                # My Army, which current versions show after Find a Match, came in late
+                # (logan's log, 2026-12-14): press its Attack! as the Find a Match wait does
+                self.emit("log", "My Army is open; pressing its Attack!")
+                self.tap_tpl("btn_army_attack", "attack_confirm", shot, wait=1.5)
+                shot = self._wait_for_scouting()
+                if shot is not None:
+                    return shot
+                name, shot = self.screen()
             if name in COVERING_POPUPS or name == "covered":  # e.g. Star Bonus: Claim it first
                 self.go_home()
                 name, shot = self.screen()
@@ -1003,6 +1017,9 @@ class Bot:
                 self.d.tap(*hit, wait=1.5)
             attempt += 1
             name, img = self._wait_past_battle(timeout=10)
+            if name == "train":   # My Army: handled at the top of the loop, not a new press
+                attempt -= 1
+                continue
             if name in COVERING_POPUPS or name == "covered":
                 # the Star Bonus crate came in after Battle was pressed: clear it, and
                 # don't count that press, the crate swallowed it
@@ -1029,6 +1046,12 @@ class Bot:
         if img is None:
             raise self.stuck("Pressed Battle but the Multiplayer screen didn't show.")
         self.tap_find_match(img)
+        return self._wait_for_scouting()
+
+    def _wait_for_scouting(self):
+        """After Find a Match (or My Army's Attack!): the scouting screen's screenshot, or
+        None when the game went back to the village. Presses My Army's Attack! and Find a
+        Match again where they show."""
         end = time.monotonic() + 25
         seen = {"home": 0, "multiplayer": 0}
         while time.monotonic() < end:
@@ -1049,7 +1072,9 @@ class Bot:
                 log.info("Still on Multiplayer, pressing Find a Match again")
                 self.tap_find_match(shot)
                 seen["multiplayer"] = 0
-            if seen["home"] >= 3:
+            # 5 reads: My Army took over 5 s to come in once, and the village read through
+            # until then (logan's log, 2026-12-14 04:16)
+            if seen["home"] >= 5:
                 log.info("Back on the village instead of scouting; pressing Battle again")
                 return None
             self.wait(1.0)
@@ -1116,15 +1141,18 @@ class Bot:
                              self.t.get("reward_pick", warn=False), self.thr()))
 
     def reward_side(self, n: int) -> str:
-        """Which card the n-th pick (0 = first) of a battle takes."""
-        picks = self.settings()["battle"].get("reward_picks") or REWARD_PICKS
+        """Which card the n-th pick (0 = first) of a battle takes: a random one, unless
+        battle.reward_picks lists them."""
+        picks = self.settings()["battle"].get("reward_picks")
+        if not picks:
+            return random.choice(REWARD_SIDES)
         side = str(picks[min(n, len(picks) - 1)]).lower()
         if side not in REWARD_SIDES:
             raise ValueError(f"battle.reward_picks: {side!r} isn't one of {REWARD_SIDES}")
         return side
 
     def pick_reward(self, img=None) -> bool:
-        """If "Pick a Reward!" is up, tap the card for this pick (see REWARD_PICKS) and wait
+        """If "Pick a Reward!" is up, tap the card for this pick (see reward_side) and wait
         for the cards to go. Returns whether there was one. Only ever taps once the banner
         matched; if the cards stay after REWARD_TRIES taps, stops with a screenshot."""
         img = self.d.screenshot() if img is None else img
@@ -1145,9 +1173,18 @@ class Bot:
         raise self.stuck(f"Tapped the {side} reward card {REWARD_TRIES} times but "
                          "\"Pick a Reward!\" stayed up.", img)
 
+    def star_earned(self, img) -> bool:
+        return bool(find_one(crop(img, self.c.r("star_box")),
+                             self.t.get("star_earned", warn=False), self.thr()))
+
     def _guard_rewards(self) -> None:
-        """GuardedDevice.before_tap during a village battle."""
-        self.pick_reward()
+        """GuardedDevice.before_tap during a village battle. While troops are still going
+        down, a first star (end_on_star) stops the deployment: logan saw the bot carry on
+        dropping heroes and spells after the star instead of ending the battle."""
+        img = self.d.screenshot()
+        if getattr(self, "_deploying", False) and self.star_earned(img):
+            raise StarEarned
+        self.pick_reward(img)
 
     def wait_results(self, timeout: float):
         """wait_for("results"), picking any reward shown on the way (the 100% one comes
@@ -1186,9 +1223,7 @@ class Bot:
                 still_since = time.monotonic()   # the cards hid the damage box meanwhile
                 last = None
                 continue
-            if b.get("end_on_star", True) and find_one(
-                    crop(img, self.c.r("star_box")), self.t.get("star_earned", warn=False),
-                    self.thr()):
+            if b.get("end_on_star", True) and self.star_earned(img):
                 return "first star earned"
             now = progress_signature(img, self.c)
             if last is not None and changed(last, now):
@@ -1221,15 +1256,24 @@ class Bot:
         self.emit("status", f"Attacking ({army.strategy}"
                             + (f", from {side.replace('_', ' ')})" if army.strategy == "one_side"
                                else ")"))
-        attack.execute(self.d, self.c, steps, self.stop,
-                       tap_interval=config.range_setting(b, "tap_interval", attack.TAP_INTERVAL, top=5),
-                       cards=cards, empty=empty,
-                       max_extra=int(b.get("max_extra_drops", 60)),
-                       drag={"hold": float(b.get("drag_hold", attack.DRAG_HOLD)),
-                             "end_hold": float(b.get("drag_end_hold", attack.DRAG_END_HOLD))}
-                       if b.get("drag", True) else None)
+        self._deploying = bool(b.get("end_on_star", True))
+        try:
+            attack.execute(self.d, self.c, steps, self.stop,
+                           tap_interval=config.range_setting(b, "tap_interval", attack.TAP_INTERVAL,
+                                                             top=5),
+                           cards=cards, empty=empty,
+                           max_extra=int(b.get("max_extra_drops", 60)),
+                           drag={"hold": float(b.get("drag_hold", attack.DRAG_HOLD)),
+                                 "end_hold": float(b.get("drag_end_hold", attack.DRAG_END_HOLD))}
+                           if b.get("drag", True) else None)
+            reason = None
+        except StarEarned:
+            reason = "first star earned"
+            self.emit("log", "First star earned while deploying; the rest stays in the bar")
+        finally:
+            self._deploying = False
 
-        reason = self.watch_battle(b)
+        reason = reason or self.watch_battle(b)
         if reason:
             self.emit("log", f"Ending battle: {reason}")
             self.end_battle()
