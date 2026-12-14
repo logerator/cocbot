@@ -2719,3 +2719,67 @@ def test_end_battle_dialog_that_wont_close_stops_the_bot(monkeypatch):
     with pytest.raises(RuntimeError, match="End Battle"):
         bot.wait_results(timeout=60)
     assert len(dev.taps) == 4
+
+
+class _EndBattleIgnored:
+    """logan, 2026-12-13 21:02: End Battle taps didn't open "End Battle?", and the bot's
+    Okay taps at the dialog's spot landed on the battlefield ("No Spells left").
+    The first `ignore` End Battle taps do nothing; the next opens the dialog."""
+
+    def __init__(self, ignore: int):
+        import cv2
+        import numpy as np
+        self.battle = cv2.imread(str(FIXTURES / "battle_no_dialog.jpg"))
+        self.dialog = cv2.imread(str(FIXTURES / "end_battle_dialog.jpg"))
+        real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+        self.results = np.full((900, 1600, 3), 60, np.uint8)
+        _paste(self.results, real.get("btn_return_home")[0], 800, 800)
+        self.state, self.ignore, self.taps = "battle", ignore, []
+
+    def resolution(self):
+        return 1600, 900
+
+    def screenshot(self):
+        return getattr(self, self.state)
+
+    def tap(self, x, y, wait=None, allow=False):
+        self.taps.append((x, y))
+        if self.state == "battle" and x < 200 and 680 < y < 740:     # End Battle
+            if self.ignore:
+                self.ignore -= 1
+            else:
+                self.state = "dialog"
+        elif self.state == "dialog" and 830 < x < 1070 and 510 < y < 610:   # Okay
+            self.state = "results"
+
+
+def _okay_spot(tap):
+    return 830 < tap[0] < 1070 and 510 < tap[1] < 610
+
+
+def test_end_battle_button_is_dimmed_only_behind_a_dialog():
+    import cv2
+    bot = _real_bot(_EndBattleIgnored(0))
+    assert bot.end_button_dimmed(cv2.imread(str(FIXTURES / "end_battle_dialog.jpg")))
+    assert not bot.end_button_dimmed(cv2.imread(str(FIXTURES / "battle_no_dialog.jpg")))
+
+
+def test_end_battle_presses_it_again_and_never_taps_okay_on_the_battlefield(monkeypatch):
+    from cocbot import bot as botmod
+    monkeypatch.setattr(botmod, "END_REPRESS", 0.2)
+    dev = _EndBattleIgnored(ignore=2)
+    _real_bot(dev).end_battle()
+    assert dev.state == "results"
+    ends = [t for t in dev.taps if t[0] < 200]
+    assert len(ends) == 3 and len(dev.taps) == 4 and _okay_spot(dev.taps[-1])
+
+
+def test_end_battle_that_never_opens_the_dialog_stops_without_blind_okays(monkeypatch):
+    from cocbot import bot as botmod
+    monkeypatch.setattr(botmod, "END_REPRESS", 0.2)
+    dev = _EndBattleIgnored(ignore=99)
+    bot = _real_bot(dev)
+    monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
+    with pytest.raises(RuntimeError, match="dialog never came up"):
+        bot.end_battle()
+    assert len(dev.taps) == botmod.END_PRESSES and not any(_okay_spot(t) for t in dev.taps)
