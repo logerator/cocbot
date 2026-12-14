@@ -2942,3 +2942,42 @@ def test_my_army_after_find_match_gets_its_attack_pressed(monkeypatch):
                 self.state = "scout"
     dev = Dev()
     assert _real_bot(dev)._open_scouting() is not None and dev.state == "scout"
+
+
+def test_single_my_army_frames_on_the_village_dont_stop_battle(monkeypatch):
+    """logan's second account, 2026-12-14 06:12: single frames read as My Army ("train")
+    on the plain village; the bot pressed My Army's Attack! spot on the village each time,
+    never pressed Battle and stopped. Now a My Army read must hold before Attack! is
+    pressed, and Battle goes on."""
+    import cv2
+    import numpy as np
+    from cocbot import bot as botmod
+    monkeypatch.setattr(botmod, "HOME_RECHECK", 0.0)
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    home = cv2.imread(str(FIXTURES / "home_logerator2.jpg"))
+    army = cv2.imread(str(FIXTURES / "my_army_after_find_match.jpg"))
+    mp = cv2.imread(str(FIXTURES / "multiplayer_th1.jpg"))
+    scout = np.full((900, 1600, 3), 70, np.uint8)
+    _paste(scout, real.get("btn_next")[0], 1300, 700)
+
+    class Dev:
+        state, shots, taps = "home", 0, []
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            self.shots += 1
+            if self.state == "home":            # every 4th frame: a stray My Army frame
+                return army if self.shots % 4 == 1 else home
+            return {"mp": mp, "scout": scout}[self.state]
+
+        def tap(self, x, y, wait=None, allow=False):
+            self.taps.append((x, y))
+            if self.state == "home" and x < 200 and y > 750:      # Battle
+                self.state = "mp"
+            elif self.state == "mp":
+                self.state = "scout"
+    dev = Dev()
+    assert _real_bot(dev)._open_scouting() is not None and dev.state == "scout"
+    assert not any(x > 1200 and y > 700 for x, y in dev.taps)     # no Attack! taps
