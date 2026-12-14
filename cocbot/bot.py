@@ -118,6 +118,13 @@ CONFIRM_THRESHOLD = 0.9
 END_PRESSES = 4
 END_REPRESS = 2.5
 END_TIMEOUT = 15.0
+# The village's Battle button darker than this share of its template's brightness means
+# a popup covers the village: logan's home 1.14, Star Bonus popup 0.57, Settings 0.51.
+HOME_DIMMED = 0.75
+# go_home: seconds between the two reads that must both show the target screen.
+HOME_RECHECK = 0.6
+# _open_scouting: most loops, popups cleared included (3 Battle presses at most).
+OPEN_SCOUTING_LOOPS = 8
 # A button darker than this share of its template's brightness is behind a dialog.
 DIMMED = 0.6
 
@@ -365,6 +372,10 @@ class Bot:
         for name, tpl in SCREENS:
             if find_one(img, self.t.get(tpl, warn=not tpl.startswith(OPTIONAL_PREFIXES)),
                         self.thr()):
+                if name == "home" and self.dimmed(img, tpl, HOME_DIMMED):
+                    # Battle shows through a popup's dark backdrop: the Star Bonus popup
+                    # and its crate read as "home" on many frames (logan's log, 2026-12-14)
+                    name = "covered"
                 log.debug("screen: %s", name)
                 return name, img
         log.debug("screen: unknown")
@@ -538,15 +549,22 @@ class Bot:
         button's brightness does: on logan's "End Battle?" screenshot it is under half the
         template's (56 vs 127), on the stuck battle with no dialog it is the same (127).
         """
-        for name in ("btn_surrender", "bb_btn_surrender", "btn_end_battle"):
-            for tpl in self.t.get(name, warn=False):
-                hit = find_one(img, [tpl], self.thr())
-                if not hit:
-                    continue
-                th, tw = tpl.shape[:2]
-                x, y = hit[0] - tw // 2, hit[1] - th // 2
-                here = img[max(0, y):y + th, max(0, x):x + tw]
-                return here.size > 0 and float(here.mean()) < DIMMED * float(tpl.mean())
+        return any(self.dimmed(img, name) for name in
+                   ("btn_surrender", "bb_btn_surrender", "btn_end_battle")
+                   if find_one(img, self.t.get(name, warn=False), self.thr()))
+
+    def dimmed(self, img, name: str, ratio: float = DIMMED) -> bool:
+        """Whether template `name`, where it matches, is darker than `ratio` of the
+        template's own brightness: the game darkens everything behind a popup or dialog,
+        and template scores don't see that."""
+        for tpl in self.t.get(name, warn=False):
+            hit = find_one(img, [tpl], self.thr())
+            if not hit:
+                continue
+            th, tw = tpl.shape[:2]
+            x, y = hit[0] - tw // 2, hit[1] - th // 2
+            here = img[max(0, y):y + th, max(0, x):x + tw]
+            return here.size > 0 and float(here.mean()) < ratio * float(tpl.mean())
         return False
 
     def end_battle(self, img=None) -> None:
@@ -682,14 +700,20 @@ class Bot:
         for _ in range(20):
             name, img = self.screen()
             if name in targets:
-                return name
+                # The village reads through for a frame around the Star Bonus crate
+                # (logan's log, 2026-12-14: crate, "home", crate), so believe it twice.
+                self.wait(HOME_RECHECK)
+                again, img = self.screen()
+                if again == name:
+                    return name
+                continue
             weak = name in CLOSE_WITH_X and not self.confirmed(name, img)
             if weak:
                 # These closes tap inside the no-tap zone by the gem bar, so a weak match
                 # isn't enough: a dialog's brown title bar once passed for My Army and the
                 # close tap hit the gem bar's + (the Shop). Treat it as unrecognised.
                 log.warning("'%s' matched only weakly; not tapping its close X", name)
-            if name == "unknown" or weak:
+            if name in ("unknown", "covered") or weak:
                 unknown += 1
                 if unknown >= 4 and not remeasured and self._remeasure():
                     # a wrong game-picture measurement crops every screenshot: try once more
@@ -839,13 +863,21 @@ class Bot:
             s["walls"]["max_per_cycle"] = min(int(s["walls"].get("max_per_cycle", 5)), left)
         self.tracker.phase("walls")
         self.emit("status", "Checking walls")
-        w = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
-                         wait=self.wait, next_resource=self._wall_next)
-        try:
-            n = w.run(on_upgrade=self.tracker.record_wall, stop=self.stop)
-        except UnsafeTap as e:  # the tap was refused, so nothing was pressed: skip this pass
-            self.emit("log", f"Walls: skipped this pass. {e}")
-            n = 0
+        for attempt in range(2):
+            w = WallUpgrader(self.d, self.c, self.t, s, note=lambda m: self.emit("log", m),
+                             wait=self.wait, next_resource=self._wall_next)
+            try:
+                n = w.run(on_upgrade=self.tracker.record_wall, stop=self.stop)
+            except UnsafeTap as e:  # the tap was refused, so nothing was pressed: skip this pass
+                self.emit("log", f"Walls: skipped this pass. {e}")
+                n = 0
+            # The Star Bonus popup comes in a few seconds after Return Home, over the
+            # builder button (logan's log, 2026-12-14): clear it and open the menu again.
+            if attempt or not getattr(w, "menu_failed", False) \
+                    or self.screen()[0] not in COVERING_POPUPS + ("covered",):
+                break
+            self.emit("log", "Walls: a popup covered the village; clearing it and trying again")
+            self.go_home()
         self._wall_next = w.next_resource
         self.tracker.record_walls_seen(getattr(w, "walls_count", None), getattr(w, "row_price", None))
         if n:
@@ -941,8 +973,8 @@ class Bot:
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             name, img = self.screen()
-            if name in ("multiplayer", "scout"):
-                return name, img
+            if name in ("multiplayer", "scout", "covered") or name in COVERING_POPUPS:
+                return name, img   # a popup (the Star Bonus crate) is cleared by the caller
             self.wait(1.0)
         return None, None
 
@@ -950,9 +982,12 @@ class Bot:
         """Battle -> Find a Match -> the scouting screen. Returns its screenshot, or None
         if the game ended up back on the village (a press it ignored)."""
         img = None
-        for attempt in range(3):  # a tap right after the builder menu closes is sometimes ignored
+        attempt = 0
+        for _ in range(OPEN_SCOUTING_LOOPS):
+            if attempt >= 3:  # a tap right after the builder menu closes is sometimes ignored
+                break
             name, shot = self.screen()
-            if name in COVERING_POPUPS:  # e.g. Star Bonus received!: Claim it first
+            if name in COVERING_POPUPS or name == "covered":  # e.g. Star Bonus: Claim it first
                 self.go_home()
                 name, shot = self.screen()
             if name == "scout":        # already past Battle: carry on from here
@@ -966,7 +1001,15 @@ class Bot:
             hit = find_one(shot, self.t.get("btn_attack"), self.thr()) if name == "home" else None
             if hit:
                 self.d.tap(*hit, wait=1.5)
+            attempt += 1
             name, img = self._wait_past_battle(timeout=10)
+            if name in COVERING_POPUPS or name == "covered":
+                # the Star Bonus crate came in after Battle was pressed: clear it, and
+                # don't count that press, the crate swallowed it
+                self.go_home()
+                attempt -= 1
+                img = None
+                continue
             if name == "scout":
                 log.info("The game went straight on to scouting")
                 return img
@@ -974,11 +1017,12 @@ class Bot:
                 break
             img = None
             name, shot = self.screen()
-            if name in COVERING_POPUPS and name != "notify_popup" or name == "unknown":
+            if name in COVERING_POPUPS and name != "notify_popup" or name in ("unknown",
+                                                                              "covered"):
                 # e.g. the Star Bonus crate came in after Battle was pressed (its "Tap!"
                 # blinks, so it can also read as unknown): clear it, then Battle again
                 self.go_home()
-            elif name == "notify_popup" or (name == "home" and attempt > 0):
+            elif name == "notify_popup" or (name == "home" and attempt > 1):
                 self.clear_popup(shot)   # a popup over the village can swallow the tap
             elif name != "home":
                 break

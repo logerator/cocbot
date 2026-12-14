@@ -2783,3 +2783,82 @@ def test_end_battle_that_never_opens_the_dialog_stops_without_blind_okays(monkey
     with pytest.raises(RuntimeError, match="dialog never came up"):
         bot.end_battle()
     assert len(dev.taps) == botmod.END_PRESSES and not any(_okay_spot(t) for t in dev.taps)
+
+
+def test_battle_press_through_a_flickering_star_bonus_and_crate(monkeypatch):
+    """logan's log, 2026-12-14 01:33: the Star Bonus popup and then its crate each read
+    as the village every few frames ("star_bonus, home, home, star_bonus", "crate,
+    home"). Battle presses on those frames were swallowed, used up all three tries, and
+    the bot stopped with "Multiplayer screen didn't show" in front of the crate."""
+    import cv2
+    import numpy as np
+    from cocbot import bot as botmod
+    monkeypatch.setattr(botmod, "HOME_RECHECK", 0.0, raising=False)
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    popup = cv2.resize(cv2.imread(str(FIXTURES / "star_bonus_claim.jpg")), (1600, 900))
+    crate = _crate_without_label()
+    home = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+    mp = cv2.imread(str(FIXTURES / "multiplayer_th1.jpg"))
+    scout = np.full((900, 1600, 3), 70, np.uint8)
+    _paste(scout, real.get("btn_next")[0], 1300, 700)
+    claim = vision.find_one(popup, real.get("btn_claim"), 0.9)
+    assert claim
+    dim = (home * 0.5).astype(np.uint8)    # the popup's backdrop: Battle still matches
+
+    class Dev:
+        state, crate_taps, shots, swallowed = "popup", 0, 0, 0
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            self.shots += 1
+            if self.state in ("popup", "crate"):   # the dimmed village reads through
+                if self.shots % 3 != 1:
+                    return dim
+                return popup if self.state == "popup" else crate
+            return {"home": home, "mp": mp, "scout": scout}[self.state]
+
+        def tap(self, x, y, wait=None, allow=False):
+            if self.state == "popup":
+                if abs(x - claim[0]) < 60 and abs(y - claim[1]) < 40:
+                    self.state = "crate"
+                else:
+                    self.swallowed += 1          # Battle, under the popup
+            elif self.state == "crate":
+                self.crate_taps += 1
+                if self.crate_taps == 4:
+                    self.state = "home"
+            elif self.state == "home":
+                self.state = "mp"
+    dev = Dev()
+    bot = _bot(real, dev)
+
+    def find_match(img):
+        dev.state = "scout"
+    bot.tap_find_match = find_match
+    assert bot._open_scouting() is not None
+    assert dev.crate_taps == 4 and dev.state == "scout"
+
+
+def test_village_behind_a_popup_reads_as_covered_not_home():
+    import cv2
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+
+    class Dev:
+        img = None
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return self.img
+    dev = Dev()
+    bot = _bot(real, dev)
+    dev.img = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+    assert bot.screen()[0] == "home"
+    for f in ("settings_window.jpg", "star_bonus_claim.jpg"):
+        dev.img = cv2.resize(cv2.imread(str(FIXTURES / f)), (1600, 900))
+        assert bot.screen()[0] in ("covered", "star_bonus"), f
+    dev.img = (cv2.imread(str(FIXTURES / "home_full_th3.jpg")) * 0.5).astype("uint8")
+    assert bot.screen()[0] == "covered"

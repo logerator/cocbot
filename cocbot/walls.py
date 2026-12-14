@@ -126,6 +126,7 @@ class WallUpgrader:
         self.w = walls_cfg if walls_cfg is not None else cfg["walls"]
         self.next_resource = next_resource  # resource: alternate. The bot keeps it between passes
         self.no_wall_row = False  # the builder menu opened but had no Wall row at all
+        self.menu_failed = False  # the builder menu didn't open (a popup may cover it)
         self.row_price = None     # price on the Wall row just tapped (None = unreadable)
         self.walls_count = None   # walls left on the Wall rows seen ("Wall x 281"), for stats
         self.d = device
@@ -190,6 +191,7 @@ class WallUpgrader:
             if self._wait_for_builder(thr):
                 break
         else:
+            self.menu_failed = True
             self.note("Walls: builder menu didn't open (or builder_window.png is missing)")
             return None
         # The game reopens the list where it was last left, often deep in "Other
