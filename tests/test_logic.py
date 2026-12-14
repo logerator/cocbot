@@ -1,8 +1,6 @@
 import sys
 from pathlib import Path
 
-import time
-
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -203,7 +201,6 @@ def test_bot_surrenders_mid_battle_through_the_dialog(templates):
     dev = sim.SimDevice(seed=2, battle_seconds=999)   # battle never ends on its own
     tracker = LootTracker()
     bot = Bot(dev, cfg, templates, tracker, queue.Queue(), threading.Lock())
-    bot.wait = lambda s: None                          # no real sleeping in tests
     army = cfgmod.active_army(cfg)
     bot.go_home()
     base = bot.find_target(army)
@@ -216,7 +213,6 @@ def _bot(templates, dev):
     import threading
     from cocbot.bot import Bot
     bot = Bot(dev, load(), templates, LootTracker(), queue.Queue(), threading.Lock())
-    bot.wait = lambda s: None
     return bot
 
 
@@ -249,7 +245,6 @@ def test_go_home_remeasures_the_window_once_before_stopping(templates, monkeypat
         dev.state = "home"
     dev.remeasure = remeasure
     bot = _bot(templates, dev)
-    monkeypatch.setattr(bot, "wait", lambda s: None)
     bot.go_home()
     assert calls == [1] and dev.taps == 0
 
@@ -1465,14 +1460,14 @@ def test_damage_percent_is_seen_on_logans_screen_and_not_on_an_empty_one():
     assert damage_mask(screen, Coords().builder()) is not None
 
 
-def test_builder_battle_ends_when_the_damage_stops_going_up(templates):
+def test_builder_battle_ends_when_the_damage_stops_going_up(templates, clock):
     dev = sim.SimDevice(seed=3, battle_seconds=60, start="builder")
     dev.damage_rate, dev.damage_cap = 10, 20          # 20% after 2 s, then nothing
     bot = _bb_bot(templates, dev, stall_seconds=2, wait_after_deploy=40)
-    t0 = time.monotonic()
+    t0 = clock.now                                    # the bot's (virtual) seconds
     bot.cycle()
     assert any("damage hasn't gone up" in line[1] for line in bot.tracker.feed)
-    assert time.monotonic() - t0 < 25 and dev.state == "bb_home"
+    assert clock.now - t0 < 25 and dev.state == "bb_home"
 
 
 def test_builder_battle_goes_on_while_the_damage_keeps_rising(templates):
@@ -1621,7 +1616,7 @@ def test_cart_amount_falls_back_to_its_bar_when_the_digits_misread(monkeypatch):
 
 def test_builder_drops_walk_in_from_the_screen_edge_until_they_land(templates):
     from cocbot.coords import BB_EDGES
-    dev = sim.SimDevice(seed=3, battle_seconds=0.5, start="builder")
+    dev = sim.SimDevice(seed=3, battle_seconds=3, start="builder")   # room for retries
     xs = [p[0] for e in BB_EDGES.values() for p in e]
     ys = [p[1] for e in BB_EDGES.values() for p in e]
     cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)

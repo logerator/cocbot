@@ -71,7 +71,11 @@ on the real game. Sim battles last seconds, so the per-hour numbers come out
 much higher than real ones.
 
 `python main.py --sim --headless 5` runs 5 cycles with no window and prints stats.
-`python -m pytest tests` runs the unit tests.
+`python -m pytest tests` runs the unit tests (about 2.5 minutes). With
+`pip install pytest-xdist`, `python -m pytest tests -n auto` spreads them over every
+CPU core. The tests run on a virtual clock (`tests/conftest.py`): the bot's waits and
+the simulator's battle timers take no real time, and template matches on frames seen
+before are remembered.
 
 ## Setup: Google Play Games for PC
 
