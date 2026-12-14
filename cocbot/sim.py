@@ -531,6 +531,9 @@ class SimDevice:
                 _draw_number(img, "result_dark", self.result["dark"])
         for name in self._buttons():
             _draw_button(img, name)
+        if s == "end_confirm":   # the game darkens the battle behind its dialogs
+            x, y, w, h = _rect("btn_surrender")
+            img[y:y + h, x:x + w] = (img[y:y + h, x:x + w] * 0.4).astype(np.uint8)
         if s == "bb_cart" and not self.cart:   # an empty cart's Collect button is grey
             x, y, w, h = _rect("bb_cart_collect")
             g = cv2.cvtColor(img[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)

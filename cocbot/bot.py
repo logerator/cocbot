@@ -17,6 +17,7 @@ Each cycle is a small state machine driven by what is on screen:
 """
 from __future__ import annotations
 
+import collections
 import logging
 import queue
 import threading
@@ -30,6 +31,25 @@ from .vision import Templates, crop, find_all, find_one, has_digit_templates, re
 from .walls import WallUpgrader, gem_offer_close_point
 
 log = logging.getLogger(__name__)
+
+
+class _RecentLog(logging.Handler):
+    """Keeps the bot's last log lines (taps, screens seen) for the stuck_*.txt report."""
+
+    def __init__(self, size: int = 80):
+        super().__init__(logging.DEBUG)
+        self.lines = collections.deque(maxlen=size)
+        self.setFormatter(logging.Formatter("%(asctime)s %(name)s: %(message)s"))
+
+    def emit(self, record) -> None:
+        try:
+            self.lines.append(self.format(record))
+        except Exception:
+            pass
+
+
+RECENT_LOG = _RecentLog()
+logging.getLogger("cocbot").addHandler(RECENT_LOG)
 
 # Screen name -> template that only appears on that screen. Order matters:
 # the scouting screen also shows "End battle", so it is checked before battle.
@@ -92,6 +112,14 @@ NO_TAP_ZONES = [
 CLOSE_WITH_X = ("train", "upgrade", "builder", "shop", "bb_match", "bb_cart", "bb_upgrade",
                 "bb_builder")
 CONFIRM_THRESHOLD = 0.9
+
+# end_battle: press End Battle at most END_PRESSES times, END_REPRESS s apart while no
+# "End Battle?" dialog shows, and give up after END_TIMEOUT s without results.
+END_PRESSES = 4
+END_REPRESS = 2.5
+END_TIMEOUT = 15.0
+# A button darker than this share of its template's brightness is behind a dialog.
+DIMMED = 0.6
 
 
 # The star bonus crate's middle, this many px (1600x900) below its "Tap!" label.
@@ -439,7 +467,9 @@ class Bot:
             cv2.imwrite(str(path), img)
             scores = self.screen_scores(img)
             log.warning("Best template scores on that screen (need %.2f): %s", self.thr(), scores)
-            path.with_suffix(".txt").write_text(f"{what}\n{scores}\n")
+            recent = "\n".join(RECENT_LOG.lines)
+            path.with_suffix(".txt").write_text(f"{what}\n{scores}\n\nLast log lines:\n{recent}\n",
+                                                encoding="utf-8")
         except Exception:  # a failed debug screenshot must not hide the real problem
             log.exception("Could not save stuck screenshot")
         where = f" Screenshot saved to {path}." if path else ""
@@ -501,34 +531,53 @@ class Bot:
         self.emit("log", "End Battle? dialog: pressing Okay")
         self.d.tap(*(okay or self.c.p("end_battle_confirm")), wait=1.5)
 
-    def end_battle(self, img=None) -> None:
-        """Press "End Battle" (scouting) or "Surrender" (mid-battle), same spot.
+    def end_button_dimmed(self, img) -> bool:
+        """Whether End Battle / Surrender shows darkened, as it does behind any dialog.
 
-        Surrendering mid-battle asks "Surrender?" first, so press Okay when the
-        game hasn't moved on to the results or home screen by itself.
+        Template scores don't drop when the game dims the battle behind a dialog, but the
+        button's brightness does: on logan's "End Battle?" screenshot it is under half the
+        template's (56 vs 127), on the stuck battle with no dialog it is the same (127).
         """
-        img = self.d.screenshot() if img is None else img
+        for name in ("btn_surrender", "bb_btn_surrender", "btn_end_battle"):
+            for tpl in self.t.get(name, warn=False):
+                hit = find_one(img, [tpl], self.thr())
+                if not hit:
+                    continue
+                th, tw = tpl.shape[:2]
+                x, y = hit[0] - tw // 2, hit[1] - th // 2
+                here = img[max(0, y):y + th, max(0, x):x + tw]
+                return here.size > 0 and float(here.mean()) < DIMMED * float(tpl.mean())
+        return False
 
+    def end_battle(self, img=None) -> None:
+        """Press "End Battle" (scouting) or "Surrender" (mid-battle), same spot, then Okay
+        on the "End Battle?" dialog it opens.
+
+        Okay is only pressed on a dialog the bot sees (end_battle_dialog or btn_okay): with
+        no dialog up, its spot is the middle of the battlefield, where a tap drops a troop or
+        a spell instead (logan's stuck screenshot, 2026-12-13, showed "No Spells left" there).
+        A dialog the templates miss (another wording) still darkens the battle behind it,
+        so only then is Okay pressed at its measured spot. When no dialog comes up, End
+        Battle itself didn't register, so press it again, up to END_PRESSES times, then
+        stop with a screenshot.
+        """
         def press_end(shot) -> None:
             hit = (find_one(shot, self.t.get("btn_surrender", warn=False), self.thr())
                    or find_one(shot, self.t.get("bb_btn_surrender", warn=False), self.thr())
                    or find_one(shot, self.t.get("btn_end_battle"), self.thr()))
-            self.d.tap(*(hit or self.c.p("end_battle")), wait=1.2)
+            log.debug("End Battle button %s", f"seen at {hit}" if hit else "not seen")
+            self.d.tap(*(hit or self.c.p("end_battle")), wait=0.3)
 
         self._end_okays = 0
-        if find_one(img, self.t.get("end_battle_dialog", warn=False), self.thr()):
-            self.confirm_end_battle(img)   # already asking: a tap behind it could close it
-        else:
-            press_end(img)
-        # A tap can land while the dialog is still popping in and get ignored, so
-        # keep checking until the battle is really over instead of tapping once.
-        # The dialog after a star ("End Battle") isn't always the one btn_okay.png was
-        # cut from, so when the template misses, fall back to the measured Okay spot.
-        # It's the dialog we just opened, and the spot is mid-map, away from the Shop.
+        presses = 0
         blind_okays = 0
+        last_press = 0.0
         home_reads = 0
-        for attempt in range(8):
+        end = time.monotonic() + END_TIMEOUT
+        name = None
+        while time.monotonic() < end:
             name, img = self.screen()
+            log.debug("end_battle: screen %s", name)
             if name == "results":
                 return
             # A single "home" read right after End Battle has turned out to be a
@@ -540,24 +589,32 @@ class Bot:
                 self.wait(0.8)
                 continue
             home_reads = 0
-            okay = find_one(img, self.t.get("btn_okay", warn=False), self.thr())
-            if name == "end_confirm":
+            if name == "end_confirm" or find_one(img, self.t.get("btn_okay", warn=False),
+                                                 self.thr()):
                 self.confirm_end_battle(img)
-            elif okay:
-                self.emit("log", f"Pressing Okay (try {attempt + 1})")
-                self.d.tap(*okay, wait=1.5)
-            elif blind_okays < 3 and attempt % 2 == 0:
+                end = max(end, time.monotonic() + 6)   # give the results time to come
+                continue
+            if name in ("scout", "battle") and blind_okays < 2 and self.end_button_dimmed(img):
                 blind_okays += 1
-                self.emit("log", f"Pressing Okay at its usual spot (try {attempt + 1})")
+                self.emit("log", "A dialog is over the battle: pressing Okay at its usual spot")
                 self.d.tap(*self.c.p("end_battle_confirm"), wait=1.5)
-            elif name in ("scout", "battle") and attempt in (3, 7):
-                self.emit("log", "No dialog yet, pressing End Battle again")
-                press_end(img)  # no dialog after a while: the first press didn't register
-            else:
-                self.wait(1.0)
+                continue
+            if name in ("scout", "battle") and time.monotonic() - last_press >= END_REPRESS:
+                if presses >= END_PRESSES:
+                    break
+                if presses:
+                    self.emit("log", f"No End Battle? dialog, pressing End Battle again "
+                                     f"(try {presses + 1})")
+                press_end(img)
+                presses += 1
+                last_press = time.monotonic()
+                continue
+            self.wait(0.4)
         self.check_uncovered()
-        raise self.stuck("Pressed End Battle and Okay several times but the battle didn't end.",
-                         img)
+        if name in ("scout", "battle"):
+            raise self.stuck(f"Pressed End Battle {presses} times but the End Battle? "
+                             "dialog never came up.", img)
+        raise self.stuck("Pressed End Battle but the battle didn't end.", img)
 
     def zoom_out(self) -> None:
         """Zoom fully out so the deployment edges in coords.py sit on the grass."""
