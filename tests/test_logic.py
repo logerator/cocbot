@@ -2514,6 +2514,7 @@ def test_pick_a_reward_banner_is_recognised_only_on_its_screen():
 def test_rewards_left_left_then_far_right_and_count_resets_each_battle():
     dev = _RewardScreens(shows=3)
     bot = _real_bot(dev)
+    bot.cfg["battle"]["reward_picks"] = ["left", "left", "right"]
     bot.d.before_tap = bot._guard_rewards
     for _ in range(3):
         bot.d.tap_many(800, 450, 1)       # a drop: the cards are picked before it lands
@@ -2536,6 +2537,7 @@ def test_a_reward_that_wont_close_stops_the_bot(tmp_path, monkeypatch):
     dev = _RewardScreens()
     dev.tap = lambda x, y, wait=None, allow=False: dev.taps.append((x, y))   # ignored
     bot = _real_bot(dev)
+    bot.cfg["battle"]["reward_picks"] = ["left"]
     monkeypatch.setattr(bot, "stuck", lambda what, img=None: RuntimeError(what))
     with pytest.raises(RuntimeError, match="Pick a Reward"):
         bot.pick_reward()
@@ -2857,3 +2859,86 @@ def test_village_behind_a_popup_reads_as_covered_not_home():
         assert bot.screen()[0] in ("covered", "star_bonus"), f
     dev.img = (cv2.imread(str(FIXTURES / "home_full_th3.jpg")) * 0.5).astype("uint8")
     assert bot.screen()[0] == "covered"
+
+
+def test_rewards_are_random_unless_reward_picks_is_set():
+    from cocbot.bot import REWARD_SIDES
+    bot = _real_bot(_RewardScreens())
+    bot.cfg["battle"].pop("reward_picks", None)
+    sides = {bot.reward_side(n % 3) for n in range(60)}
+    assert sides == set(REWARD_SIDES)
+
+
+def test_first_star_while_deploying_stops_the_drops():
+    """logan, 2026-12-14: sometimes the battle didn't end after the first star: the bot
+    went on dropping. A drop tap now checks for the star first."""
+    import cv2
+    from cocbot.bot import StarEarned
+    star = cv2.imread(str(FIXTURES / "battle_no_dialog.jpg"))      # 1 star, 34%
+    plain = cv2.imread(str(FIXTURES / "reward_pick_battle.jpg")).copy()
+    plain[80:220, 450:1150] = (40, 120, 60)                        # no banner, 0 stars
+
+    class Dev:
+        img, taps = plain, []
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            return self.img
+
+        def tap(self, x, y, wait=None, allow=False):
+            self.taps.append((x, y))
+    dev = Dev()
+    bot = _real_bot(dev)
+    bot.d.before_tap = bot._guard_rewards
+    bot._deploying = True
+    bot.d.tap(700, 400)
+    dev.img = star
+    with pytest.raises(StarEarned):
+        bot.d.tap(710, 400)
+    assert dev.taps == [(700, 400)]
+    bot._deploying = False                 # End Battle's own taps go through
+    bot.d.tap(96, 712)
+    assert dev.taps[-1] == (96, 712)
+
+
+def test_my_army_after_find_match_gets_its_attack_pressed(monkeypatch):
+    """logan's log, 2026-12-14 04:16: Find a Match -> the village read 3 times while My
+    Army came in -> Battle again -> My Army -> stuck. Now: wait it out, press Attack!."""
+    import cv2
+    import numpy as np
+    from cocbot import bot as botmod
+    monkeypatch.setattr(botmod, "HOME_RECHECK", 0.0)
+    real = vision.Templates(Path(__file__).resolve().parent.parent / "templates")
+    home = cv2.imread(str(FIXTURES / "home_full_th3.jpg"))
+    mp = cv2.imread(str(FIXTURES / "multiplayer_th1.jpg"))
+    army = cv2.imread(str(FIXTURES / "my_army_after_find_match.jpg"))
+    scout = np.full((900, 1600, 3), 70, np.uint8)
+    _paste(scout, real.get("btn_next")[0], 1300, 700)
+
+    class Dev:
+        state, home_frames, taps = "home", 0, []
+
+        def resolution(self):
+            return 1600, 900
+
+        def screenshot(self):
+            if self.state == "slow":          # My Army takes 4 village frames to come in
+                self.home_frames += 1
+                if self.home_frames > 4:
+                    self.state = "army"
+                    return army
+                return home
+            return {"home": home, "mp": mp, "army": army, "scout": scout}[self.state]
+
+        def tap(self, x, y, wait=None, allow=False):
+            self.taps.append((x, y))
+            if self.state == "home":
+                self.state = "mp"
+            elif self.state == "mp":
+                self.state = "slow"
+            elif self.state == "army" and 1220 < x < 1490 and 740 < y < 800:
+                self.state = "scout"
+    dev = Dev()
+    assert _real_bot(dev)._open_scouting() is not None and dev.state == "scout"
