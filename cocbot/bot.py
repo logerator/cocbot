@@ -972,12 +972,31 @@ class Bot:
         hit = min(left, key=lambda h: h[0])[:2] if left else self.c.p("find_match")
         self.d.tap(*hit, wait=1.5)
 
+    def my_army_attack(self, img) -> bool:
+        """Press My Army's Attack! if My Army is really open: its title strongly on 2 of up
+        to 4 frames and the Attack! button itself seen. On logan's second account single
+        frames of the plain village and of battles read as My Army, and Attack! taps on
+        them kept the bot from ever pressing Battle (2026-12-14 06:12)."""
+        if not self.confirmed("train", img):
+            log.info("My Army matched only weakly; not pressing its Attack!")
+            return False
+        shot = self.d.screenshot()
+        hit = find_one(shot, self.t.get("btn_army_attack", warn=False), CONFIRM_THRESHOLD)
+        if not hit:
+            log.info("My Army is open but its Attack! button wasn't seen")
+            return False
+        self.emit("log", "My Army is open; pressing its Attack!")
+        self.d.tap(*hit, wait=1.5)
+        return True
+
     def _wait_past_battle(self, timeout: float):
         """After Battle: wait for Multiplayer, or the scouting screen if the game is already
         there. Returns (name, screenshot), or (None, None) when neither showed."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             name, img = self.screen()
+            if name == "train" and not self.confirmed("train", img):
+                name = "unknown"   # a single frame that only looks like My Army
             if name in ("multiplayer", "scout", "covered", "train") or name in COVERING_POPUPS:
                 return name, img   # a popup (the Star Bonus crate) is cleared by the caller
             self.wait(1.0)
@@ -995,12 +1014,14 @@ class Bot:
             if name == "train":
                 # My Army, which current versions show after Find a Match, came in late
                 # (logan's log, 2026-12-14): press its Attack! as the Find a Match wait does
-                self.emit("log", "My Army is open; pressing its Attack!")
-                self.tap_tpl("btn_army_attack", "attack_confirm", shot, wait=1.5)
-                shot = self._wait_for_scouting()
-                if shot is not None:
-                    return shot
-                name, shot = self.screen()
+                if self.my_army_attack(shot):
+                    shot = self._wait_for_scouting()
+                    if shot is not None:
+                        return shot
+                for _ in range(3):   # else a passing frame: look again
+                    name, shot = self.screen()
+                    if name != "train":
+                        break
             if name in COVERING_POPUPS or name == "covered":  # e.g. Star Bonus: Claim it first
                 self.go_home()
                 name, shot = self.screen()
@@ -1063,7 +1084,9 @@ class Bot:
                 self.go_home()
                 return None
             if name == "train":  # current versions show My Army first: press its "Attack!"
-                self.tap_tpl("btn_army_attack", "attack_confirm", shot, wait=1.5)
+                if not self.my_army_attack(shot):
+                    self.wait(1.0)   # a passing frame: it neither counts nor resets anything
+                    continue
             # Count only steady reads: a single frame of either has turned out to be a
             # passing capture.
             for k in seen:
